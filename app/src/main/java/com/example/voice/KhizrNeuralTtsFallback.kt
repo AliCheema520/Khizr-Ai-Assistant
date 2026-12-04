@@ -380,12 +380,15 @@ class KhizrNeuralTtsFallback {
     }
 
     private fun isTransientFailure(e: Exception): Boolean {
+        val msg = e.message.orEmpty().lowercase()
+        if ("not initialized" in msg || "app check" in msg || "401" in msg || "403" in msg) {
+            return false
+        }
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
         if (e is ServerException) {
-            val msg = e.message.orEmpty().lowercase()
-            if ("app check" in msg || "400" in msg || "401" in msg || "403" in msg) return false
-            return "429" in msg || "503" in msg || "504" in msg ||
-                "unavailable" in msg || "overloaded" in msg || "quota" in msg
+            return "429" in msg || "500" in msg || "503" in msg || "504" in msg ||
+                "404" in msg || "not found" in msg || "unavailable" in msg ||
+                "overloaded" in msg || "quota" in msg
         }
         return false
     }

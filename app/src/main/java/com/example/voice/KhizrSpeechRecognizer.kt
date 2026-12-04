@@ -49,6 +49,25 @@ class KhizrSpeechRecognizer(private val context: Context) {
             LanguageMode.URDU -> "ur-PK"
         }
 
+        private val BRAND_HOMOPHONE_REGEX = Regex("(?i)\\b(?:khizar|khizer|khezer|khidr)\\b")
+        private val GREETING_KIDHAR_REGEX = Regex(
+            "(?i)(^|(?:hello|hi|hey|ok|okay|salam|salaam|assalam[-\\s]?o[-\\s]?alaikum|assalamualaikum|aoa|dear|yaar)[,\\s]+)kidhar\\b"
+        )
+        private val DEVANAGARI_KHIZR_REGEX = Regex("खिज[़]?र")
+
+        internal fun normalizeRecognizedTranscript(
+            transcript: String,
+            languageMode: LanguageMode
+        ): String {
+            val trimmed = transcript.trim()
+            if (trimmed.isEmpty()) return ""
+            val replacement = if (languageMode == LanguageMode.URDU) "خِضر" else "KHIZR"
+            return trimmed
+                .replace(BRAND_HOMOPHONE_REGEX, replacement)
+                .replace(GREETING_KIDHAR_REGEX) { match -> "${match.groupValues[1]}$replacement" }
+                .replace(DEVANAGARI_KHIZR_REGEX, replacement)
+        }
+
         internal fun mapSpeechError(errorCode: Int, localeTag: String = "en-US"): String = when (errorCode) {
             SpeechRecognizer.ERROR_AUDIO ->
                 "Speech recognition error (ERROR_AUDIO): Microphone audio capture failed. Check mic access and ensure no other app holds the mic."
@@ -108,6 +127,7 @@ class KhizrSpeechRecognizer(private val context: Context) {
     private var retriedWithFallbackLocale: Boolean = false
     private var resultDelivered: Boolean = false
     private var currentLocale: String = "en-US"
+    private var currentLanguageMode: LanguageMode = LanguageMode.AUTO
 
     private var readyTimeoutRunnable: Runnable? = null
     private var endOfSpeechWatchdogRunnable: Runnable? = null
@@ -143,6 +163,7 @@ class KhizrSpeechRecognizer(private val context: Context) {
             activeOnError = onError
             retriedWithFallbackLocale = false
             resultDelivered = false
+            currentLanguageMode = languageMode
             latestPartial = ""
             _partialTranscript.value = ""
             _rmsLevel.value = 0f
@@ -366,7 +387,7 @@ class KhizrSpeechRecognizer(private val context: Context) {
     }
 
     private fun deliverFinal(token: Long, transcript: String) {
-        val cleaned = transcript.trim()
+        val cleaned = normalizeRecognizedTranscript(transcript, currentLanguageMode)
         if (cleaned.isEmpty()) {
             finishSession(token)
             activeOnError?.invoke(mapSpeechError(SpeechRecognizer.ERROR_NO_MATCH, currentLocale))

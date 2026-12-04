@@ -213,4 +213,29 @@ class KhizrCoreUnitTest {
         )
         assertEquals("السلام علیکم، میں خِضر ہوں اور خِضر حاضر ہے۔", urFallback)
     }
+
+    @Test
+    fun `speech recognizer normalizes KHIZR greeting homophones without breaking genuine kidhar questions`() {
+        assertEquals(
+            "hello KHIZR kya haal hai",
+            com.example.voice.KhizrSpeechRecognizer.normalizeRecognizedTranscript(
+                "hello kidhar kya haal hai",
+                com.example.model.LanguageMode.AUTO
+            )
+        )
+        assertEquals(
+            "Assalam o Alaikum KHIZR",
+            com.example.voice.KhizrSpeechRecognizer.normalizeRecognizedTranscript(
+                "Assalam o Alaikum khizer",
+                com.example.model.LanguageMode.ROMAN_URDU
+            )
+        )
+        assertEquals(
+            "aap kidhar ja rahe hain",
+            com.example.voice.KhizrSpeechRecognizer.normalizeRecognizedTranscript(
+                "aap kidhar ja rahe hain",
+                com.example.model.LanguageMode.ROMAN_URDU
+            )
+        )
+    }
 }
