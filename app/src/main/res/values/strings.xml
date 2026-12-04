@@ -1,0 +1,75 @@
+<resources>
+    <string name="app_name">Khizr</string>
+    <string name="brand_title">KHIZR</string>
+    <string name="brand_subtitle">PERSONAL AI CORE</string>
+
+    <!-- Navigation Tabs -->
+    <string name="nav_voice">Core</string>
+    <string name="nav_chat">Chat</string>
+    <string name="nav_history">History</string>
+    <string name="nav_settings">System</string>
+
+    <!-- Assistant States -->
+    <string name="status_standby">STANDBY</string>
+    <string name="status_listening">LISTENING</string>
+    <string name="status_thinking">PROCESSING</string>
+    <string name="status_speaking">SPEAKING</string>
+    <string name="status_error">LINK ALERT</string>
+
+    <!-- Voice Dashboard -->
+    <string name="voice_tap_to_speak">Tap core to speak in English, Urdu, or Roman Urdu</string>
+    <string name="voice_tap_to_stop_listening">Listening… Tap core to finish</string>
+    <string name="voice_tap_to_stop_speaking">KHIZR is speaking… Tap core to interrupt</string>
+    <string name="voice_processing_hint">Analyzing request via Gemini Neural Core…</string>
+    <string name="voice_open_chat">Open Full Chat</string>
+    <string name="voice_new_session">New Session</string>
+    <string name="voice_mic_content_desc">Activate KHIZR microphone</string>
+    <string name="voice_stop_content_desc">Stop voice interaction</string>
+
+    <!-- Permissions -->
+    <string name="mic_permission_title">Microphone Access Required</string>
+    <string name="mic_permission_rationale">KHIZR needs microphone permission to hear your voice commands in English, Urdu, and Roman Urdu.</string>
+    <string name="mic_permission_grant">Enable Microphone</string>
+    <string name="mic_permission_settings">Open Settings</string>
+    <string name="mic_permission_granted_label">Granted</string>
+    <string name="mic_permission_denied_label">Not Granted</string>
+
+    <!-- Chat Screen -->
+    <string name="chat_title">NEURAL CONSOLE</string>
+    <string name="chat_input_placeholder">Message KHIZR in English, Roman Urdu, or اردو…</string>
+    <string name="chat_send_desc">Send message</string>
+    <string name="chat_mic_desc">Voice input</string>
+    <string name="chat_speak_reply_desc">Speak response aloud</string>
+    <string name="chat_stop_reply_desc">Stop speaking</string>
+    <string name="chat_copy_reply_desc">Copy message</string>
+    <string name="chat_copied_toast">Copied to clipboard</string>
+    <string name="chat_empty_title">KHIZR Online</string>
+    <string name="chat_empty_subtitle">Assalam-o-Alaikum. Speak or type in English, Roman Urdu, or Urdu — I am ready to assist.</string>
+
+    <!-- History Screen -->
+    <string name="history_title">MEMORY ARCHIVE</string>
+    <string name="history_search_placeholder">Search past conversations…</string>
+    <string name="history_empty_title">No Saved Sessions Yet</string>
+    <string name="history_empty_subtitle">Your voice and text conversations with KHIZR will appear here automatically.</string>
+    <string name="history_no_matches_title">No Matching Conversations</string>
+    <string name="history_clear_search">Clear Search</string>
+    <string name="history_delete_session_desc">Delete conversation</string>
+    <string name="history_clear_all">Clear All</string>
+    <string name="history_clear_confirm_title">Clear Memory Archive?</string>
+    <string name="history_clear_confirm_body">This will permanently remove all locally saved KHIZR conversations on this device.</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_delete">Delete</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">SYSTEM CONFIG</string>
+    <string name="settings_section_language">Language Matrix</string>
+    <string name="settings_section_voice">Cinematic Voice Engine</string>
+    <string name="settings_section_permissions">Permissions &amp; Hardware</string>
+    <string name="settings_section_integrations">Module &amp; API Integration Status</string>
+    <string name="settings_auto_speak">Auto-Speak Responses</string>
+    <string name="settings_auto_speak_desc">Automatically read KHIZR replies aloud in deep cinematic voice</string>
+    <string name="settings_voice_pitch">Voice Depth (Pitch)</string>
+    <string name="settings_voice_rate">Cadence (Speech Rate)</string>
+    <string name="settings_test_voice">Test KHIZR Voice</string>
+    <string name="settings_stop_voice">Stop Preview</string>
+</resources>

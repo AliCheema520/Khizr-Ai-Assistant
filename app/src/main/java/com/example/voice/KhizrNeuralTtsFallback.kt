@@ -1,0 +1,392 @@
+package com.example.voice
+
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.media.PlaybackParams
+import android.os.Build
+import android.util.Log
+import com.example.model.LanguageMode
+import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.InlineDataPart
+import com.google.firebase.ai.type.PublicPreviewAPI
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestOptions
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ResponseModality
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.SpeechConfig
+import com.google.firebase.ai.type.SpeechMetadata
+import com.google.firebase.ai.type.TextPart
+import com.google.firebase.ai.type.Voice
+import com.google.firebase.ai.type.generationConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.coroutines.coroutineContext
+
+private const val TAG = "KhizrAlgenibVoice"
+
+/**
+ * Primary Gemini TTS speech engine for KHIZR using Firebase AI Logic (`Voice("Algenib")`).
+ *
+ * Uses `gemini-3.8-flash-tts` (studio fidelity & difficult pronunciation) with automatic
+ * failover to `gemini-3.8-flash-lite-tts` on transient timeouts, quota, or 503 errors.
+ * Streams 24 kHz 16-bit mono PCM chunks directly into Android [AudioTrack] for low-latency
+ * playback with zero hardcoded API keys (protected by Firebase App Check).
+ */
+@OptIn(PublicPreviewAPI::class)
+class KhizrNeuralTtsFallback {
+
+    companion object {
+        const val PRIMARY_VOICE_NAME = "Algenib"
+        const val PRIMARY_TTS_MODEL = "gemini-3.8-flash-tts"
+        const val FALLBACK_TTS_MODEL = "gemini-3.8-flash-lite-tts"
+        private const val DEFAULT_SAMPLE_RATE_HZ = 24_000
+        private const val MAX_NEURAL_TTS_CHARS = 1_400
+        private const val PRIMARY_SYNTHESIS_TIMEOUT_MS = 25_000L
+        private const val FALLBACK_SYNTHESIS_TIMEOUT_MS = 30_000L
+    }
+
+    private val trackLock = Any()
+    private var activeAudioTrack: AudioTrack? = null
+
+    private fun createTtsModel(modelName: String, timeoutMs: Long): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseModalities = listOf(ResponseModality.AUDIO)
+                // Omit languageCode so all 3 languages (English, Urdu, Roman Urdu) auto-detect
+                // cleanly across mixed sentences while preserving the Algenib speaker timbre.
+                speechConfig = SpeechConfig(
+                    voice = Voice(PRIMARY_VOICE_NAME)
+                )
+            },
+            requestOptions = RequestOptions(timeoutInMillis = timeoutMs)
+        )
+
+    private val primaryTtsModel by lazy {
+        createTtsModel(PRIMARY_TTS_MODEL, PRIMARY_SYNTHESIS_TIMEOUT_MS)
+    }
+
+    private val fallbackTtsModel by lazy {
+        createTtsModel(FALLBACK_TTS_MODEL, FALLBACK_SYNTHESIS_TIMEOUT_MS)
+    }
+
+    /**
+     * Synthesizes [text] with the Gemini `Algenib` voice and streams PCM audio directly
+     * into Android [AudioTrack] on the Media stream. Invokes [onPlaybackStarted] as soon
+     * as the first audio chunk begins playing.
+     */
+    suspend fun synthesizeAndPlay(
+        text: String,
+        languageMode: LanguageMode,
+        speechRate: Float,
+        onPlaybackStarted: () -> Unit
+    ) = withContext(Dispatchers.IO) {
+        val clipped = text.trim().take(MAX_NEURAL_TTS_CHARS)
+        if (clipped.isEmpty()) return@withContext
+
+        val speechPayload = KhizrPronunciation.formatForGeminiTts(clipped, languageMode)
+        if (speechPayload.transcript.isBlank()) return@withContext
+
+        val promptContent = Content(
+            parts = listOf(
+                TextPart(
+                    text = speechPayload.transcript,
+                    speechMetadata = SpeechMetadata(style = speechPayload.style)
+                )
+            )
+        )
+
+        var playbackNotified = false
+        val notifyStarted = {
+            if (!playbackNotified) {
+                playbackNotified = true
+                onPlaybackStarted()
+            }
+        }
+
+        try {
+            withTimeout(PRIMARY_SYNTHESIS_TIMEOUT_MS) {
+                streamAndPlay(
+                    model = primaryTtsModel,
+                    prompt = promptContent,
+                    speechRate = speechRate,
+                    onFirstChunkPlayed = notifyStarted
+                )
+            }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            if (playbackNotified) {
+                throw IllegalStateException("Algenib voice stream timed out mid-playback.", e)
+            }
+            Log.w(TAG, "Primary Algenib TTS timed out; failing over to $FALLBACK_TTS_MODEL", e)
+            playWithFallbackModel(promptContent, speechRate, notifyStarted)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (playbackNotified || !isTransientFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Primary Algenib TTS hit transient error; failing over to $FALLBACK_TTS_MODEL", e)
+            playWithFallbackModel(promptContent, speechRate, notifyStarted)
+        }
+    }
+
+    private suspend fun playWithFallbackModel(
+        prompt: Content,
+        speechRate: Float,
+        onFirstChunkPlayed: () -> Unit
+    ) {
+        withTimeout(FALLBACK_SYNTHESIS_TIMEOUT_MS) {
+            streamAndPlay(
+                model = fallbackTtsModel,
+                prompt = prompt,
+                speechRate = speechRate,
+                onFirstChunkPlayed = onFirstChunkPlayed
+            )
+        }
+    }
+
+    private suspend fun streamAndPlay(
+        model: GenerativeModel,
+        prompt: Content,
+        speechRate: Float,
+        onFirstChunkPlayed: () -> Unit
+    ) {
+        var track: AudioTrack? = null
+        var receivedAnyAudio = false
+        var activeSampleRate = DEFAULT_SAMPLE_RATE_HZ
+
+        try {
+            model.generateContentStream(prompt).collect { chunk ->
+                coroutineContext.ensureActive()
+                val parts = chunk.candidates.firstOrNull()?.content?.parts.orEmpty()
+                for (part in parts) {
+                    if (part is InlineDataPart && part.inlineData.isNotEmpty()) {
+                        val pcmChunk = stripWavHeaderIfPresent(part.inlineData, part.mimeType)
+                        if (pcmChunk.isEmpty()) continue
+
+                        if (track == null) {
+                            activeSampleRate = parsePcmSampleRate(part.mimeType)
+                            track = createInitializedTrack(activeSampleRate, speechRate)
+                            synchronized(trackLock) {
+                                activeAudioTrack = track
+                            }
+                            track?.play()
+                            onFirstChunkPlayed()
+                            Log.d(
+                                TAG,
+                                "Started $PRIMARY_VOICE_NAME stream (mime=${part.mimeType}, rate=$activeSampleRate)"
+                            )
+                        }
+
+                        receivedAnyAudio = true
+                        writePcmInChunks(track!!, pcmChunk)
+                    }
+                }
+            }
+
+            // If streaming yielded no audio parts (e.g., backend delivered empty stream), try unary once.
+            if (!receivedAnyAudio) {
+                coroutineContext.ensureActive()
+                val unary = model.generateContent(prompt)
+                val part = unary.candidates.firstOrNull()?.content?.parts
+                    ?.filterIsInstance<InlineDataPart>()
+                    ?.firstOrNull { it.inlineData.isNotEmpty() }
+                    ?: throw IllegalStateException("Gemini Algenib voice returned empty audio.")
+
+                val pcm = stripWavHeaderIfPresent(part.inlineData, part.mimeType)
+                if (pcm.isEmpty()) {
+                    throw IllegalStateException("Gemini Algenib voice returned empty audio payload.")
+                }
+
+                activeSampleRate = parsePcmSampleRate(part.mimeType)
+                val created = createInitializedTrack(activeSampleRate, speechRate)
+                track = created
+                synchronized(trackLock) {
+                    activeAudioTrack = created
+                }
+                created.play()
+                onFirstChunkPlayed()
+                writePcmInChunks(created, pcm)
+            }
+
+            coroutineContext.ensureActive()
+            try {
+                track?.stop()
+            } catch (_: Exception) {
+            }
+        } finally {
+            track?.let { releaseTrackSafely(it) }
+        }
+    }
+
+    private suspend fun writePcmInChunks(track: AudioTrack, pcmBytes: ByteArray) {
+        val chunkSize = 4800
+        var offset = 0
+        while (offset < pcmBytes.size) {
+            coroutineContext.ensureActive()
+            val toWrite = minOf(chunkSize, pcmBytes.size - offset)
+            val written = track.write(pcmBytes, offset, toWrite, AudioTrack.WRITE_BLOCKING)
+            if (written < 0) {
+                Log.w(TAG, "AudioTrack.write returned error=$written")
+                break
+            }
+            if (written == 0) break
+            offset += written
+        }
+    }
+
+    private fun createInitializedTrack(sampleRateHz: Int, speechRate: Float): AudioTrack {
+        val minBuf = AudioTrack.getMinBufferSize(
+            sampleRateHz,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+        if (minBuf == AudioTrack.ERROR || minBuf == AudioTrack.ERROR_BAD_VALUE) {
+            throw IllegalStateException("Device audio output buffer could not be initialized.")
+        }
+
+        val bufferSize = maxOf(minBuf * 2, 8192)
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        val audioFormat = AudioFormat.Builder()
+            .setSampleRate(sampleRateHz)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+            .build()
+
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(audioAttributes)
+            .setAudioFormat(audioFormat)
+            .setBufferSizeInBytes(bufferSize)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            track.release()
+            throw IllegalStateException("AudioTrack failed to initialize for Algenib playback.")
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val safeSpeed = speechRate.coerceIn(0.75f, 1.30f)
+            if (kotlin.math.abs(safeSpeed - 1.0f) > 0.03f) {
+                try {
+                    track.playbackParams = PlaybackParams().setSpeed(safeSpeed)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not apply AudioTrack playback speed=$safeSpeed", e)
+                }
+            }
+        }
+        return track
+    }
+
+    private fun releaseTrackSafely(track: AudioTrack) {
+        synchronized(trackLock) {
+            if (activeAudioTrack === track) {
+                activeAudioTrack = null
+            }
+        }
+        try {
+            if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                track.pause()
+                track.flush()
+                track.stop()
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            track.release()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error releasing AudioTrack", e)
+        }
+    }
+
+    /** Immediately halts active AudioTrack playback. Safe to call from any thread. */
+    fun stopPlayback() {
+        synchronized(trackLock) {
+            val track = activeAudioTrack ?: return
+            try {
+                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                    track.pause()
+                    track.flush()
+                    track.stop()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Non-fatal error stopping AudioTrack", e)
+            }
+        }
+    }
+
+    /**
+     * Strips any RIFF/WAVE header if the backend returned `audio/wav` so raw 16-bit PCM
+     * samples can be written directly into [AudioTrack] without an audible header click.
+     */
+    internal fun stripWavHeaderIfPresent(bytes: ByteArray, mimeType: String?): ByteArray {
+        val looksLikeRiff = bytes.size >= 44 &&
+            bytes[0] == 'R'.code.toByte() &&
+            bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() &&
+            bytes[3] == 'F'.code.toByte() &&
+            bytes[8] == 'W'.code.toByte() &&
+            bytes[9] == 'A'.code.toByte() &&
+            bytes[10] == 'V'.code.toByte() &&
+            bytes[11] == 'E'.code.toByte()
+
+        if (!looksLikeRiff && mimeType?.contains("wav", ignoreCase = true) != true) {
+            return bytes
+        }
+        if (!looksLikeRiff) return bytes
+
+        var offset = 12
+        while (offset + 8 <= bytes.size) {
+            val id0 = bytes[offset].toInt().toChar()
+            val id1 = bytes[offset + 1].toInt().toChar()
+            val id2 = bytes[offset + 2].toInt().toChar()
+            val id3 = bytes[offset + 3].toInt().toChar()
+            val chunkSize = ByteBuffer.wrap(bytes, offset + 4, 4)
+                .order(ByteOrder.LITTLE_ENDIAN)
+                .int
+            if (id0 == 'd' && id1 == 'a' && id2 == 't' && id3 == 'a') {
+                val dataStart = offset + 8
+                val safeEnd = if (chunkSize > 0) minOf(bytes.size, dataStart + chunkSize) else bytes.size
+                return bytes.copyOfRange(dataStart, safeEnd)
+            }
+            if (chunkSize < 0) break
+            val paddedSize = chunkSize + (chunkSize and 1)
+            offset += 8 + paddedSize
+        }
+        return bytes.copyOfRange(44, bytes.size)
+    }
+
+    internal fun parsePcmSampleRate(mimeType: String?): Int {
+        if (mimeType.isNullOrBlank()) return DEFAULT_SAMPLE_RATE_HZ
+        val match = Regex("rate=(\\d+)", RegexOption.IGNORE_CASE).find(mimeType)
+        return match?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(8_000, 48_000)
+            ?: DEFAULT_SAMPLE_RATE_HZ
+    }
+
+    private fun isTransientFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) return true
+        if (e is ServerException) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("app check" in msg || "400" in msg || "401" in msg || "403" in msg) return false
+            return "429" in msg || "503" in msg || "504" in msg ||
+                "unavailable" in msg || "overloaded" in msg || "quota" in msg
+        }
+        return false
+    }
+}

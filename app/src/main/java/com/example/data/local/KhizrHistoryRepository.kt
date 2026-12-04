@@ -1,0 +1,78 @@
+package com.example.data.local
+
+import com.example.model.LanguageMode
+import kotlinx.coroutines.flow.Flow
+
+class KhizrHistoryRepository(private val dao: KhizrDao) {
+
+    val sessions: Flow<List<ConversationSessionEntity>> = dao.observeAllSessions()
+
+    fun observeMessages(sessionId: Long): Flow<List<ChatMessageEntity>> {
+        return dao.observeMessagesForSession(sessionId)
+    }
+
+    suspend fun getMessagesOnce(sessionId: Long): List<ChatMessageEntity> {
+        return dao.getMessagesForSessionOnce(sessionId)
+    }
+
+    suspend fun createSession(
+        firstUserMessage: String,
+        languageMode: LanguageMode
+    ): Long {
+        val now = System.currentTimeMillis()
+        val cleanTitle = firstUserMessage.trim().replace("\n", " ").take(48).ifBlank {
+            "KHIZR Session"
+        }
+        return dao.insertSession(
+            ConversationSessionEntity(
+                title = cleanTitle,
+                languageCode = languageMode.code,
+                lastMessagePreview = firstUserMessage.trim().take(120),
+                messageCount = 0,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+    }
+
+    suspend fun appendMessage(
+        sessionId: Long,
+        role: String,
+        content: String,
+        languageTag: String
+    ): Long {
+        val now = System.currentTimeMillis()
+        val insertedId = dao.insertMessage(
+            ChatMessageEntity(
+                sessionId = sessionId,
+                role = role,
+                content = content,
+                languageTag = languageTag,
+                timestamp = now
+            )
+        )
+        val existingSession = dao.getSessionById(sessionId)
+        val count = dao.getMessageCount(sessionId)
+        val updatedTitle = if (existingSession == null || existingSession.title == "KHIZR Session") {
+            content.trim().replace("\n", " ").take(48).ifBlank { "KHIZR Session" }
+        } else {
+            existingSession.title
+        }
+        dao.updateSessionMetadata(
+            sessionId = sessionId,
+            title = updatedTitle,
+            preview = content.trim().replace("\n", " ").take(120),
+            messageCount = count,
+            updatedAt = now
+        )
+        return insertedId
+    }
+
+    suspend fun deleteSession(sessionId: Long) {
+        dao.deleteSession(sessionId)
+    }
+
+    suspend fun clearAllSessions() {
+        dao.deleteAllSessions()
+    }
+}

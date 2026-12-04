@@ -1,0 +1,6 @@
+{
+  "name": "Khizr",
+  "description": "Futuristic personal AI voice and chat assistant supporting Urdu, Roman Urdu, and English.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
