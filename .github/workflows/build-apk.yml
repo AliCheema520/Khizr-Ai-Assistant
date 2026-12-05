@@ -53,10 +53,55 @@ jobs:
               exit 1
             fi
           fi
-          python3 -c "import json; d=json.load(open('app/google-services.json')); assert d.get('project_info',{}).get('project_id')" || {
-            echo "::error::app/google-services.json or GOOGLE_SERVICES_JSON secret is not valid Firebase JSON. Make sure you copied the full JSON file."
-            exit 1
-          }
+          python3 - <<'PY'
+          import base64, json, re, sys
+
+          raw = open("app/google-services.json", "r", encoding="utf-8-sig").read().strip()
+
+          def try_save(text):
+              data = json.loads(text)
+              if isinstance(data, dict) and data.get("project_info", {}).get("project_id"):
+                  with open("app/google-services.json", "w", encoding="utf-8") as f:
+                      json.dump(data, f, indent=2)
+                  return True
+              return False
+
+          def strip_line_nums(s):
+              if re.match(r"^\s*1[:\s]+\{", s):
+                  return re.sub(r"(?m)^\s*\d+(?::\s*|\s+)", "", s)
+              return s
+
+          for candidate in (raw, strip_line_nums(raw)):
+              try:
+                  if try_save(candidate):
+                      sys.exit(0)
+              except Exception:
+                  pass
+
+          try:
+              decoded = base64.b64decode(raw, validate=True).decode("utf-8-sig").strip()
+              if try_save(decoded):
+                  sys.exit(0)
+          except Exception:
+              pass
+
+          start, end = raw.find("{"), raw.rfind("}")
+          err_detail = "No JSON object found"
+          if start != -1 and end > start:
+              sliced = strip_line_nums(raw[start:end + 1])
+              try:
+                  if try_save(sliced):
+                      sys.exit(0)
+              except Exception as exc:
+                  err_detail = str(exc)
+
+          print(
+              f"::error::GOOGLE_SERVICES_JSON is invalid Firebase JSON "
+              f"(len={len(raw)}, startsWithBrace={raw.startswith('{')}, endsWithBrace={raw.endswith('}')}, detail={err_detail}). "
+              f"Paste the complete google-services.json file from {{ to }}."
+          )
+          sys.exit(1)
+          PY
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
