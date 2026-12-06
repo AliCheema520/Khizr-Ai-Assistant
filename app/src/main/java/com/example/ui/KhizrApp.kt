@@ -42,8 +42,10 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -245,8 +247,22 @@ fun KhizrApp(
     LaunchedEffect(uiState.errorMessage) {
         val err = uiState.errorMessage
         if (!err.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(message = err, withDismissAction = true)
+            val isAppCheckError = err.contains("app check", ignoreCase = true)
+            val result = snackbarHostState.showSnackbar(
+                message = if (isAppCheckError) {
+                    "$err Tap Token to copy your phone's debug token for Firebase Console."
+                } else {
+                    err
+                },
+                actionLabel = if (isAppCheckError) "Token" else null,
+                withDismissAction = true,
+                duration = if (isAppCheckError) SnackbarDuration.Long else SnackbarDuration.Short
+            )
             viewModel.clearError()
+            if (result == SnackbarResult.ActionPerformed && isAppCheckError) {
+                selectedAiToolId = null
+                viewModel.navigateTo(KhizrDestination.INTEGRATIONS)
+            }
         }
     }
 

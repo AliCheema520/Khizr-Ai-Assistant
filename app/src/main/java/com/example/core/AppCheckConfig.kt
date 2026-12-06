@@ -72,3 +72,51 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
     }
 }
+
+/**
+ * Reads the locally persisted Firebase App Check debug secret in DEBUG builds.
+ * Returns null in release builds or if FirebaseApp is not initialized.
+ */
+fun readDebugAppCheckSecret(context: Context): String? {
+    if (!BuildConfig.DEBUG) return null
+    return try {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context)
+        }
+        val persistenceKey = FirebaseApp.getInstance().persistenceKey
+        val prefs = context.getSharedPreferences(
+            "$DEBUG_STORE_PREFIX$persistenceKey",
+            Context.MODE_PRIVATE
+        )
+        prefs.getString(DEBUG_SECRET_KEY, null)?.takeIf { it.isNotBlank() }
+    } catch (e: Exception) {
+        Log.w(TAG, "Unable to read App Check debug secret", e)
+        null
+    }
+}
+
+/**
+ * Ensures DebugAppCheckProvider has generated its device secret (if no Intent extra was passed)
+ * and delivers the secret string to [onResult].
+ */
+fun ensureAndReadDebugAppCheckSecret(context: Context, onResult: (String?) -> Unit) {
+    if (!BuildConfig.DEBUG) {
+        onResult(null)
+        return
+    }
+    val existing = readDebugAppCheckSecret(context)
+    if (!existing.isNullOrBlank()) {
+        onResult(existing)
+        return
+    }
+    try {
+        FirebaseAppCheck.getInstance()
+            .getAppCheckToken(false)
+            .addOnCompleteListener {
+                onResult(readDebugAppCheckSecret(context))
+            }
+    } catch (e: Exception) {
+        Log.w(TAG, "Unable to trigger App Check token lookup", e)
+        onResult(readDebugAppCheckSecret(context))
+    }
+}
