@@ -71,7 +71,17 @@ jobs:
                   return re.sub(r"(?m)^\s*\d+(?::\s*|\s+)", "", s)
               return s
 
-          for candidate in (raw, strip_line_nums(raw)):
+          def candidates_for(text):
+              stripped = strip_line_nums(text)
+              items = []
+              for base in (text, stripped):
+                  items.append(base)
+                  items.append("{" + base)
+                  items.append(base + "}")
+                  items.append("{" + base + "}")
+              return items
+
+          for candidate in candidates_for(raw):
               try:
                   if try_save(candidate):
                       sys.exit(0)
@@ -80,20 +90,24 @@ jobs:
 
           try:
               decoded = base64.b64decode(raw, validate=True).decode("utf-8-sig").strip()
-              if try_save(decoded):
-                  sys.exit(0)
+              for candidate in candidates_for(decoded):
+                  try:
+                      if try_save(candidate):
+                          sys.exit(0)
+                  except Exception:
+                      pass
           except Exception:
               pass
 
           start, end = raw.find("{"), raw.rfind("}")
-          err_detail = "No JSON object found"
+          err_detail = "No valid Firebase JSON object found"
           if start != -1 and end > start:
-              sliced = strip_line_nums(raw[start:end + 1])
-              try:
-                  if try_save(sliced):
-                      sys.exit(0)
-              except Exception as exc:
-                  err_detail = str(exc)
+              for candidate in candidates_for(raw[start:end + 1]):
+                  try:
+                      if try_save(candidate):
+                          sys.exit(0)
+                  except Exception as exc:
+                      err_detail = str(exc)
 
           print(
               f"::error::GOOGLE_SERVICES_JSON is invalid Firebase JSON "
