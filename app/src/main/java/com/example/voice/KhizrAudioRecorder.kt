@@ -5,6 +5,8 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.util.Log
+import com.example.core.KhizrLatencyTracker
+import com.example.core.LatencyStage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,8 +54,8 @@ class KhizrAudioRecorder {
         private const val CALIBRATION_WINDOW_MS = 300L
         private const val BASE_SIGNAL_RMS_THRESHOLD = 0.008f
         private const val CONSECUTIVE_ACTIVE_FRAMES_REQUIRED = 2
-        private const val MIN_ACTIVE_SIGNAL_BEFORE_AUTO_STOP_MS = 900L
-        private const val SILENCE_AUTO_STOP_MS = 1_900L
+        private const val MIN_ACTIVE_SIGNAL_BEFORE_AUTO_STOP_MS = 750L
+        private const val SILENCE_AUTO_STOP_MS = 1_300L
         private const val MIN_PCM_BYTES = 6_400 // 200ms at 16kHz 16-bit mono
     }
 
@@ -99,6 +101,7 @@ class KhizrAudioRecorder {
         _micSignalActive.value = false
         _recordingSeconds.value = 0
         _rmsLevel.value = 0f
+        KhizrLatencyTracker.markStart(LatencyStage.MIC_INITIALIZATION)
 
         recordingJob?.cancel()
         recordingJob = scope.launch(Dispatchers.IO) {
@@ -150,6 +153,7 @@ class KhizrAudioRecorder {
                     }
                     return@launch
                 }
+                KhizrLatencyTracker.markEnd(LatencyStage.MIC_INITIALIZATION)
 
                 val readBuffer = ShortArray(512)
                 var noiseFloor = 0.003f

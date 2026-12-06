@@ -285,4 +285,43 @@ class KhizrCoreUnitTest {
         assertTrue(com.example.model.AiToolId.VIDEO_EDITING in unsupportedToolIds)
         assertTrue(com.example.model.AiToolId.BG_REMOVER in unsupportedToolIds)
     }
+
+    @Test
+    fun `AUTO locale under en-PK normalizes to en-US and optimized timeouts are configured`() {
+        val prev = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("en-PK"))
+            assertEquals(
+                "en-US",
+                com.example.voice.KhizrSpeechRecognizer.resolveLocaleTag(com.example.model.LanguageMode.AUTO)
+            )
+        } finally {
+            java.util.Locale.setDefault(prev)
+        }
+
+        assertEquals("gemini-4-hydrogen", KhizrAiRepository.PRIMARY_CHAT_MODEL)
+        assertEquals("gemini-3.5-flash-lite", KhizrAiRepository.FALLBACK_CHAT_MODEL)
+        assertEquals(3_000L, com.example.voice.KhizrSpeechRecognizer.READY_TIMEOUT_MS)
+        assertEquals(2_500L, com.example.voice.KhizrSpeechRecognizer.END_OF_SPEECH_WATCHDOG_MS)
+        assertEquals(10_000L, com.example.voice.KhizrNeuralTtsFallback.FIRST_AUDIO_TIMEOUT_PRIMARY_MS)
+        assertEquals(12_000L, com.example.voice.KhizrNeuralTtsFallback.FIRST_AUDIO_TIMEOUT_FALLBACK_MS)
+    }
+
+    @Test
+    fun `latency tracker records all 7 voice and AI pipeline stages`() {
+        com.example.core.KhizrLatencyTracker.clearMarks()
+        com.example.core.LatencyStage.entries.forEachIndexed { idx, stage ->
+            com.example.core.KhizrLatencyTracker.record(stage, (idx + 1) * 15L)
+        }
+        val snap = com.example.core.KhizrLatencyTracker.snapshot.value
+        assertEquals(15L, snap.wakeWordDetectionMs)
+        assertEquals(30L, snap.micInitMs)
+        assertEquals(45L, snap.speechRecognitionMs)
+        assertEquals(60L, snap.commandSubmissionMs)
+        assertEquals(75L, snap.geminiFirstTokenMs)
+        assertEquals(90L, snap.geminiCompleteMs)
+        assertEquals(105L, snap.ttsPlaybackStartMs)
+        assertTrue(snap.formatCompactSummary().contains("Wake: 15ms"))
+        assertTrue(snap.formatCompactSummary().contains("TTS: 105ms"))
+    }
 }

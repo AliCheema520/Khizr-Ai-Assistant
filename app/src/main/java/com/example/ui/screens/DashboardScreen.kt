@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridView
@@ -34,11 +35,13 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.VideoCall
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -229,6 +232,23 @@ fun DashboardScreen(
                 selectedMode = uiState.preferences.languageMode,
                 onSelectMode = onSelectLanguage
             )
+
+            val showLiveCard = uiState.isListening ||
+                uiState.isTranscribing ||
+                uiState.isGenerating ||
+                uiState.isPreparingSpeech ||
+                uiState.isSpeaking ||
+                uiState.streamingReply.isNotBlank() ||
+                uiState.latestAssistantReply.isNotBlank()
+
+            if (showLiveCard) {
+                Spacer(modifier = Modifier.height(12.dp))
+                DashboardLiveStatusCard(
+                    uiState = uiState,
+                    onStopOrCancel = onCentralMicClick,
+                    onOpenChat = { onNavigate(KhizrDestination.AI_CHAT) }
+                )
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -505,6 +525,109 @@ private fun QuickActionTile(
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
             )
+        }
+    }
+}
+
+@Composable
+private fun DashboardLiveStatusCard(
+    uiState: KhizrUiState,
+    onStopOrCancel: () -> Unit,
+    onOpenChat: () -> Unit
+) {
+    val activeText = when {
+        uiState.streamingReply.isNotBlank() -> "${uiState.streamingReply} ▍"
+        uiState.latestAssistantReply.isNotBlank() && !uiState.isListening && !uiState.isTranscribing ->
+            uiState.latestAssistantReply
+        uiState.partialTranscript.isNotBlank() -> uiState.partialTranscript
+        else -> ""
+    }
+    val statusHeadline = when {
+        uiState.isTranscribing -> "Transcribing recorded speech…"
+        uiState.isListening -> uiState.recognitionStatusText.ifBlank { "Listening… Speak clearly" }
+        uiState.isGenerating && uiState.streamingReply.isNotBlank() -> "KHIZR • Streaming response"
+        uiState.isGenerating -> "Connecting to Gemini Neural Core…"
+        uiState.isPreparingSpeech -> "Preparing ${uiState.activeVoiceName} voice…"
+        uiState.isSpeaking -> "Speaking via ${uiState.activeVoiceName}"
+        else -> "Latest KHIZR response"
+    }
+    val showSpinner = uiState.isTranscribing || (uiState.isGenerating && uiState.streamingReply.isBlank()) || uiState.isPreparingSpeech
+    val canStop = uiState.isListening || uiState.isTranscribing || uiState.isGenerating || uiState.isPreparingSpeech || uiState.isSpeaking
+
+    KhizrGlassCard(
+        highlighted = uiState.isGenerating || uiState.isListening || uiState.isSpeaking || uiState.isPreparingSpeech,
+        cornerRadius = 18.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("dashboard_live_response_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (showSpinner) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = ElectricCyan,
+                            strokeWidth = 2.dp
+                        )
+                    }
+                    Text(
+                        text = statusHeadline,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (uiState.isListening) PulseEmerald else ElectricCyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (canStop) {
+                        IconButton(
+                            onClick = onStopOrCancel,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("dashboard_live_stop_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.action_cancel),
+                                tint = BrightGold,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    TextButton(onClick = onOpenChat) {
+                        Text(
+                            text = "Open Chat",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ElectricCyan
+                        )
+                    }
+                }
+            }
+
+            if (activeText.isNotBlank()) {
+                UrduAwareText(
+                    text = activeText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FrostWhite,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

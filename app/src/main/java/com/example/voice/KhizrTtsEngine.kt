@@ -10,6 +10,8 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Log
+import com.example.core.KhizrLatencyTracker
+import com.example.core.LatencyStage
 import com.example.model.LanguageMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -51,7 +53,8 @@ private data class SpeechRequest(
 class KhizrTtsEngine(
     context: Context,
     private val scope: CoroutineScope,
-    private val onError: (String) -> Unit = {}
+    private val onError: (String) -> Unit = {},
+    private val onPlaybackFinished: () -> Unit = {}
 ) : TextToSpeech.OnInitListener {
 
     companion object {
@@ -105,6 +108,12 @@ class KhizrTtsEngine(
         }
     }
 
+    fun warmUp() {
+        scope.launch {
+            geminiAlgenibEngine.warmUp()
+        }
+    }
+
     override fun onInit(status: Int) {
         fallbackInitWaitJob?.cancel()
         fallbackInitWaitJob = null
@@ -135,6 +144,7 @@ class KhizrTtsEngine(
                     if (utteranceId == currentUtteranceId) {
                         nativeOnStartReceived = true
                         nativeWatchdogJob?.cancel()
+                        KhizrLatencyTracker.markEnd(LatencyStage.TTS_PLAYBACK_START)
                         _isPreparingSpeech.value = false
                         _isSpeaking.value = true
                     }
@@ -231,6 +241,7 @@ class KhizrTtsEngine(
         _activeVoiceName.value = LABEL_GEMINI_ALGENIB
         _isPreparingSpeech.value = true
         _isSpeaking.value = false
+        KhizrLatencyTracker.markStart(LatencyStage.TTS_PLAYBACK_START)
 
         runGeminiAlgenibPrimary(request)
     }
@@ -308,6 +319,7 @@ class KhizrTtsEngine(
                     onPlaybackStarted = {
                         if (currentUtteranceId == request.utteranceId) {
                             algenibPlaybackStarted = true
+                            KhizrLatencyTracker.markEnd(LatencyStage.TTS_PLAYBACK_START)
                             _activeVoiceName.value = LABEL_GEMINI_ALGENIB
                             _isPreparingSpeech.value = false
                             _isSpeaking.value = true
@@ -478,6 +490,7 @@ class KhizrTtsEngine(
             _isSpeaking.value = false
             _speakingText.value = null
             abandonAudioFocus()
+            onPlaybackFinished()
         }
     }
 

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -45,7 +46,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.core.KhizrLatencySnapshot
+import com.example.core.KhizrLatencyTracker
 import com.example.core.ensureAndReadDebugAppCheckSecret
 import com.example.model.IntegrationState
 import com.example.model.KhizrDefaults
@@ -231,6 +235,14 @@ fun IntegrationsScreen(
                 }
             }
 
+            val latencySnapshot by KhizrLatencyTracker.snapshot.collectAsStateWithLifecycle()
+            PipelineLatencyTelemetryCard(
+                snapshot = latencySnapshot,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+            )
+
             KhizrGlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -248,6 +260,69 @@ fun IntegrationsScreen(
                             HorizontalDivider(color = CyanBorderSubtle.copy(alpha = 0.5f))
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PipelineLatencyTelemetryCard(
+    snapshot: KhizrLatencySnapshot,
+    modifier: Modifier = Modifier
+) {
+    val rows = listOf(
+        "Wake-word detection" to snapshot.wakeWordDetectionMs,
+        "Microphone initialization" to snapshot.micInitMs,
+        "Speech recognition" to snapshot.speechRecognitionMs,
+        "Command submission" to snapshot.commandSubmissionMs,
+        "Gemini first-token" to snapshot.geminiFirstTokenMs,
+        "Complete AI response" to snapshot.geminiCompleteMs,
+        "Text-to-speech playback" to snapshot.ttsPlaybackStartMs
+    )
+
+    KhizrGlassCard(modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Speed,
+                    contentDescription = null,
+                    tint = ElectricCyan,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "Pipeline Latency Telemetry (Live)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = FrostWhite
+                )
+            }
+            rows.forEachIndexed { idx, (label, ms) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TelemetrySlate
+                    )
+                    Text(
+                        text = if (ms == null) "—" else "${ms} ms",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (ms == null) TelemetrySlate else PulseEmerald
+                    )
+                }
+                if (idx < rows.lastIndex) {
+                    HorizontalDivider(color = CyanBorderSubtle.copy(alpha = 0.35f))
                 }
             }
         }

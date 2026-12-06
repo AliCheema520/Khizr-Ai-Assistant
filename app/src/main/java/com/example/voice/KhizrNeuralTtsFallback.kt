@@ -57,8 +57,8 @@ class KhizrNeuralTtsFallback {
         const val FALLBACK_TTS_MODEL = "gemini-3.8-flash-lite-tts"
         private const val DEFAULT_SAMPLE_RATE_HZ = 24_000
         private const val MAX_NEURAL_TTS_CHARS = 1_400
-        private const val FIRST_AUDIO_TIMEOUT_PRIMARY_MS = 22_000L
-        private const val FIRST_AUDIO_TIMEOUT_FALLBACK_MS = 25_000L
+        internal const val FIRST_AUDIO_TIMEOUT_PRIMARY_MS = 10_000L
+        internal const val FIRST_AUDIO_TIMEOUT_FALLBACK_MS = 12_000L
         private const val STREAM_REQUEST_TIMEOUT_MS = 120_000L
     }
 
@@ -90,6 +90,16 @@ class KhizrNeuralTtsFallback {
 
     private val fallbackTtsModel by lazy {
         createTtsModel(FALLBACK_TTS_MODEL)
+    }
+
+    /** Pre-initializes Algenib TTS model clients off the main thread. */
+    suspend fun warmUp() = withContext(Dispatchers.IO) {
+        runCatching {
+            primaryTtsModel
+            fallbackTtsModel
+        }.onFailure { err ->
+            Log.d(TAG, "Algenib TTS warmUp deferred: ${err.message}")
+        }
     }
 
     /**

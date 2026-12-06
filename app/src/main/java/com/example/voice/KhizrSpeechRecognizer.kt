@@ -9,6 +9,8 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import com.example.core.KhizrLatencyTracker
+import com.example.core.LatencyStage
 import com.example.model.LanguageMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,23 +29,38 @@ enum class SpeechRecognitionPhase {
 }
 
 /**
- * Native Android SpeechRecognizer controller for KHIZR.
+ * High-speed native Android SpeechRecognizer controller for KHIZR.
  * - Executes all SpeechRecognizer lifecycle calls strictly on the Main Looper
- * - Prevents duplicate sessions via session-active guard and monotonic session tokens
- * - Implements full onReadyForSpeech (onstart), onBeginningOfSpeech, onPartialResults,
- *   onEndOfSpeech (onend), onResults (onresult), and onError / ERROR_NO_MATCH (onnomatch) handling
- * - Adds a post-onEndOfSpeech watchdog so stalled recognizers never hang silently
+ * - Normalizes unsupported regional locales (such as en-PK) to en-US so initialization never stalls
+ * - Reuses warm SpeechRecognizer instances across turns and pre-warms binder connection
+ * - Automatically recreates and retries once if an OEM recognizer reports ERROR_RECOGNIZER_BUSY
  * - Supports English (en-US), Urdu (ur-PK with en-US fallback), and Roman Urdu (en-US)
- * - Emits clear diagnostic errors with exact Android error names/codes and locale
+ * - Records mic initialization & speech recognition latency via KhizrLatencyTracker
  */
 class KhizrSpeechRecognizer(private val context: Context) {
 
     companion object {
-        private const val END_OF_SPEECH_WATCHDOG_MS = 5_000L
-        private const val READY_TIMEOUT_MS = 4_000L
+        internal const val END_OF_SPEECH_WATCHDOG_MS = 2_500L
+        internal const val READY_TIMEOUT_MS = 3_000L
+        internal const val MIN_SPEECH_INPUT_MS = 700L
+        internal const val COMPLETE_SILENCE_MS = 950L
+        internal const val POSSIBLE_SILENCE_MS = 750L
+
+        private val SUPPORTED_EN_LOCALES = setOf("en-US", "en-GB", "en-AU", "en-CA", "en-IN")
 
         internal fun resolveLocaleTag(languageMode: LanguageMode): String = when (languageMode) {
-            LanguageMode.AUTO -> Locale.getDefault().toLanguageTag().ifBlank { "en-US" }
+            LanguageMode.AUTO -> {
+                val sysLocale = Locale.getDefault()
+                val lang = sysLocale.language.lowercase(Locale.ROOT)
+                when {
+                    lang == "ur" -> "ur-PK"
+                    lang == "en" -> {
+                        val tag = sysLocale.toLanguageTag()
+                        if (tag in SUPPORTED_EN_LOCALES) tag else "en-US"
+                    }
+                    else -> "en-US"
+                }
+            }
             LanguageMode.ENGLISH -> "en-US"
             LanguageMode.ROMAN_URDU -> "en-US"
             LanguageMode.URDU -> "ur-PK"
@@ -103,6 +120,7 @@ class KhizrSpeechRecognizer(private val context: Context) {
     private var activeSessionToken: Long = 0L
 
     private var speechRecognizer: SpeechRecognizer? = null
+    private var needsRecreateRecognizer: Boolean = true
     private var isSessionActive: Boolean = false
 
     private val _isListening = MutableStateFlow(false)
@@ -125,6 +143,7 @@ class KhizrSpeechRecognizer(private val context: Context) {
     private var activeOnFinal: ((String) -> Unit)? = null
     private var activeOnError: ((String) -> Unit)? = null
     private var retriedWithFallbackLocale: Boolean = false
+    private var retriedAfterBusy: Boolean = false
     private var resultDelivered: Boolean = false
     private var currentLocale: String = "en-US"
     private var currentLanguageMode: LanguageMode = LanguageMode.AUTO
@@ -133,6 +152,22 @@ class KhizrSpeechRecognizer(private val context: Context) {
     private var endOfSpeechWatchdogRunnable: Runnable? = null
 
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
+
+    /**
+     * Pre-binds Android's RecognitionService binder on the Main Looper so the first mic tap starts immediately.
+     */
+    fun warmUp() {
+        mainHandler.post {
+            if (isSessionActive || speechRecognizer != null || !isAvailable()) return@post
+            runCatching {
+                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
+                needsRecreateRecognizer = false
+                Log.d(TAG, "SpeechRecognizer pre-warmed.")
+            }.onFailure {
+                needsRecreateRecognizer = true
+            }
+        }
+    }
 
     fun startListening(
         languageMode: LanguageMode,
@@ -162,6 +197,7 @@ class KhizrSpeechRecognizer(private val context: Context) {
             activeOnFinal = onFinalResult
             activeOnError = onError
             retriedWithFallbackLocale = false
+            retriedAfterBusy = false
             resultDelivered = false
             currentLanguageMode = languageMode
             latestPartial = ""
@@ -169,23 +205,28 @@ class KhizrSpeechRecognizer(private val context: Context) {
             _rmsLevel.value = 0f
 
             val localeTag = resolveLocaleTag(languageMode)
-            beginRecognition(token, localeTag)
+            KhizrLatencyTracker.markStart(LatencyStage.MIC_INITIALIZATION)
+            beginRecognition(token, localeTag, forceFresh = needsRecreateRecognizer)
         }
     }
 
-    private fun beginRecognition(token: Long, localeTag: String) {
+    private fun beginRecognition(token: Long, localeTag: String, forceFresh: Boolean) {
         if (token != activeSessionToken) return
 
         clearTimers()
+        if (currentLocale != localeTag) {
+            needsRecreateRecognizer = true
+        }
         currentLocale = localeTag
         _activeLocaleTag.value = localeTag
         _phase.value = SpeechRecognitionPhase.INITIALIZING
         _isListening.value = true
 
         try {
-            // Always create a fresh recognizer instance to avoid ERROR_RECOGNIZER_BUSY on Android 12+
-            destroyRecognizerInternal()
-            val recognizer = createFreshRecognizer(token)
+            if (forceFresh || needsRecreateRecognizer || speechRecognizer == null) {
+                destroyRecognizerInternal()
+            }
+            val recognizer = obtainRecognizer(token)
 
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(
@@ -196,30 +237,35 @@ class KhizrSpeechRecognizer(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, MIN_SPEECH_INPUT_MS)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, COMPLETE_SILENCE_MS)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, POSSIBLE_SILENCE_MS)
             }
 
             armReadyTimeout(token, localeTag)
             recognizer.startListening(intent)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to initialize Android SpeechRecognizer ($localeTag)", e)
-            finishSession(token)
+            needsRecreateRecognizer = true
+            finishSession(token, destroyRecognizer = true)
             activeOnError?.invoke(
                 "SpeechRecognizer initialization failed ($localeTag): ${e.localizedMessage ?: e.javaClass.simpleName}"
             )
         }
     }
 
-    private fun createFreshRecognizer(token: Long): SpeechRecognizer {
-        val recognizer = SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
+    private fun obtainRecognizer(token: Long): SpeechRecognizer {
+        val recognizer = speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(context.applicationContext).also {
+            speechRecognizer = it
+        }
+        needsRecreateRecognizer = false
         recognizer.setRecognitionListener(object : RecognitionListener {
-            // Equivalent to onstart: recognition service is initialized and ready for speech
             override fun onReadyForSpeech(params: Bundle?) {
                 if (token != activeSessionToken) return
                 clearReadyTimeout()
+                KhizrLatencyTracker.markEnd(LatencyStage.MIC_INITIALIZATION)
+                KhizrLatencyTracker.markStart(LatencyStage.SPEECH_RECOGNITION)
                 _isListening.value = true
                 _phase.value = SpeechRecognitionPhase.READY
                 Log.d(TAG, "SpeechRecognizer ready for speech (locale=$currentLocale)")
@@ -241,7 +287,6 @@ class KhizrSpeechRecognizer(private val context: Context) {
 
             override fun onBufferReceived(buffer: ByteArray?) = Unit
 
-            // Equivalent to onend: user stopped speaking; waiting for final transcript from engine
             override fun onEndOfSpeech() {
                 if (token != activeSessionToken) return
                 clearReadyTimeout()
@@ -251,26 +296,40 @@ class KhizrSpeechRecognizer(private val context: Context) {
                 Log.d(TAG, "SpeechRecognizer onEndOfSpeech; awaiting final results")
             }
 
-            // Equivalent to onerror + onnomatch (ERROR_NO_MATCH)
             override fun onError(error: Int) {
                 if (token != activeSessionToken) return
                 clearTimers()
                 _rmsLevel.value = 0f
 
                 if (resultDelivered) {
-                    finishSession(token)
+                    finishSession(token, destroyRecognizer = false)
+                    return
+                }
+
+                // Recover automatically from busy/stale binder state once with a fresh instance
+                if ((error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                        error == SpeechRecognizer.ERROR_CLIENT) && !retriedAfterBusy
+                ) {
+                    retriedAfterBusy = true
+                    needsRecreateRecognizer = true
+                    Log.w(TAG, "SpeechRecognizer busy/client error=$error; recreating cleanly and retrying.")
+                    mainHandler.postDelayed({
+                        if (token == activeSessionToken && !resultDelivered) {
+                            beginRecognition(token, currentLocale, forceFresh = true)
+                        }
+                    }, 120L)
                     return
                 }
 
                 // If Urdu (ur-PK) or regional speech pack is missing, retry once in en-US
                 if ((error == 12 || error == 13) && !retriedWithFallbackLocale && currentLocale != "en-US") {
                     retriedWithFallbackLocale = true
+                    needsRecreateRecognizer = true
                     Log.w(TAG, "Locale $currentLocale unavailable (code=$error); retrying with en-US.")
-                    beginRecognition(token, "en-US")
+                    beginRecognition(token, "en-US", forceFresh = true)
                     return
                 }
 
-                // Preserve already-recognized partial words if engine ends with NO_MATCH or TIMEOUT
                 val salvaged = latestPartial.trim()
                 if (salvaged.isNotEmpty() &&
                     (error == SpeechRecognizer.ERROR_NO_MATCH ||
@@ -281,19 +340,25 @@ class KhizrSpeechRecognizer(private val context: Context) {
                     return
                 }
 
+                val fatalError = error == SpeechRecognizer.ERROR_CLIENT ||
+                    error == SpeechRecognizer.ERROR_AUDIO ||
+                    error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                if (fatalError) {
+                    needsRecreateRecognizer = true
+                }
+
                 val diagnosticMessage = mapSpeechError(error, currentLocale)
                 Log.w(TAG, "SpeechRecognizer error ($error, locale=$currentLocale): $diagnosticMessage")
-                finishSession(token)
+                finishSession(token, destroyRecognizer = fatalError)
                 activeOnError?.invoke(diagnosticMessage)
             }
 
-            // Equivalent to onresult: extract top non-blank recognized transcript
             override fun onResults(results: Bundle?) {
                 if (token != activeSessionToken) return
                 clearTimers()
                 _rmsLevel.value = 0f
                 if (resultDelivered) {
-                    finishSession(token)
+                    finishSession(token, destroyRecognizer = false)
                     return
                 }
 
@@ -306,7 +371,7 @@ class KhizrSpeechRecognizer(private val context: Context) {
                     deliverFinal(token, best)
                 } else {
                     Log.w(TAG, "SpeechRecognizer onResults returned empty match list ($currentLocale)")
-                    finishSession(token)
+                    finishSession(token, destroyRecognizer = false)
                     activeOnError?.invoke(
                         mapSpeechError(SpeechRecognizer.ERROR_NO_MATCH, currentLocale)
                     )
@@ -329,7 +394,6 @@ class KhizrSpeechRecognizer(private val context: Context) {
 
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
         })
-        speechRecognizer = recognizer
         return recognizer
     }
 
@@ -339,10 +403,11 @@ class KhizrSpeechRecognizer(private val context: Context) {
             if (token != activeSessionToken || resultDelivered) return@Runnable
             if (_phase.value == SpeechRecognitionPhase.INITIALIZING) {
                 Log.w(TAG, "SpeechRecognizer did not become ready within ${READY_TIMEOUT_MS}ms ($localeTag)")
-                finishSession(token)
+                needsRecreateRecognizer = true
+                finishSession(token, destroyRecognizer = true)
                 activeOnError?.invoke(
                     "Android SpeechRecognizer did not initialize in time ($localeTag). " +
-                        "The preview emulator may lack Google Speech Services — try Gemini Audio Transcription in Settings."
+                        "Check Google Speech Services or switch to Gemini Audio Transcription in Settings."
                 )
             }
         }
@@ -360,7 +425,8 @@ class KhizrSpeechRecognizer(private val context: Context) {
                 deliverFinal(token, salvaged)
             } else {
                 Log.w(TAG, "SpeechRecognizer stalled after onEndOfSpeech with no results.")
-                finishSession(token)
+                needsRecreateRecognizer = true
+                finishSession(token, destroyRecognizer = true)
                 activeOnError?.invoke(
                     "Speech recognition timed out while finalizing ($currentLocale). " +
                         "No words were returned by the recognition service."
@@ -389,17 +455,18 @@ class KhizrSpeechRecognizer(private val context: Context) {
     private fun deliverFinal(token: Long, transcript: String) {
         val cleaned = normalizeRecognizedTranscript(transcript, currentLanguageMode)
         if (cleaned.isEmpty()) {
-            finishSession(token)
+            finishSession(token, destroyRecognizer = false)
             activeOnError?.invoke(mapSpeechError(SpeechRecognizer.ERROR_NO_MATCH, currentLocale))
             return
         }
+        KhizrLatencyTracker.markEnd(LatencyStage.SPEECH_RECOGNITION)
         resultDelivered = true
         val callback = activeOnFinal
-        finishSession(token)
+        finishSession(token, destroyRecognizer = false)
         callback?.invoke(cleaned)
     }
 
-    private fun finishSession(token: Long) {
+    private fun finishSession(token: Long, destroyRecognizer: Boolean) {
         if (token != activeSessionToken) return
         clearTimers()
         isSessionActive = false
@@ -408,7 +475,9 @@ class KhizrSpeechRecognizer(private val context: Context) {
         _rmsLevel.value = 0f
         _partialTranscript.value = ""
         latestPartial = ""
-        destroyRecognizerInternal()
+        if (destroyRecognizer) {
+            destroyRecognizerInternal()
+        }
     }
 
     /** Stops microphone input and asks Android SpeechRecognizer to finalize and emit onResults. */
@@ -427,7 +496,8 @@ class KhizrSpeechRecognizer(private val context: Context) {
                 if (salvaged.isNotEmpty() && !resultDelivered) {
                     deliverFinal(token, salvaged)
                 } else {
-                    finishSession(token)
+                    needsRecreateRecognizer = true
+                    finishSession(token, destroyRecognizer = true)
                 }
             }
         }
@@ -440,6 +510,7 @@ class KhizrSpeechRecognizer(private val context: Context) {
             clearTimers()
             isSessionActive = false
             resultDelivered = false
+            needsRecreateRecognizer = true
             destroyRecognizerInternal()
             _isListening.value = false
             _phase.value = SpeechRecognitionPhase.IDLE
@@ -455,6 +526,7 @@ class KhizrSpeechRecognizer(private val context: Context) {
             clearTimers()
             isSessionActive = false
             resultDelivered = false
+            needsRecreateRecognizer = true
             destroyRecognizerInternal()
             activeOnPartial = null
             activeOnFinal = null

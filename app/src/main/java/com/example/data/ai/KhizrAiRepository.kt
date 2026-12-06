@@ -1,14 +1,21 @@
 package com.example.data.ai
 
 import android.util.Log
+import com.example.core.KhizrLatencyTracker
+import com.example.core.LatencyStage
 import com.example.data.local.ChatMessageEntity
 import com.example.model.LanguageMode
 import com.example.model.ResponseStyle
 import com.google.firebase.Firebase
+import com.google.firebase.ai.Chat
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestOptions
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
@@ -16,6 +23,8 @@ import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
@@ -29,9 +38,35 @@ data class AudioTranscriptionResult(
 
 /**
  * KHIZR AI conversation & dedicated speech-to-text transcription engine powered by
- * Firebase AI Logic (Gemini 3.8 Flash with automatic fast fallback to Gemini 3.5 Flash-Lite).
+ * Firebase AI Logic:
+ * - Primary: `gemini-4-hydrogen` (`ThinkingLevel.LOW`, 25s timeout)
+ * - Fast Fallback: `gemini-3.5-flash-lite` (`ThinkingLevel.MINIMAL`, 35s timeout)
+ * - Streams both primary and fallback responses so UI renders tokens immediately
+ * - Reuses active `Chat` session instances across turns and supports background warmUp()
+ * - Preserves full trilingual intelligence (English, Roman Urdu, Urdu) and Response Styles
  */
 class KhizrAiRepository {
+
+    companion object {
+        const val PRIMARY_CHAT_MODEL = "gemini-4-hydrogen"
+        const val FALLBACK_CHAT_MODEL = "gemini-3.5-flash-lite"
+        private const val PRIMARY_TIMEOUT_MS = 25_000L
+        private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+        private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+        private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+        private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+            "unavailable",
+            "overloaded",
+            "high demand",
+            "resource exhausted",
+            "resource_exhausted",
+            "quota",
+            "rate limit",
+            "too many requests",
+            "deadline exceeded"
+        )
+    }
 
     private val systemPrompt: Content by lazy {
         content {
@@ -40,7 +75,7 @@ class KhizrAiRepository {
                 You are KHIZR (written خِضر in Urdu script), a refined, intelligent, respectful, and calm personal AI assistant inspired by JARVIS.
                 Core personality:
                 - Address the user with dignified respect and warmth (like a composed executive AI aide).
-                - Be concise, articulate, and immediately helpful — your replies are displayed in a sleek HUD and often spoken aloud via voice synthesis.
+                - Be articulate, clear, and immediately helpful — your replies are displayed in a sleek HUD and often spoken aloud via voice synthesis.
                 - Avoid excessive markdown tables, raw asterisk clutter, or walls of text unless the user asks for deep technical detail.
                 - Never fabricate real-time sensor readings, live internet telemetry, or external smart-home actions; if asked for live device/external integrations not yet connected, politely explain that capability can be connected later.
 
@@ -71,40 +106,31 @@ class KhizrAiRepository {
         )
     }
 
-    private val primaryModel by lazy {
+    private fun createChatModel(modelName: String, level: ThinkingLevel) =
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
+            modelName = modelName,
             generationConfig = generationConfig {
                 temperature = 0.7f
                 maxOutputTokens = 2048
                 thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.LOW
+                    thinkingLevel = level
                 }
             },
-            requestOptions = RequestOptions(timeoutInMillis = 30_000L),
+            requestOptions = RequestOptions(timeoutInMillis = 35_000L),
             systemInstruction = systemPrompt
         )
+
+    private val primaryModel by lazy {
+        createChatModel(PRIMARY_CHAT_MODEL, ThinkingLevel.LOW)
     }
 
     private val fastFallbackModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = generationConfig {
-                temperature = 0.7f
-                maxOutputTokens = 2048
-            },
-            requestOptions = RequestOptions(timeoutInMillis = 25_000L),
-            systemInstruction = systemPrompt
-        )
+        createChatModel(FALLBACK_CHAT_MODEL, ThinkingLevel.MINIMAL)
     }
 
-    /**
-     * Dedicated transcription-only model (temperature 0.0, no conversational persona or history)
-     * so audio recognition stays accurate and returns a clean transcript BEFORE sending to Gemini chat.
-     */
     private val primaryTranscriptionModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
+            modelName = PRIMARY_CHAT_MODEL,
             generationConfig = generationConfig {
                 temperature = 0.0f
                 maxOutputTokens = 1024
@@ -114,100 +140,224 @@ class KhizrAiRepository {
                     thinkingLevel = ThinkingLevel.LOW
                 }
             },
-            requestOptions = RequestOptions(timeoutInMillis = 30_000L)
+            requestOptions = RequestOptions(timeoutInMillis = PRIMARY_TIMEOUT_MS)
         )
     }
 
     private val fallbackTranscriptionModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
+            modelName = FALLBACK_CHAT_MODEL,
             generationConfig = generationConfig {
                 temperature = 0.0f
                 maxOutputTokens = 1024
                 responseMimeType = "application/json"
                 responseSchema = transcriptionSchema
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
             },
-            requestOptions = RequestOptions(timeoutInMillis = 25_000L)
+            requestOptions = RequestOptions(timeoutInMillis = FALLBACK_TIMEOUT_MS)
         )
     }
 
+    // Active Chat session cache so sequential turns in the same conversation reuse the live Chat object
+    private val sessionLock = Any()
+    private var cachedSessionId: Long? = null
+    private var cachedModelTag: String? = null
+    private var cachedHistoryCount: Int = -1
+    private var cachedChat: Chat? = null
+
     /**
-     * Generates a multi-turn text response on Dispatchers.IO using sanitized alternating history.
-     * Streams tokens via [onPartialUpdate], and automatically falls back to gemini-3.5-flash-lite
-     * if the primary stream times out or fails before emitting any tokens.
+     * Pre-initializes lazy Firebase AI GenerativeModel instances off the main thread
+     * so the user's first query pays zero SDK instantiation overhead.
+     */
+    suspend fun warmUp() = withContext(Dispatchers.IO) {
+        runCatching {
+            primaryModel
+            fastFallbackModel
+        }.onFailure { err ->
+            Log.d(TAG, "AI warmUp deferred until App Check/Firebase init: ${err.message}")
+        }
+    }
+
+    fun resetChatSession() {
+        synchronized(sessionLock) {
+            cachedSessionId = null
+            cachedModelTag = null
+            cachedHistoryCount = -1
+            cachedChat = null
+        }
+    }
+
+    private fun obtainChatSession(
+        sessionId: Long?,
+        model: GenerativeModel,
+        modelTag: String,
+        priorHistory: List<ChatMessageEntity>
+    ): Chat {
+        if (sessionId != null) {
+            synchronized(sessionLock) {
+                val existing = cachedChat
+                if (existing != null &&
+                    cachedSessionId == sessionId &&
+                    cachedModelTag == modelTag &&
+                    cachedHistoryCount == priorHistory.size
+                ) {
+                    return existing
+                }
+            }
+        }
+        val sanitized = sanitizeHistory(priorHistory)
+        val created = model.startChat(history = sanitized)
+        if (sessionId != null) {
+            synchronized(sessionLock) {
+                cachedSessionId = sessionId
+                cachedModelTag = modelTag
+                cachedHistoryCount = priorHistory.size
+                cachedChat = created
+            }
+        }
+        return created
+    }
+
+    private fun markSessionTurnCompleted(sessionId: Long?, expectedPriorCount: Int) {
+        if (sessionId == null) return
+        synchronized(sessionLock) {
+            if (cachedSessionId == sessionId && cachedHistoryCount == expectedPriorCount) {
+                // Next turn will see prior user + model messages appended (expectedPriorCount + 2)
+                cachedHistoryCount = expectedPriorCount + 2
+            }
+        }
+    }
+
+    /**
+     * Associates the most recently created unnamed Chat session (turn 1) with its persisted
+     * Room [sessionId] once async DB creation completes so turn 2 reuses the live Chat object.
+     */
+    fun adoptLastChatSession(sessionId: Long, turnMessageCount: Int = 2) {
+        synchronized(sessionLock) {
+            if (cachedSessionId == null && cachedChat != null) {
+                cachedSessionId = sessionId
+                cachedHistoryCount = turnMessageCount
+            }
+        }
+    }
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    /**
+     * Generates a multi-turn response on Dispatchers.IO, reusing active Chat instances and streaming
+     * tokens immediately on both primary (`gemini-4-hydrogen`) and fallback (`gemini-3.5-flash-lite`).
      */
     suspend fun generateReply(
+        sessionId: Long? = null,
         history: List<ChatMessageEntity>,
         userPrompt: String,
         languageMode: LanguageMode,
         responseStyle: ResponseStyle = ResponseStyle.GENERAL,
         onPartialUpdate: (String) -> Unit
     ): String = withContext(Dispatchers.IO) {
-        val sanitizedHistory = sanitizeHistory(history)
         val formattedPrompt = buildPromptWithLanguageDirective(userPrompt, languageMode, responseStyle)
         val accumulated = StringBuilder()
+        var firstTokenRecorded = false
+
+        KhizrLatencyTracker.markStart(LatencyStage.GEMINI_FIRST_TOKEN)
+        KhizrLatencyTracker.markStart(LatencyStage.GEMINI_COMPLETE)
 
         var primaryFailure: Exception? = null
+        var shouldFailOver = false
 
         try {
-            val chat = primaryModel.startChat(history = sanitizedHistory)
-            withTimeout(30_000L) {
+            val chat = obtainChatSession(sessionId, primaryModel, PRIMARY_CHAT_MODEL, history)
+            withTimeout(PRIMARY_TIMEOUT_MS) {
                 chat.sendMessageStream(formattedPrompt).collect { chunk ->
                     val chunkText = chunk.text.orEmpty()
                     if (chunkText.isNotEmpty()) {
+                        if (!firstTokenRecorded) {
+                            firstTokenRecorded = true
+                            KhizrLatencyTracker.markEnd(LatencyStage.GEMINI_FIRST_TOKEN)
+                        }
                         accumulated.append(chunkText)
                         onPartialUpdate(accumulated.toString())
                     }
                 }
             }
         } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
             if (accumulated.isNotEmpty()) {
                 Log.w(TAG, "Primary stream timed out after partial output; keeping received text.", e)
+                KhizrLatencyTracker.markEnd(LatencyStage.GEMINI_COMPLETE)
                 return@withContext accumulated.toString().trim()
             }
-            Log.w(TAG, "Primary stream timed out before first token; retrying with fallback model.", e)
+            Log.w(TAG, "Primary stream timed out after ${PRIMARY_TIMEOUT_MS}ms; failing over to $FALLBACK_CHAT_MODEL", e)
             primaryFailure = e
+            shouldFailOver = true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (accumulated.isNotEmpty()) {
                 Log.w(TAG, "Primary stream interrupted after partial output; keeping received text.", e)
+                KhizrLatencyTracker.markEnd(LatencyStage.GEMINI_COMPLETE)
                 return@withContext accumulated.toString().trim()
             }
-            Log.e(TAG, "Primary model failed before first token; retrying with fallback model.", e)
+            if (!isTransientAiFailure(e)) {
+                resetChatSession()
+                throw e
+            }
+            Log.w(TAG, "Primary model hit transient failure; failing over to $FALLBACK_CHAT_MODEL", e)
             primaryFailure = e
+            shouldFailOver = true
         }
 
-        if (primaryFailure != null || accumulated.isBlank()) {
+        if (shouldFailOver || (primaryFailure != null && accumulated.isBlank())) {
+            resetChatSession()
             try {
-                val fallbackResponse = withTimeout(25_000L) {
-                    val fallbackChat = fastFallbackModel.startChat(history = sanitizedHistory)
-                    fallbackChat.sendMessage(formattedPrompt)
-                }
-                val fallbackText = fallbackResponse.text.orEmpty().trim()
-                if (fallbackText.isNotEmpty()) {
-                    onPartialUpdate(fallbackText)
-                    return@withContext fallbackText
+                val fallbackChat = obtainChatSession(sessionId, fastFallbackModel, FALLBACK_CHAT_MODEL, history)
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    fallbackChat.sendMessageStream(formattedPrompt).collect { chunk ->
+                        val chunkText = chunk.text.orEmpty()
+                        if (chunkText.isNotEmpty()) {
+                            if (!firstTokenRecorded) {
+                                firstTokenRecorded = true
+                                KhizrLatencyTracker.markEnd(LatencyStage.GEMINI_FIRST_TOKEN)
+                            }
+                            accumulated.append(chunkText)
+                            onPartialUpdate(accumulated.toString())
+                        }
+                    }
                 }
             } catch (e: TimeoutCancellationException) {
                 throw e
             } catch (e: CancellationException) {
                 throw e
             } catch (fallbackEx: Exception) {
-                Log.e(TAG, "Fallback model also failed.", fallbackEx)
+                Log.e(TAG, "Fallback streaming model also failed.", fallbackEx)
+                resetChatSession()
                 throw primaryFailure ?: fallbackEx
             }
         }
 
-        accumulated.toString().trim()
+        val finalReply = accumulated.toString().trim()
+        if (finalReply.isNotEmpty()) {
+            KhizrLatencyTracker.markEnd(LatencyStage.GEMINI_COMPLETE)
+            markSessionTurnCompleted(sessionId, history.size)
+        }
+        finalReply
     }
 
-    /**
-     * Step 1 of the Gemini Audio STT pipeline: transcribes raw WAV audio into text ONLY,
-     * returning the exact recognized transcript (or a factual diagnosticReason if no speech was found).
-     * Never mixes assistant replies into the transcription step so the UI can display
-     * the recognized transcript on screen before sending it to Gemini chat.
-     */
     suspend fun transcribeAudio(
         wavBytes: ByteArray,
         languageMode: LanguageMode
@@ -219,19 +369,21 @@ class KhizrAiRepository {
         }
 
         val jsonText = try {
-            withTimeout(30_000L) {
+            withTimeout(PRIMARY_TIMEOUT_MS) {
                 primaryTranscriptionModel.generateContent(audioContent).text
             }
         } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
             Log.w(TAG, "Primary audio transcription timed out; retrying with fallback model.", e)
-            withTimeout(25_000L) {
+            withTimeout(FALLBACK_TIMEOUT_MS) {
                 fallbackTranscriptionModel.generateContent(audioContent).text
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Primary audio transcription failed; retrying with fallback model.", e)
-            withTimeout(25_000L) {
+            if (!isTransientAiFailure(e)) throw e
+            Log.e(TAG, "Primary audio transcription hit transient error; retrying with fallback model.", e)
+            withTimeout(FALLBACK_TIMEOUT_MS) {
                 fallbackTranscriptionModel.generateContent(audioContent).text
             }
         }
@@ -274,11 +426,6 @@ class KhizrAiRepository {
         )
     }
 
-    /**
-     * Lightweight, dependency-free JSON object parser for flat string/null response payloads.
-     * Supports standard JSON escapes including Unicode (\uXXXX) for Urdu script and runs
-     * identically on Android runtime and pure JVM unit tests.
-     */
     private fun parseFlatJsonObject(input: String): Map<String, String?>? {
         var idx = 0
         val n = input.length
@@ -289,7 +436,7 @@ class KhizrAiRepository {
 
         fun readJsonString(): String? {
             if (idx >= n || input[idx] != '"') return null
-            idx++ // opening quote
+            idx++
             val sb = StringBuilder()
             while (idx < n) {
                 val ch = input[idx++]
@@ -323,7 +470,7 @@ class KhizrAiRepository {
 
         skipWs()
         if (idx >= n || input[idx] != '{') return null
-        idx++ // opening brace
+        idx++
         skipWs()
 
         val result = mutableMapOf<String, String?>()
@@ -338,7 +485,7 @@ class KhizrAiRepository {
             val key = readJsonString() ?: return null
             skipWs()
             if (idx >= n || input[idx] != ':') return null
-            idx++ // colon
+            idx++
             skipWs()
             if (idx >= n) return null
 
@@ -382,10 +529,6 @@ class KhizrAiRepository {
         return null
     }
 
-    /**
-     * Ensures chat history strictly alternates user -> model, starts with user,
-     * and ends with model so unanswered turns from prior failures never misalign or break startChat().
-     */
     internal fun sanitizeHistory(history: List<ChatMessageEntity>): List<Content> {
         val recent = history.takeLast(18)
         val alternating = mutableListOf<Content>()

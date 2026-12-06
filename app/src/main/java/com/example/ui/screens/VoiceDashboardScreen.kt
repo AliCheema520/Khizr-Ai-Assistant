@@ -254,12 +254,16 @@ fun VoiceDashboardScreen(
                     AssistantStatus.LISTENING -> uiState.recognitionStatusText.ifBlank {
                         stringResource(R.string.voice_tap_to_stop_listening)
                     }
-                    AssistantStatus.THINKING -> if (uiState.isTranscribing) {
-                        "Transcribing recorded speech…"
-                    } else {
-                        stringResource(R.string.voice_processing_hint)
+                    AssistantStatus.THINKING -> when {
+                        uiState.isTranscribing -> "Transcribing recorded speech…"
+                        uiState.streamingReply.isNotBlank() -> "Streaming response from Gemini…"
+                        else -> "Connecting to Gemini Neural Core…"
                     }
-                    AssistantStatus.SPEAKING -> stringResource(R.string.voice_tap_to_stop_speaking)
+                    AssistantStatus.SPEAKING -> if (uiState.isPreparingSpeech) {
+                        "Preparing ${uiState.activeVoiceName} voice…"
+                    } else {
+                        stringResource(R.string.voice_tap_to_stop_speaking)
+                    }
                     AssistantStatus.STANDBY, AssistantStatus.ERROR ->
                         stringResource(R.string.voice_tap_to_speak)
                 }
