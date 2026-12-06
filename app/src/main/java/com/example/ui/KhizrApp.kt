@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,14 +24,16 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -42,11 +45,13 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -61,53 +66,65 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
-import com.example.model.KhizrTab
+import com.example.model.AiToolId
+import com.example.model.KhizrDestination
 import com.example.ui.components.KhizrAtmosphereBackground
+import com.example.ui.components.KhizrNavigationDrawerContent
+import com.example.ui.screens.AboutScreen
+import com.example.ui.screens.AiToolsScreen
 import com.example.ui.screens.ChatScreen
+import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.HistoryScreen
+import com.example.ui.screens.IntegrationsScreen
+import com.example.ui.screens.ListeningScreen
+import com.example.ui.screens.PrivacySecurityScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SmartActionsScreen
+import com.example.ui.screens.SmartFeaturesScreen
+import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.VoiceDashboardScreen
-import com.example.ui.theme.AlertCoral
+import com.example.ui.screens.WakeWordScreen
 import com.example.ui.theme.AlertCoralContainer
+import com.example.ui.theme.BrightGold
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.FrostWhite
-import com.example.ui.theme.GlassNavy
 import com.example.ui.theme.IceCyan
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.TelemetrySlate
+import kotlinx.coroutines.launch
 
-private data class NavItemSpec(
-    val tab: KhizrTab,
+private data class BottomNavSpec(
+    val destination: KhizrDestination,
     val labelRes: Int,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 )
 
-private val khizrNavItems = listOf(
-    NavItemSpec(
-        tab = KhizrTab.VOICE,
-        labelRes = R.string.nav_voice,
-        selectedIcon = Icons.Filled.GraphicEq,
-        unselectedIcon = Icons.Outlined.GraphicEq
+private val primaryBottomNavItems = listOf(
+    BottomNavSpec(
+        destination = KhizrDestination.DASHBOARD,
+        labelRes = R.string.nav_dashboard,
+        selectedIcon = Icons.Filled.Dashboard,
+        unselectedIcon = Icons.Outlined.Dashboard
     ),
-    NavItemSpec(
-        tab = KhizrTab.CHAT,
+    BottomNavSpec(
+        destination = KhizrDestination.AI_CHAT,
         labelRes = R.string.nav_chat,
         selectedIcon = Icons.AutoMirrored.Filled.Chat,
         unselectedIcon = Icons.AutoMirrored.Outlined.Chat
     ),
-    NavItemSpec(
-        tab = KhizrTab.HISTORY,
-        labelRes = R.string.nav_history,
-        selectedIcon = Icons.Filled.History,
-        unselectedIcon = Icons.Outlined.History
+    BottomNavSpec(
+        destination = KhizrDestination.VOICE_ASSISTANT,
+        labelRes = R.string.nav_voice,
+        selectedIcon = Icons.Filled.GraphicEq,
+        unselectedIcon = Icons.Outlined.GraphicEq
     ),
-    NavItemSpec(
-        tab = KhizrTab.SETTINGS,
-        labelRes = R.string.nav_settings,
-        selectedIcon = Icons.Filled.Tune,
-        unselectedIcon = Icons.Outlined.Tune
+    BottomNavSpec(
+        destination = KhizrDestination.AI_TOOLS,
+        labelRes = R.string.nav_tools,
+        selectedIcon = Icons.Filled.GridView,
+        unselectedIcon = Icons.Outlined.GridView
     )
 )
 
@@ -118,7 +135,13 @@ fun KhizrApp(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val coroutineScope = rememberCoroutineScope()
+
     var pendingListenAfterGrant by remember { mutableStateOf(false) }
+    var pendingListeningScreen by remember { mutableStateOf(false) }
+    var pendingWakeAfterGrant by remember { mutableStateOf(false) }
+    var selectedAiToolId by remember { mutableStateOf<AiToolId?>(null) }
 
     val checkMicPermission: () -> Boolean = {
         ContextCompat.checkSelfPermission(
@@ -127,38 +150,87 @@ fun KhizrApp(
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    // Keep permission state synced on initial composition and when returning from System Settings
     LaunchedEffect(Unit) {
         viewModel.updateMicPermission(checkMicPermission())
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.updateMicPermission(checkMicPermission())
+        viewModel.refreshSmartTelemetry(context)
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         viewModel.onAppBackgrounded()
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        viewModel.setWakeWordEnabled(context, true)
     }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         viewModel.updateMicPermission(isGranted)
-        if (isGranted && pendingListenAfterGrant) {
-            pendingListenAfterGrant = false
-            viewModel.startVoiceListening()
+        if (isGranted) {
+            if (pendingWakeAfterGrant) {
+                pendingWakeAfterGrant = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    viewModel.setWakeWordEnabled(context, true)
+                }
+            } else if (pendingListenAfterGrant) {
+                val showFullListening = pendingListeningScreen
+                pendingListenAfterGrant = false
+                pendingListeningScreen = false
+                viewModel.startVoiceListening(openListeningScreen = showFullListening)
+            }
         } else {
             pendingListenAfterGrant = false
+            pendingListeningScreen = false
+            pendingWakeAfterGrant = false
         }
     }
 
-    val requestMicAndOptionallyListen: (Boolean) -> Unit = { startListeningIfGranted ->
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        viewModel.refreshSmartTelemetry(context)
+    }
+
+    val requestMicAndOptionallyListen: (Boolean, Boolean) -> Unit = { startListeningIfGranted, openListening ->
         if (checkMicPermission()) {
             viewModel.updateMicPermission(true)
             if (startListeningIfGranted) {
-                viewModel.onVoiceCorePressed()
+                viewModel.onVoiceCorePressed(openListeningScreen = openListening)
             }
         } else {
             pendingListenAfterGrant = startListeningIfGranted
+            pendingListeningScreen = openListening
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    val handleWakeToggle: (Boolean) -> Unit = { enabled ->
+        if (!enabled) {
+            viewModel.setWakeWordEnabled(context, false)
+        } else if (!checkMicPermission()) {
+            pendingWakeAfterGrant = true
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.setWakeWordEnabled(context, true)
         }
     }
 
@@ -170,171 +242,300 @@ fun KhizrApp(
         context.startActivity(intent)
     }
 
-    // Surface errors transparently in the HUD snackbar
     LaunchedEffect(uiState.errorMessage) {
         val err = uiState.errorMessage
         if (!err.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(
-                message = err,
-                withDismissAction = true
-            )
+            snackbarHostState.showSnackbar(message = err, withDismissAction = true)
             viewModel.clearError()
         }
     }
 
-    KhizrAtmosphereBackground {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useNavigationRail = maxWidth >= 600.dp
+    val isFullScreenOverlay = uiState.currentDestination == KhizrDestination.SPLASH ||
+        uiState.currentDestination == KhizrDestination.LISTENING
 
-            Scaffold(
-                containerColor = Color.Transparent,
-                contentWindowInsets = WindowInsets.safeDrawing,
-                snackbarHost = {
-                    SnackbarHost(hostState = snackbarHostState) { data ->
-                        Snackbar(
-                            snackbarData = data,
-                            containerColor = AlertCoralContainer,
-                            contentColor = FrostWhite,
-                            actionColor = IceCyan
-                        )
-                    }
+    if (uiState.currentDestination == KhizrDestination.SPLASH) {
+        SplashScreen(onFinished = viewModel::completeSplash)
+        return
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = !isFullScreenOverlay,
+        drawerContent = {
+            KhizrNavigationDrawerContent(
+                uiState = uiState,
+                onNavigate = { dest ->
+                    coroutineScope.launch { drawerState.close() }
+                    selectedAiToolId = null
+                    viewModel.navigateTo(dest)
                 },
-                bottomBar = {
-                    if (!useNavigationRail) {
-                        NavigationBar(
-                            containerColor = DeepNavy.copy(alpha = 0.96f),
-                            contentColor = IceCyan,
-                            windowInsets = WindowInsets.navigationBars,
-                            tonalElevation = 0.dp
-                        ) {
-                            khizrNavItems.forEach { item ->
-                                val selected = uiState.selectedTab == item.tab
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { viewModel.selectTab(item.tab) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                            contentDescription = stringResource(item.labelRes)
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = stringResource(item.labelRes),
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = ObsidianVoid,
-                                        selectedTextColor = IceCyan,
-                                        indicatorColor = ElectricCyan,
-                                        unselectedIconColor = TelemetrySlate,
-                                        unselectedTextColor = TelemetrySlate
-                                    ),
-                                    modifier = Modifier.testTag("nav_tab_${item.tab.route}")
-                                )
+                onToggleWakeWord = handleWakeToggle
+            )
+        }
+    ) {
+        KhizrAtmosphereBackground {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val useNavigationRail = maxWidth >= 600.dp && !isFullScreenOverlay
+
+                Scaffold(
+                    containerColor = Color.Transparent,
+                    contentWindowInsets = WindowInsets.safeDrawing,
+                    snackbarHost = {
+                        SnackbarHost(hostState = snackbarHostState) { data ->
+                            Snackbar(
+                                snackbarData = data,
+                                containerColor = AlertCoralContainer,
+                                contentColor = FrostWhite,
+                                actionColor = IceCyan
+                            )
+                        }
+                    },
+                    bottomBar = {
+                        if (!isFullScreenOverlay && !useNavigationRail) {
+                            NavigationBar(
+                                containerColor = DeepNavy.copy(alpha = 0.96f),
+                                contentColor = IceCyan,
+                                windowInsets = WindowInsets.navigationBars,
+                                tonalElevation = 0.dp
+                            ) {
+                                primaryBottomNavItems.forEach { item ->
+                                    val selected = uiState.currentDestination == item.destination
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = {
+                                            selectedAiToolId = null
+                                            viewModel.navigateTo(item.destination)
+                                        },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                                contentDescription = stringResource(item.labelRes)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(item.labelRes),
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = ObsidianVoid,
+                                            selectedTextColor = BrightGold,
+                                            indicatorColor = ElectricCyan,
+                                            unselectedIconColor = TelemetrySlate,
+                                            unselectedTextColor = TelemetrySlate
+                                        ),
+                                        modifier = Modifier.testTag("nav_tab_${item.destination.route}")
+                                    )
+                                }
                             }
                         }
                     }
-                }
-            ) { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    if (useNavigationRail) {
-                        NavigationRail(
-                            containerColor = DeepNavy.copy(alpha = 0.92f),
-                            contentColor = IceCyan,
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .statusBarsPadding()
-                        ) {
-                            Spacer(modifier = Modifier.height(16.dp))
-                            khizrNavItems.forEach { item ->
-                                val selected = uiState.selectedTab == item.tab
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { viewModel.selectTab(item.tab) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                            contentDescription = stringResource(item.labelRes)
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = stringResource(item.labelRes),
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    },
-                                    colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = ObsidianVoid,
-                                        selectedTextColor = IceCyan,
-                                        indicatorColor = ElectricCyan,
-                                        unselectedIconColor = TelemetrySlate,
-                                        unselectedTextColor = TelemetrySlate
-                                    ),
-                                    modifier = Modifier.testTag("nav_rail_${item.tab.route}")
-                                )
+                ) { innerPadding ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
+                        if (useNavigationRail) {
+                            NavigationRail(
+                                containerColor = DeepNavy.copy(alpha = 0.92f),
+                                contentColor = IceCyan,
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .statusBarsPadding()
+                            ) {
+                                Spacer(modifier = Modifier.height(16.dp))
+                                primaryBottomNavItems.forEach { item ->
+                                    val selected = uiState.currentDestination == item.destination
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = {
+                                            selectedAiToolId = null
+                                            viewModel.navigateTo(item.destination)
+                                        },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                                contentDescription = stringResource(item.labelRes)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(item.labelRes),
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = ObsidianVoid,
+                                            selectedTextColor = BrightGold,
+                                            indicatorColor = ElectricCyan,
+                                            unselectedIconColor = TelemetrySlate,
+                                            unselectedTextColor = TelemetrySlate
+                                        ),
+                                        modifier = Modifier.testTag("nav_rail_${item.destination.route}")
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        Crossfade(
-                            targetState = uiState.selectedTab,
-                            label = "khizr_tab_crossfade"
-                        ) { tab ->
-                            when (tab) {
-                                KhizrTab.VOICE -> VoiceDashboardScreen(
-                                    uiState = uiState,
-                                    onCentralMicClick = { requestMicAndOptionallyListen(true) },
-                                    onRequestMicPermission = { requestMicAndOptionallyListen(false) },
-                                    onSelectLanguage = viewModel::setLanguageMode,
-                                    onQuickPromptClick = { prompt ->
-                                        viewModel.sendMessage(prompt)
-                                    },
-                                    onOpenChat = { viewModel.selectTab(KhizrTab.CHAT) },
-                                    onNewSession = viewModel::startNewSession,
-                                    onSpeakText = viewModel::speakMessage,
-                                    onStopSpeaking = viewModel::stopSpeaking
-                                )
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            Crossfade(
+                                targetState = uiState.currentDestination,
+                                label = "khizr_destination_crossfade"
+                            ) { destination ->
+                                when (destination) {
+                                    KhizrDestination.SPLASH -> Unit
 
-                                KhizrTab.CHAT -> ChatScreen(
-                                    uiState = uiState,
-                                    onSendMessage = { text -> viewModel.sendMessage(text) },
-                                    onMicClick = { requestMicAndOptionallyListen(true) },
-                                    onSelectLanguage = viewModel::setLanguageMode,
-                                    onNewSession = viewModel::startNewSession,
-                                    onSpeakMessage = viewModel::speakMessage,
-                                    onStopSpeaking = viewModel::stopSpeaking,
-                                    onBackToVoice = { viewModel.selectTab(KhizrTab.VOICE) }
-                                )
+                                    KhizrDestination.DASHBOARD -> DashboardScreen(
+                                        uiState = uiState,
+                                        onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
+                                        onOpenNotificationsOrIntegrations = {
+                                            viewModel.navigateTo(KhizrDestination.INTEGRATIONS)
+                                        },
+                                        onCentralMicClick = { requestMicAndOptionallyListen(true, true) },
+                                        onHeyKhizrClick = { requestMicAndOptionallyListen(true, true) },
+                                        onSelectLanguage = viewModel::setLanguageMode,
+                                        onNavigate = { target ->
+                                            selectedAiToolId = null
+                                            viewModel.navigateTo(target)
+                                        },
+                                        onOpenQuickTool = { toolId ->
+                                            selectedAiToolId = toolId
+                                            viewModel.navigateTo(KhizrDestination.AI_TOOLS)
+                                        }
+                                    )
 
-                                KhizrTab.HISTORY -> HistoryScreen(
-                                    uiState = uiState,
-                                    onOpenSession = { id -> viewModel.openSession(id, navigateToChat = true) },
-                                    onDeleteSession = viewModel::deleteSession,
-                                    onClearAll = viewModel::clearAllHistory,
-                                    onStartChat = { viewModel.selectTab(KhizrTab.CHAT) },
-                                    onBackToVoice = { viewModel.selectTab(KhizrTab.VOICE) }
-                                )
+                                    KhizrDestination.AI_CHAT -> ChatScreen(
+                                        uiState = uiState,
+                                        onSendMessage = { text -> viewModel.sendMessage(text) },
+                                        onMicClick = { requestMicAndOptionallyListen(true, false) },
+                                        onSelectLanguage = viewModel::setLanguageMode,
+                                        onNewSession = viewModel::startNewSession,
+                                        onSpeakMessage = viewModel::speakMessage,
+                                        onStopSpeaking = viewModel::stopSpeaking,
+                                        onGenerateImageInChat = { prompt ->
+                                            viewModel.generateAiImage(prompt, saveToChat = true)
+                                        },
+                                        onPickPhotoUri = viewModel::loadPickedPhoto,
+                                        onEditPhotoInChat = { instruction ->
+                                            viewModel.editPickedPhoto(instruction, saveToChat = true)
+                                        },
+                                        onOpenVoiceAssistant = {
+                                            viewModel.navigateTo(KhizrDestination.VOICE_ASSISTANT)
+                                        },
+                                        onBack = { viewModel.navigateBack() }
+                                    )
 
-                                KhizrTab.SETTINGS -> SettingsScreen(
-                                    uiState = uiState,
-                                    onSelectLanguage = viewModel::setLanguageMode,
-                                    onSelectVoiceEngine = viewModel::setVoiceInputEngine,
-                                    onToggleAutoSpeak = viewModel::setAutoSpeak,
-                                    onVoicePitchChange = viewModel::setVoicePitch,
-                                    onVoiceRateChange = viewModel::setVoiceRate,
-                                    onTestVoice = viewModel::testVoice,
-                                    onStopVoice = viewModel::stopSpeaking,
-                                    onRequestMicPermission = { requestMicAndOptionallyListen(false) },
-                                    onOpenAppSettings = openAndroidAppSettings,
-                                    onBackToVoice = { viewModel.selectTab(KhizrTab.VOICE) }
-                                )
+                                    KhizrDestination.VOICE_ASSISTANT -> VoiceDashboardScreen(
+                                        uiState = uiState,
+                                        onCentralMicClick = { requestMicAndOptionallyListen(true, false) },
+                                        onRequestMicPermission = { requestMicAndOptionallyListen(false, false) },
+                                        onSelectLanguage = viewModel::setLanguageMode,
+                                        onQuickPromptClick = { prompt -> viewModel.sendMessage(prompt) },
+                                        onOpenChat = { viewModel.navigateTo(KhizrDestination.AI_CHAT) },
+                                        onOpenHistory = { viewModel.navigateTo(KhizrDestination.HISTORY) },
+                                        onOpenVoiceSettings = { viewModel.navigateTo(KhizrDestination.VOICE_SETTINGS) },
+                                        onNewSession = viewModel::startNewSession,
+                                        onSpeakText = viewModel::speakMessage,
+                                        onStopSpeaking = viewModel::stopSpeaking,
+                                        onBack = { viewModel.navigateBack() }
+                                    )
+
+                                    KhizrDestination.LISTENING -> ListeningScreen(
+                                        uiState = uiState,
+                                        onFinishListening = { viewModel.onVoiceCorePressed(openListeningScreen = false) },
+                                        onCancelListening = { viewModel.cancelVoiceInteraction() }
+                                    )
+
+                                    KhizrDestination.AI_TOOLS -> AiToolsScreen(
+                                        uiState = uiState,
+                                        initialSelectedTool = selectedAiToolId,
+                                        onGenerateImage = viewModel::generateAiImage,
+                                        onPickPhotoUri = viewModel::loadPickedPhoto,
+                                        onClearPickedPhoto = viewModel::clearPickedPhoto,
+                                        onEditPickedPhoto = viewModel::editPickedPhoto,
+                                        onSpeakText = viewModel::speakMessage,
+                                        onStopSpeaking = viewModel::stopSpeaking,
+                                        onNavigate = { target -> viewModel.navigateTo(target) },
+                                        onBack = { viewModel.navigateBack() }
+                                    )
+
+                                    KhizrDestination.VOICE_SETTINGS -> SettingsScreen(
+                                        uiState = uiState,
+                                        onSelectLanguage = viewModel::setLanguageMode,
+                                        onSelectVoiceEngine = viewModel::setVoiceInputEngine,
+                                        onSelectResponseStyle = viewModel::setResponseStyle,
+                                        onToggleAutoSpeak = viewModel::setAutoSpeak,
+                                        onVoicePitchChange = viewModel::setVoicePitch,
+                                        onVoiceRateChange = viewModel::setVoiceRate,
+                                        onTestVoice = viewModel::testVoice,
+                                        onStopVoice = viewModel::stopSpeaking,
+                                        onBackToVoice = { viewModel.navigateBack() }
+                                    )
+
+                                    KhizrDestination.WAKE_WORD -> WakeWordScreen(
+                                        uiState = uiState,
+                                        onToggleWakeWord = handleWakeToggle,
+                                        onRequestMicPermission = { requestMicAndOptionallyListen(false, false) },
+                                        onTestManualListening = { requestMicAndOptionallyListen(true, true) },
+                                        onOpenAppSettings = openAndroidAppSettings,
+                                        onBack = { viewModel.navigateBack() }
+                                    )
+
+                                    KhizrDestination.SMART_FEATURES -> SmartFeaturesScreen(
+                                        uiState = uiState,
+                                        onRefreshTelemetry = { viewModel.refreshSmartTelemetry(context) },
+                                        onRequestLocationPermission = {
+                                            locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                        },
+                                        onNavigate = { target -> viewModel.navigateTo(target) },
+                                        onNotify = { msg ->
+                                            coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                        },
+                                        onBack = { viewModel.navigateBack() }
+                                    )
+
+                                    KhizrDestination.SMART_ACTIONS -> SmartActionsScreen(
+                                        uiState = uiState,
+                                        onRefreshTelemetry = { viewModel.refreshSmartTelemetry(context) },
+                                        onMediaVolumeChange = { pct -> viewModel.setMediaVolume(context, pct) },
+                                        onRingVolumeChange = { pct -> viewModel.setRingVolume(context, pct) },
+                                        onBrightnessChange = { pct -> viewModel.setScreenBrightness(context, pct) },
+                                        onNotify = { msg ->
+                                            coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                        },
+                                        onBack = { viewModel.navigateBack() }
+                                    )
+
+                                    KhizrDestination.INTEGRATIONS -> IntegrationsScreen(
+                                        onBack = { viewModel.navigateBack() }
+                                    )
+
+                                    KhizrDestination.PRIVACY_SECURITY -> PrivacySecurityScreen(
+                                        uiState = uiState,
+                                        onUpdateUserName = viewModel::setUserName,
+                                        onRequestMicPermission = { requestMicAndOptionallyListen(false, false) },
+                                        onOpenWakeWordSettings = { viewModel.navigateTo(KhizrDestination.WAKE_WORD) },
+                                        onOpenAppSettings = openAndroidAppSettings,
+                                        onOpenHistory = { viewModel.navigateTo(KhizrDestination.HISTORY) },
+                                        onClearAllHistory = viewModel::clearAllHistory,
+                                        onBack = { viewModel.navigateBack() }
+                                    )
+
+                                    KhizrDestination.ABOUT -> AboutScreen(
+                                        onBack = { viewModel.navigateBack() }
+                                    )
+
+                                    KhizrDestination.HISTORY -> HistoryScreen(
+                                        uiState = uiState,
+                                        onOpenSession = { id -> viewModel.openSession(id, navigateToChat = true) },
+                                        onDeleteSession = viewModel::deleteSession,
+                                        onClearAll = viewModel::clearAllHistory,
+                                        onStartChat = { viewModel.navigateTo(KhizrDestination.AI_CHAT) },
+                                        onBackToVoice = { viewModel.navigateBack() }
+                                    )
+                                }
                             }
                         }
                     }

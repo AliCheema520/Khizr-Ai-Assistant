@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.KhizrUserPreferences
 import com.example.model.LanguageMode
+import com.example.model.ResponseStyle
 import com.example.model.VoiceInputEngine
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -19,18 +20,24 @@ class KhizrPreferencesRepository(private val context: Context) {
     private object Keys {
         val LANGUAGE_MODE = stringPreferencesKey("language_mode")
         val VOICE_INPUT_ENGINE = stringPreferencesKey("voice_input_engine")
+        val RESPONSE_STYLE = stringPreferencesKey("response_style")
+        val USER_NAME = stringPreferencesKey("user_name")
         val AUTO_SPEAK = booleanPreferencesKey("auto_speak")
         val VOICE_PITCH = floatPreferencesKey("voice_pitch")
         val VOICE_RATE = floatPreferencesKey("voice_rate")
+        val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
     }
 
     val preferencesFlow: Flow<KhizrUserPreferences> = context.khizrDataStore.data.map { prefs ->
         KhizrUserPreferences(
             languageMode = LanguageMode.fromCode(prefs[Keys.LANGUAGE_MODE]),
             voiceInputEngine = VoiceInputEngine.fromCode(prefs[Keys.VOICE_INPUT_ENGINE]),
+            responseStyle = ResponseStyle.fromCode(prefs[Keys.RESPONSE_STYLE]),
+            userName = prefs[Keys.USER_NAME]?.takeIf { it.isNotBlank() } ?: "Ali Cheema",
             autoSpeak = prefs[Keys.AUTO_SPEAK] ?: true,
             voicePitch = (prefs[Keys.VOICE_PITCH] ?: 0.72f).coerceIn(0.55f, 1.20f),
-            voiceRate = (prefs[Keys.VOICE_RATE] ?: 0.94f).coerceIn(0.70f, 1.30f)
+            voiceRate = (prefs[Keys.VOICE_RATE] ?: 0.94f).coerceIn(0.70f, 1.30f),
+            wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false
         )
     }
 
@@ -40,6 +47,17 @@ class KhizrPreferencesRepository(private val context: Context) {
 
     suspend fun setVoiceInputEngine(engine: VoiceInputEngine) {
         context.khizrDataStore.edit { it[Keys.VOICE_INPUT_ENGINE] = engine.code }
+    }
+
+    suspend fun setResponseStyle(style: ResponseStyle) {
+        context.khizrDataStore.edit { it[Keys.RESPONSE_STYLE] = style.code }
+    }
+
+    suspend fun setUserName(name: String) {
+        val clean = name.trim().take(40)
+        if (clean.isNotEmpty()) {
+            context.khizrDataStore.edit { it[Keys.USER_NAME] = clean }
+        }
     }
 
     suspend fun setAutoSpeak(enabled: Boolean) {
@@ -52,5 +70,9 @@ class KhizrPreferencesRepository(private val context: Context) {
 
     suspend fun setVoiceRate(rate: Float) {
         context.khizrDataStore.edit { it[Keys.VOICE_RATE] = rate.coerceIn(0.70f, 1.30f) }
+    }
+
+    suspend fun setWakeWordEnabled(enabled: Boolean) {
+        context.khizrDataStore.edit { it[Keys.WAKE_WORD_ENABLED] = enabled }
     }
 }

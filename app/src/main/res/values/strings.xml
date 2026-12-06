@@ -1,13 +1,31 @@
 <resources>
     <string name="app_name">Khizr</string>
     <string name="brand_title">KHIZR</string>
-    <string name="brand_subtitle">PERSONAL AI CORE</string>
+    <string name="brand_subtitle">AI ASSISTANT</string>
+    <string name="brand_tagline">Your Personal AI Companion</string>
+    <string name="brand_motto">SMARTER • FASTER • ALWAYS WITH YOU</string>
+    <string name="nav_back_desc">Navigate back</string>
+    <string name="nav_menu_desc">Open navigation menu</string>
+    <string name="nav_alerts_desc">View status and smart alerts</string>
 
-    <!-- Navigation Tabs -->
-    <string name="nav_voice">Core</string>
+    <!-- Navigation Tabs & Drawer -->
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_voice">Voice</string>
     <string name="nav_chat">Chat</string>
+    <string name="nav_tools">Tools</string>
+    <string name="nav_explore">Explore</string>
     <string name="nav_history">History</string>
-    <string name="nav_settings">System</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_voice_language">Voice &amp; Language</string>
+    <string name="nav_wake_word">Wake Word (Hey KHIZR)</string>
+    <string name="nav_smart_features">Smart Features</string>
+    <string name="nav_smart_actions">Smart Actions</string>
+    <string name="nav_integrations">Integrations</string>
+    <string name="nav_privacy_security">Privacy &amp; Security</string>
+    <string name="nav_about">About KHIZR</string>
+
+    <!-- Splash -->
+    <string name="splash_initializing">Initializing KHIZR…</string>
 
     <!-- Assistant States -->
     <string name="status_standby">STANDBY</string>
@@ -16,7 +34,7 @@
     <string name="status_speaking">SPEAKING</string>
     <string name="status_error">LINK ALERT</string>
 
-    <!-- Voice Dashboard -->
+    <!-- Voice Dashboard & Listening -->
     <string name="voice_tap_to_speak">Tap core to speak in English, Urdu, or Roman Urdu</string>
     <string name="voice_tap_to_stop_listening">Listening… Tap core to finish</string>
     <string name="voice_tap_to_stop_speaking">KHIZR is speaking… Tap core to interrupt</string>
@@ -25,6 +43,10 @@
     <string name="voice_new_session">New Session</string>
     <string name="voice_mic_content_desc">Activate KHIZR microphone</string>
     <string name="voice_stop_content_desc">Stop voice interaction</string>
+    <string name="listening_title">Listening…</string>
+    <string name="listening_subtitle">Speak Now</string>
+    <string name="listening_hey_khizr">Hey KHIZR</string>
+    <string name="listening_im_listening">I\'m listening…</string>
 
     <!-- Permissions -->
     <string name="mic_permission_title">Microphone Access Required</string>
@@ -35,9 +57,11 @@
     <string name="mic_permission_denied_label">Not Granted</string>
 
     <!-- Chat Screen -->
-    <string name="chat_title">NEURAL CONSOLE</string>
-    <string name="chat_input_placeholder">Message KHIZR in English, Roman Urdu, or اردو…</string>
+    <string name="chat_title">KHIZR</string>
+    <string name="chat_online_status">Online • Gemini Neural Core</string>
+    <string name="chat_input_placeholder">Type a message…</string>
     <string name="chat_send_desc">Send message</string>
+    <string name="chat_attach_desc">Attach photo or generate image</string>
     <string name="chat_mic_desc">Voice input</string>
     <string name="chat_speak_reply_desc">Speak response aloud</string>
     <string name="chat_stop_reply_desc">Stop speaking</string>
@@ -61,15 +85,23 @@
     <string name="action_delete">Delete</string>
 
     <!-- Settings Screen -->
-    <string name="settings_title">SYSTEM CONFIG</string>
-    <string name="settings_section_language">Language Matrix</string>
-    <string name="settings_section_voice">Cinematic Voice Engine</string>
+    <string name="settings_title">Voice Settings</string>
+    <string name="settings_section_language">Language Selection</string>
+    <string name="settings_section_voice">Assistant Voice</string>
+    <string name="settings_section_style">Response Style</string>
     <string name="settings_section_permissions">Permissions &amp; Hardware</string>
     <string name="settings_section_integrations">Module &amp; API Integration Status</string>
     <string name="settings_auto_speak">Auto-Speak Responses</string>
-    <string name="settings_auto_speak_desc">Automatically read KHIZR replies aloud in deep cinematic voice</string>
-    <string name="settings_voice_pitch">Voice Depth (Pitch)</string>
-    <string name="settings_voice_rate">Cadence (Speech Rate)</string>
+    <string name="settings_auto_speak_desc">Automatically read KHIZR replies aloud in Algenib deep male voice</string>
+    <string name="settings_voice_pitch">Voice Pitch</string>
+    <string name="settings_voice_rate">Voice Speed</string>
     <string name="settings_test_voice">Test KHIZR Voice</string>
     <string name="settings_stop_voice">Stop Preview</string>
+
+    <!-- Wake Word Foreground Notification -->
+    <string name="wake_notification_channel_name">Hey KHIZR Wake Listener</string>
+    <string name="wake_notification_channel_desc">Persistent indicator shown while user-enabled Hey KHIZR voice activation is active</string>
+    <string name="wake_notification_title">Hey KHIZR listening is active</string>
+    <string name="wake_notification_body">Tap to open KHIZR or press Stop to disable microphone listening.</string>
+    <string name="wake_notification_stop">Stop</string>
 </resources>

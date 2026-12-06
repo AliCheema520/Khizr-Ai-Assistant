@@ -7,6 +7,61 @@ enum class KhizrTab(val route: String) {
     SETTINGS("system_config")
 }
 
+enum class KhizrDestination(val route: String) {
+    SPLASH("splash"),
+    DASHBOARD("dashboard"),
+    AI_CHAT("ai_chat"),
+    VOICE_ASSISTANT("voice_assistant"),
+    LISTENING("listening"),
+    AI_TOOLS("ai_tools"),
+    VOICE_SETTINGS("voice_settings"),
+    WAKE_WORD("wake_word"),
+    SMART_FEATURES("smart_features"),
+    SMART_ACTIONS("smart_actions"),
+    INTEGRATIONS("integrations"),
+    PRIVACY_SECURITY("privacy_security"),
+    ABOUT("about"),
+    HISTORY("history")
+}
+
+enum class ResponseStyle(
+    val code: String,
+    val displayName: String,
+    val subtitle: String,
+    val promptDirective: String
+) {
+    GENERAL(
+        code = "GENERAL",
+        displayName = "General",
+        subtitle = "Balanced, composed & concise executive replies",
+        promptDirective = "Keep your tone balanced, concise, and immediately helpful."
+    ),
+    PROFESSIONAL(
+        code = "PROFESSIONAL",
+        displayName = "Professional",
+        subtitle = "Formal, structured, crisp analytical phrasing",
+        promptDirective = "Use a formal, crisp, executive-grade professional tone with clear structure."
+    ),
+    FRIENDLY(
+        code = "FRIENDLY",
+        displayName = "Friendly",
+        subtitle = "Warm, conversational, encouraging companion style",
+        promptDirective = "Use a warm, approachable, conversational tone while staying helpful and respectful."
+    ),
+    CREATIVE(
+        code = "CREATIVE",
+        displayName = "Creative",
+        subtitle = "Imaginative, vivid storytelling & brainstorming",
+        promptDirective = "Use an imaginative, expressive, and creative tone suited for brainstorming and ideas."
+    );
+
+    companion object {
+        fun fromCode(code: String?): ResponseStyle {
+            return entries.firstOrNull { it.code == code } ?: GENERAL
+        }
+    }
+}
+
 enum class VoiceInputEngine(
     val code: String,
     val displayName: String,
@@ -87,6 +142,27 @@ enum class IntegrationState {
     READY_FOR_API
 }
 
+enum class AiToolId {
+    AI_VIDEO_GEN,
+    AI_IMAGE_GEN,
+    VIDEO_EDITING,
+    PHOTO_EDITING,
+    VOICE_GEN,
+    TEXT_TO_SPEECH,
+    BG_REMOVER,
+    VIDEO_EFFECTS,
+    MORE_TOOLS
+}
+
+data class AiToolSpec(
+    val id: AiToolId,
+    val title: String,
+    val subtitle: String,
+    val isSupported: Boolean,
+    val statusBadge: String,
+    val limitationNote: String
+)
+
 data class SystemModuleInfo(
     val id: String,
     val title: String,
@@ -98,9 +174,12 @@ data class SystemModuleInfo(
 data class KhizrUserPreferences(
     val languageMode: LanguageMode = LanguageMode.AUTO,
     val voiceInputEngine: VoiceInputEngine = VoiceInputEngine.ANDROID_SPEECH,
+    val responseStyle: ResponseStyle = ResponseStyle.GENERAL,
+    val userName: String = "Ali Cheema",
     val autoSpeak: Boolean = true,
     val voicePitch: Float = 0.72f,
-    val voiceRate: Float = 0.94f
+    val voiceRate: Float = 0.94f,
+    val wakeWordEnabled: Boolean = false
 )
 
 data class QuickPromptSuggestion(
@@ -127,59 +206,141 @@ object KhizrDefaults {
             tag = "اردو"
         ),
         QuickPromptSuggestion(
-            label = "Brief status check",
-            prompt = "KHIZR, introduce yourself and explain how you can assist me.",
+            label = "Mars mission brief",
+            prompt = "KHIZR, tell me about the Mars mission in brief clear points.",
             tag = "EN"
+        )
+    )
+
+    val aiTools = listOf(
+        AiToolSpec(
+            id = AiToolId.AI_VIDEO_GEN,
+            title = "AI Video Generation",
+            subtitle = "Text-to-video synthesis",
+            isSupported = false,
+            statusBadge = "API REQUIRED",
+            limitationNote = "Cloud video synthesis (such as Veo / Vertex AI video endpoint) is not yet enabled in the Android Firebase client SDK without a dedicated backend API."
+        ),
+        AiToolSpec(
+            id = AiToolId.AI_IMAGE_GEN,
+            title = "AI Image Generation",
+            subtitle = "Gemini Nano Banana 2.1",
+            isSupported = true,
+            statusBadge = "LIVE GEMINI",
+            limitationNote = "Powered live via Firebase AI Logic (gemini-nano-banana-2.1). Requires active Firebase Blaze billing/quota on your project."
+        ),
+        AiToolSpec(
+            id = AiToolId.VIDEO_EDITING,
+            title = "Video Editing",
+            subtitle = "Clip trim & timeline",
+            isSupported = false,
+            statusBadge = "ROADMAP",
+            limitationNote = "On-device Media3 Transformer video editing pipeline is not yet configured in this release."
+        ),
+        AiToolSpec(
+            id = AiToolId.PHOTO_EDITING,
+            title = "Photo Editing",
+            subtitle = "AI restyle & photo edit",
+            isSupported = true,
+            statusBadge = "LIVE GEMINI",
+            limitationNote = "Uses Android Photo Picker (zero storage permissions) and Gemini Nano Banana image-to-image editing."
+        ),
+        AiToolSpec(
+            id = AiToolId.VOICE_GEN,
+            title = "Voice Generation",
+            subtitle = "Algenib Neural Voice",
+            isSupported = true,
+            statusBadge = "ALGENIB LIVE",
+            limitationNote = "Synthesizes deep cinematic male voice audio using Gemini Algenib (gemini-3.8-flash-tts / lite-tts) with Android TTS fallback."
+        ),
+        AiToolSpec(
+            id = AiToolId.TEXT_TO_SPEECH,
+            title = "Text to Speech",
+            subtitle = "Multilingual readout",
+            isSupported = true,
+            statusBadge = "LIVE",
+            limitationNote = "Type any English, Roman Urdu, or Urdu script message and play it immediately in KHIZR's Algenib voice."
+        ),
+        AiToolSpec(
+            id = AiToolId.BG_REMOVER,
+            title = "Background Remover",
+            subtitle = "Subject segmentation",
+            isSupported = false,
+            statusBadge = "ROADMAP",
+            limitationNote = "Dedicated subject segmentation (ML Kit Selfie/Subject Segmentation or photo-cutout prompt) is planned; use Photo Editing with a background-removal prompt via Gemini."
+        ),
+        AiToolSpec(
+            id = AiToolId.VIDEO_EFFECTS,
+            title = "Video Effects",
+            subtitle = "Filters & LUT shaders",
+            isSupported = false,
+            statusBadge = "ROADMAP",
+            limitationNote = "Real-time GPU video shader effects require CameraX/Media3 Effects integration in a future update."
+        ),
+        AiToolSpec(
+            id = AiToolId.MORE_TOOLS,
+            title = "More AI Tools",
+            subtitle = "Integrations & Smart Suite",
+            isSupported = true,
+            statusBadge = "EXPLORE",
+            limitationNote = "Opens KHIZR Smart Features, Smart Actions, and System Integrations."
         )
     )
 
     val systemModules = listOf(
         SystemModuleInfo(
             id = "gemini_core",
-            title = "AI Conversation & Neural Voice Core",
-            subtitle = "Connected via Firebase AI Logic (Gemini 3.8 Flash + 3.5 Flash-Lite) with native Urdu, Roman Urdu & English text and audio understanding.",
+            title = "AI Conversation & Neural Core",
+            subtitle = "Connected via Firebase AI Logic (Gemini 3.8 Flash + 3.5 Flash-Lite) with English, Urdu & Roman Urdu support plus Response Style presets.",
             state = IntegrationState.ACTIVE,
             badgeLabel = "LIVE"
         ),
         SystemModuleInfo(
+            id = "gemini_image",
+            title = "Gemini Image Generation & Photo Editing",
+            subtitle = "Connected via Firebase AI Logic (gemini-nano-banana-2.1) and Android Photo Picker. Requires Firebase Blaze plan quota.",
+            state = IntegrationState.ACTIVE,
+            badgeLabel = "NANO BANANA"
+        ),
+        SystemModuleInfo(
             id = "speech_input",
-            title = "Direct Mic & Speech Recognition",
-            subtitle = "Direct Android AudioRecord capture with live waveform metering & silence auto-stop, plus Android SpeechRecognizer option.",
+            title = "Speech Recognition & Audio Capture",
+            subtitle = "Native Android SpeechRecognizer (en-US, ur-PK) plus AudioRecord + Gemini Audio transcription.",
             state = IntegrationState.ON_DEVICE,
             badgeLabel = "ANDROID SDK"
         ),
         SystemModuleInfo(
             id = "baritone_tts",
             title = "Gemini Algenib Voice Engine",
-            subtitle = "Primary Gemini Algenib voice via Firebase AI Logic (gemini-3.8-flash-tts / 3.8-flash-lite-tts) with on-device Android TextToSpeech as offline fallback.",
+            subtitle = "Primary Gemini Algenib voice via Firebase AI Logic (gemini-3.8-flash-tts / lite-tts) with Android TextToSpeech offline fallback.",
             state = IntegrationState.ACTIVE,
             badgeLabel = "ALGENIB LIVE"
         ),
         SystemModuleInfo(
+            id = "wake_word_service",
+            title = "Optional \"Hey KHIZR\" Foreground Service",
+            subtitle = "User-controlled microphone ForegroundService with persistent notification and SpeechRecognizer wake-phrase detection.",
+            state = IntegrationState.ON_DEVICE,
+            badgeLabel = "OPT-IN SERVICE"
+        ),
+        SystemModuleInfo(
+            id = "smart_intents",
+            title = "Android Smart Actions & Device Intents",
+            subtitle = "App Launcher, Calendar Event Intent, Web Search, Google Maps Geo Intent, and AudioManager Volume / Brightness controls.",
+            state = IntegrationState.ON_DEVICE,
+            badgeLabel = "ANDROID INTENTS"
+        ),
+        SystemModuleInfo(
             id = "local_history",
             title = "Conversation Archive",
-            subtitle = "Persisted locally using Room SQLite database with instant search and session resume.",
+            subtitle = "Persisted locally using Room SQLite database (non-destructive v2 migration) with instant search and session resume.",
             state = IntegrationState.ON_DEVICE,
             badgeLabel = "LOCAL DB"
         ),
         SystemModuleInfo(
-            id = "studio_voice_api",
-            title = "Ultra-Realistic Studio Voice API",
-            subtitle = "Optional future integration (e.g., ElevenLabs or Gemini Live Audio) for film-grade Urdu/English neural audio.",
-            state = IntegrationState.READY_FOR_API,
-            badgeLabel = "NEEDS API"
-        ),
-        SystemModuleInfo(
-            id = "wake_word_api",
-            title = "Always-On \"Hey KHIZR\" Wake Word",
-            subtitle = "Optional future integration (e.g., Porcupine / on-device keyword spotting) for hands-free hotword trigger.",
-            state = IntegrationState.READY_FOR_API,
-            badgeLabel = "NEEDS API"
-        ),
-        SystemModuleInfo(
-            id = "external_tools_api",
-            title = "Live Weather, Calendar & Smart Home",
-            subtitle = "Optional future REST/OAuth integrations for real-time weather telemetry, calendar reminders, and IoT controls.",
+            id = "external_video_weather",
+            title = "AI Video & Live Weather Telemetry APIs",
+            subtitle = "Dedicated Video Generation/Editing and live Weather API feeds require external provider keys or backend endpoints (never simulated).",
             state = IntegrationState.READY_FOR_API,
             badgeLabel = "NEEDS API"
         )

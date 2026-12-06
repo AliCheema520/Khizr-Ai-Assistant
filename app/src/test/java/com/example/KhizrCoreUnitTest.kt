@@ -238,4 +238,51 @@ class KhizrCoreUnitTest {
             )
         )
     }
+
+    @Test
+    fun `wake word matcher detects Hey KHIZR variations and extracts trailing command`() {
+        val plain = com.example.voice.WakeWordMatcher.match("Hey KHIZR")
+        assertTrue(plain.triggered)
+        assertEquals("", plain.trailingCommand)
+
+        val withCommand = com.example.voice.WakeWordMatcher.match("Hey Khizar, tell me about Mars mission")
+        assertTrue(withCommand.triggered)
+        assertEquals("tell me about Mars mission", withCommand.trailingCommand)
+
+        val homophone = com.example.voice.WakeWordMatcher.match("hey kidhar plan my day")
+        assertTrue(homophone.triggered)
+        assertEquals("plan my day", homophone.trailingCommand)
+
+        val negative = com.example.voice.WakeWordMatcher.match("aaj ka weather kaisa hai")
+        assertTrue(!negative.triggered)
+        assertEquals("", negative.trailingCommand)
+    }
+
+    @Test
+    fun `all 13 required destinations, response styles, and honest AI tool flags are configured`() {
+        assertEquals(14, com.example.model.KhizrDestination.entries.size)
+        assertEquals(4, com.example.model.ResponseStyle.entries.size)
+        assertEquals(
+            com.example.model.ResponseStyle.PROFESSIONAL,
+            com.example.model.ResponseStyle.fromCode("PROFESSIONAL")
+        )
+        assertEquals(9, com.example.model.KhizrDefaults.aiTools.size)
+
+        val liveToolIds = com.example.model.KhizrDefaults.aiTools
+            .filter { it.isSupported }
+            .map { it.id }
+            .toSet()
+        assertTrue(com.example.model.AiToolId.AI_IMAGE_GEN in liveToolIds)
+        assertTrue(com.example.model.AiToolId.PHOTO_EDITING in liveToolIds)
+        assertTrue(com.example.model.AiToolId.VOICE_GEN in liveToolIds)
+        assertTrue(com.example.model.AiToolId.TEXT_TO_SPEECH in liveToolIds)
+
+        val unsupportedToolIds = com.example.model.KhizrDefaults.aiTools
+            .filter { !it.isSupported }
+            .map { it.id }
+            .toSet()
+        assertTrue(com.example.model.AiToolId.AI_VIDEO_GEN in unsupportedToolIds)
+        assertTrue(com.example.model.AiToolId.VIDEO_EDITING in unsupportedToolIds)
+        assertTrue(com.example.model.AiToolId.BG_REMOVER in unsupportedToolIds)
+    }
 }

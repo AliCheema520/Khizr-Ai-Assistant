@@ -39,7 +39,8 @@ class KhizrHistoryRepository(private val dao: KhizrDao) {
         sessionId: Long,
         role: String,
         content: String,
-        languageTag: String
+        languageTag: String,
+        imagePath: String? = null
     ): Long {
         val now = System.currentTimeMillis()
         val insertedId = dao.insertMessage(
@@ -48,7 +49,8 @@ class KhizrHistoryRepository(private val dao: KhizrDao) {
                 role = role,
                 content = content,
                 languageTag = languageTag,
-                timestamp = now
+                timestamp = now,
+                imagePath = imagePath
             )
         )
         val existingSession = dao.getSessionById(sessionId)

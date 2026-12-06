@@ -1,0 +1,593 @@
+package com.example.ui.screens
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MovieCreation
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VideoCall
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.ai.KhizrImageState
+import com.example.model.AiToolId
+import com.example.model.AiToolSpec
+import com.example.model.KhizrDefaults
+import com.example.model.KhizrDestination
+import com.example.ui.KhizrUiState
+import com.example.ui.components.KhizrGlassCard
+import com.example.ui.components.KhizrTopBar
+import com.example.ui.theme.AmberTelemetry
+import com.example.ui.theme.ArcBlue
+import com.example.ui.theme.BrightGold
+import com.example.ui.theme.BrushedSilver
+import com.example.ui.theme.CyanBorderSubtle
+import com.example.ui.theme.DeepNavy
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.FrostWhite
+import com.example.ui.theme.GoldBorderBright
+import com.example.ui.theme.IceCyan
+import com.example.ui.theme.MetallicGold
+import com.example.ui.theme.ObsidianVoid
+import com.example.ui.theme.PulseEmerald
+import com.example.ui.theme.SilverChrome
+import com.example.ui.theme.SolarOrange
+import com.example.ui.theme.TacticalNavy
+import com.example.ui.theme.TelemetrySlate
+
+@Composable
+fun AiToolsScreen(
+    uiState: KhizrUiState,
+    initialSelectedTool: AiToolId? = null,
+    onGenerateImage: (String, Boolean) -> Unit,
+    onPickPhotoUri: (Uri) -> Unit,
+    onClearPickedPhoto: () -> Unit,
+    onEditPickedPhoto: (String, Boolean) -> Unit,
+    onSpeakText: (String) -> Unit,
+    onStopSpeaking: () -> Unit,
+    onNavigate: (KhizrDestination) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BackHandler(onBack = onBack)
+
+    var activeStudioTool by remember(initialSelectedTool) {
+        mutableStateOf(
+            when (initialSelectedTool) {
+                AiToolId.AI_IMAGE_GEN, AiToolId.PHOTO_EDITING, AiToolId.VOICE_GEN, AiToolId.TEXT_TO_SPEECH -> initialSelectedTool
+                else -> AiToolId.AI_IMAGE_GEN
+            }
+        )
+    }
+    var unavailableToolDialog by remember(initialSelectedTool) {
+        mutableStateOf(
+            KhizrDefaults.aiTools.firstOrNull { it.id == initialSelectedTool && !it.isSupported }
+        )
+    }
+    var imagePrompt by rememberSaveable { mutableStateOf("") }
+    var photoEditInstruction by rememberSaveable { mutableStateOf("") }
+    var ttsPrompt by rememberSaveable { mutableStateOf("") }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onPickPhotoUri(uri)
+            activeStudioTool = AiToolId.PHOTO_EDITING
+        }
+    }
+
+    if (unavailableToolDialog != null) {
+        val tool = unavailableToolDialog!!
+        AlertDialog(
+            onDismissRequest = { unavailableToolDialog = null },
+            containerColor = DeepNavy,
+            titleContentColor = BrightGold,
+            textContentColor = BrushedSilver,
+            title = { Text("${tool.title} • ${tool.statusBadge}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tool.limitationNote, style = MaterialTheme.typography.bodyMedium)
+                    if (tool.id == AiToolId.BG_REMOVER) {
+                        Text(
+                            text = "Tip: You can use Photo Editing with Gemini Nano Banana 2.1 and type \"Remove the background\" on a picked photo.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = IceCyan
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (tool.id == AiToolId.BG_REMOVER) {
+                    Button(
+                        onClick = {
+                            unavailableToolDialog = null
+                            activeStudioTool = AiToolId.PHOTO_EDITING
+                            photoEditInstruction = "Cleanly remove the background and place subject on solid dark obsidian"
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid)
+                    ) {
+                        Text("Try Photo Edit")
+                    }
+                } else {
+                    TextButton(onClick = { unavailableToolDialog = null }) {
+                        Text("Understood", color = ElectricCyan)
+                    }
+                }
+            },
+            dismissButton = {
+                if (tool.id == AiToolId.BG_REMOVER) {
+                    TextButton(onClick = { unavailableToolDialog = null }) {
+                        Text(stringResource(R.string.action_cancel), color = BrushedSilver)
+                    }
+                }
+            }
+        )
+    }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 720.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            KhizrTopBar(
+                title = "KHIZR AI Tools",
+                subtitle = "All AI Tools in One Place",
+                onBack = onBack
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // 3x3 Tool Grid matching Reference Image 1 Bottom 2nd panel
+                KhizrDefaults.aiTools.chunked(3).forEach { rowTools ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowTools.forEach { tool ->
+                            val isSelected = tool.id == activeStudioTool
+                            AiToolGridCard(
+                                tool = tool,
+                                selected = isSelected,
+                                onClick = {
+                                    when {
+                                        tool.id == AiToolId.MORE_TOOLS -> onNavigate(KhizrDestination.SMART_FEATURES)
+                                        !tool.isSupported -> unavailableToolDialog = tool
+                                        else -> activeStudioTool = tool.id
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("ai_tool_${tool.id.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                // Active Working Studio Panel (No Fake Features!)
+                KhizrGlassCard(
+                    highlighted = true,
+                    accentGold = activeStudioTool == AiToolId.AI_IMAGE_GEN || activeStudioTool == AiToolId.PHOTO_EDITING,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        when (activeStudioTool) {
+                            AiToolId.AI_IMAGE_GEN -> {
+                                Text(
+                                    text = "AI Image Generation • Gemini Nano Banana 2.1",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = BrightGold
+                                )
+                                Text(
+                                    text = "Creates live 1:1 images via Firebase AI Logic (takes ~30–60s; requires active Firebase Blaze quota).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = BrushedSilver
+                                )
+                                OutlinedTextField(
+                                    value = imagePrompt,
+                                    onValueChange = { imagePrompt = it },
+                                    placeholder = { Text("e.g., Futuristic Mars base at sunset, photorealistic") },
+                                    maxLines = 3,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = FrostWhite),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = BrightGold,
+                                        unfocusedBorderColor = CyanBorderSubtle
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("tools_image_prompt_input")
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(
+                                        onClick = { onGenerateImage(imagePrompt, false) },
+                                        enabled = imagePrompt.isNotBlank() && uiState.imageState !is KhizrImageState.Loading,
+                                        colors = ButtonDefaults.buttonColors(containerColor = BrightGold, contentColor = ObsidianVoid),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("tools_generate_image_button")
+                                    ) {
+                                        Text("Generate Image")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            onGenerateImage(imagePrompt, true)
+                                            onNavigate(KhizrDestination.AI_CHAT)
+                                        },
+                                        enabled = imagePrompt.isNotBlank() && uiState.imageState !is KhizrImageState.Loading,
+                                        border = BorderStroke(1.dp, CyanBorderSubtle),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Send to Chat", color = IceCyan)
+                                    }
+                                }
+                            }
+
+                            AiToolId.PHOTO_EDITING -> {
+                                Text(
+                                    text = "AI Photo Editing • Photo Picker + Gemini",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = IceCyan
+                                )
+                                Text(
+                                    text = "Select a photo privately using Android Photo Picker (no storage permissions requested) and instruct Gemini how to transform it.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = BrushedSilver
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            photoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.6f)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("tools_pick_photo_button")
+                                    ) {
+                                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = ElectricCyan)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            if (uiState.selectedSourceBitmap == null) "Pick Photo" else "Change Photo",
+                                            color = IceCyan
+                                        )
+                                    }
+                                    if (uiState.selectedSourceBitmap != null) {
+                                        TextButton(onClick = onClearPickedPhoto) {
+                                            Text("Clear", color = TelemetrySlate)
+                                        }
+                                    }
+                                }
+                                if (uiState.selectedSourceBitmap != null) {
+                                    Image(
+                                        bitmap = uiState.selectedSourceBitmap.asImageBitmap(),
+                                        contentDescription = "Source photo",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(150.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = photoEditInstruction,
+                                    onValueChange = { photoEditInstruction = it },
+                                    placeholder = { Text("e.g., Cinematic golden hour lighting with midnight cyber haze") },
+                                    maxLines = 3,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = FrostWhite),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = ElectricCyan,
+                                        unfocusedBorderColor = CyanBorderSubtle
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("tools_photo_edit_input")
+                                )
+                                Button(
+                                    onClick = { onEditPickedPhoto(photoEditInstruction, false) },
+                                    enabled = uiState.selectedSourceBitmap != null &&
+                                        photoEditInstruction.isNotBlank() &&
+                                        uiState.imageState !is KhizrImageState.Loading,
+                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("tools_apply_photo_edit_button")
+                                ) {
+                                    Text("Apply Gemini Photo Edit")
+                                }
+                            }
+
+                            AiToolId.VOICE_GEN, AiToolId.TEXT_TO_SPEECH -> {
+                                Text(
+                                    text = "KHIZR Voice Studio • ${uiState.activeVoiceName}",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = ElectricCyan
+                                )
+                                Text(
+                                    text = "Type any English, Roman Urdu, or Urdu script line to synthesize live audio using Algenib (or Android TTS fallback).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = BrushedSilver
+                                )
+                                OutlinedTextField(
+                                    value = ttsPrompt,
+                                    onValueChange = { ttsPrompt = it },
+                                    placeholder = { Text("Type text for KHIZR to speak…") },
+                                    maxLines = 4,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = FrostWhite),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = ElectricCyan,
+                                        unfocusedBorderColor = CyanBorderSubtle
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("tools_tts_input")
+                                )
+                                val busy = uiState.isSpeaking || uiState.isPreparingSpeech
+                                Button(
+                                    onClick = { if (busy) onStopSpeaking() else onSpeakText(ttsPrompt) },
+                                    enabled = busy || ttsPrompt.isNotBlank(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("tools_tts_speak_button")
+                                ) {
+                                    if (uiState.isPreparingSpeech) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = ObsidianVoid, strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(if (busy) Icons.Rounded.Stop else Icons.Rounded.GraphicEq, contentDescription = null)
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (busy) "Stop Audio" else "Generate & Speak")
+                                }
+                            }
+
+                            else -> Unit
+                        }
+
+                        // Real Image Generation / Editing Output Renderer (Strict No-Mock Policy)
+                        when (val imgState = uiState.imageState) {
+                            is KhizrImageState.Loading -> {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(DeepNavy.copy(alpha = 0.85f))
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = BrightGold, strokeWidth = 2.dp)
+                                    Text("Generating image with Gemini (30–60s)…", style = MaterialTheme.typography.bodySmall, color = BrightGold)
+                                }
+                            }
+                            is KhizrImageState.Success -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Image(
+                                        bitmap = imgState.bitmap.asImageBitmap(),
+                                        contentDescription = imgState.caption,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 180.dp, max = 300.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .border(1.dp, GoldBorderBright, RoundedCornerShape(14.dp))
+                                    )
+                                    Text(
+                                        text = "Saved locally: ${imgState.caption}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PulseEmerald
+                                    )
+                                }
+                            }
+                            is KhizrImageState.Error -> {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = imgState.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = FrostWhite,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+                            KhizrImageState.Idle -> Unit
+                        }
+                    }
+                }
+
+                // Bottom Glowing Pill Banner matching Reference Image 1
+                KhizrGlassCard(
+                    highlighted = true,
+                    accentGold = true,
+                    cornerRadius = 50.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onNavigate(KhizrDestination.SMART_FEATURES) }
+                        .testTag("tools_bottom_explore_pill")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(DeepNavy, TacticalNavy, SolarOrange.copy(alpha = 0.25f))
+                                )
+                            )
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Create • Edit • Generate",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = SilverChrome
+                            )
+                            Text(
+                                text = "Explore Smart Features & Voice Tools",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrightGold
+                            )
+                        }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = BrightGold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiToolGridCard(
+    tool: AiToolSpec,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val (icon, tint) = toolIconAndTint(tool.id)
+    KhizrGlassCard(
+        highlighted = selected,
+        accentGold = selected && tool.isSupported,
+        cornerRadius = 16.dp,
+        modifier = modifier
+            .height(126.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(tint.copy(alpha = 0.16f))
+                    .border(1.dp, tint.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = tool.title, tint = tint, modifier = Modifier.size(22.dp))
+            }
+
+            Text(
+                text = tool.title,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                color = SilverChrome,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = (if (tool.isSupported) PulseEmerald else AmberTelemetry).copy(alpha = 0.14f)
+            ) {
+                Text(
+                    text = tool.statusBadge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (tool.isSupported) PulseEmerald else AmberTelemetry,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+private fun toolIconAndTint(id: AiToolId): Pair<ImageVector, Color> = when (id) {
+    AiToolId.AI_VIDEO_GEN -> Icons.Rounded.MovieCreation to SolarOrange
+    AiToolId.AI_IMAGE_GEN -> Icons.Rounded.Image to PulseEmerald
+    AiToolId.VIDEO_EDITING -> Icons.Rounded.VideoCall to ArcBlue
+    AiToolId.PHOTO_EDITING -> Icons.Rounded.AutoFixHigh to ElectricCyan
+    AiToolId.VOICE_GEN -> Icons.Rounded.Mic to SolarOrange
+    AiToolId.TEXT_TO_SPEECH -> Icons.Rounded.RecordVoiceOver to IceCyan
+    AiToolId.BG_REMOVER -> Icons.Rounded.ContentCut to MetallicGold
+    AiToolId.VIDEO_EFFECTS -> Icons.Rounded.AutoAwesome to BrightGold
+    AiToolId.MORE_TOOLS -> Icons.Rounded.GridView to ElectricCyan
+}

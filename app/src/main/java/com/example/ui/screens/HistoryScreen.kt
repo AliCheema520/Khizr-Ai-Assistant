@@ -57,6 +57,7 @@ import com.example.data.local.ConversationSessionEntity
 import com.example.model.LanguageMode
 import com.example.ui.KhizrUiState
 import com.example.ui.components.KhizrGlassCard
+import com.example.ui.components.KhizrTopBar
 import com.example.ui.theme.AlertCoral
 import com.example.ui.theme.CyanBorderBright
 import com.example.ui.theme.CyanBorderSubtle
@@ -138,47 +139,38 @@ fun HistoryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 760.dp)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.history_title),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = IceCyan,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${uiState.sessions.size} saved local sessions",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TelemetrySlate,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-
-                if (uiState.sessions.isNotEmpty()) {
-                    OutlinedButton(
-                        onClick = { showClearDialog = true },
-                        border = BorderStroke(1.dp, AlertCoral.copy(alpha = 0.55f)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.testTag("history_clear_all_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.history_clear_all),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = AlertCoral
-                        )
+            KhizrTopBar(
+                title = stringResource(R.string.history_title),
+                subtitle = "${uiState.sessions.size} saved local sessions",
+                onBack = onBackToVoice,
+                trailingContent = {
+                    if (uiState.sessions.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { showClearDialog = true },
+                            border = BorderStroke(1.dp, AlertCoral.copy(alpha = 0.55f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("history_clear_all_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.history_clear_all),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = AlertCoral
+                            )
+                        }
                     }
                 }
-            }
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
 
             if (uiState.sessions.isNotEmpty()) {
                 OutlinedTextField(
@@ -320,6 +312,7 @@ fun HistoryScreen(
                         )
                     }
                 }
+            }
             }
         }
     }

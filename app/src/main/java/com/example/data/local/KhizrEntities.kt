@@ -34,7 +34,8 @@ data class ChatMessageEntity(
     val role: String, // "user" or "model"
     val content: String,
     val languageTag: String = "AUTO",
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val imagePath: String? = null
 ) {
     val isUser: Boolean get() = role == ROLE_USER
 

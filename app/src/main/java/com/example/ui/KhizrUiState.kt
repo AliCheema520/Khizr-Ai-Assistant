@@ -1,0 +1,52 @@
+package com.example.ui
+
+import android.graphics.Bitmap
+import com.example.data.ai.KhizrImageState
+import com.example.data.local.ChatMessageEntity
+import com.example.data.local.ConversationSessionEntity
+import com.example.model.AssistantStatus
+import com.example.model.KhizrDestination
+import com.example.model.KhizrTab
+import com.example.model.KhizrUserPreferences
+import com.example.smart.DeviceTelemetryState
+import com.example.smart.InstalledAppInfo
+import com.example.voice.KhizrTtsEngine
+
+data class KhizrUiState(
+    val currentDestination: KhizrDestination = KhizrDestination.SPLASH,
+    val selectedTab: KhizrTab = KhizrTab.VOICE,
+    val status: AssistantStatus = AssistantStatus.STANDBY,
+    val rmsLevel: Float = 0f,
+    val micSignalActive: Boolean = false,
+    val recordingSeconds: Int = 0,
+    val recognitionStatusText: String = "",
+    val partialTranscript: String = "",
+    val lastUserUtterance: String = "",
+    val streamingReply: String = "",
+    val activeSessionId: Long? = null,
+    val messages: List<ChatMessageEntity> = emptyList(),
+    val sessions: List<ConversationSessionEntity> = emptyList(),
+    val preferences: KhizrUserPreferences = KhizrUserPreferences(),
+    val activeVoiceName: String = KhizrTtsEngine.LABEL_GEMINI_ALGENIB,
+    val isListening: Boolean = false,
+    val isTranscribing: Boolean = false,
+    val isSpeaking: Boolean = false,
+    val isPreparingSpeech: Boolean = false,
+    val speakingText: String? = null,
+    val isGenerating: Boolean = false,
+    val hasMicPermission: Boolean = false,
+    val isSpeechAvailable: Boolean = true,
+    val isWakeServiceRunning: Boolean = false,
+    val wakeStatusNote: String = "Manual microphone mode active (Wake service off).",
+    val wakeLastHeard: String = "",
+    val imageState: KhizrImageState = KhizrImageState.Idle,
+    val selectedSourceBitmap: Bitmap? = null,
+    val installedApps: List<InstalledAppInfo> = emptyList(),
+    val deviceTelemetry: DeviceTelemetryState = DeviceTelemetryState(),
+    val errorMessage: String? = null
+) {
+    val latestAssistantReply: String
+        get() = streamingReply.ifBlank {
+            messages.lastOrNull { !it.isUser }?.content.orEmpty()
+        }
+}

@@ -3,6 +3,7 @@ package com.example.data.ai
 import android.util.Log
 import com.example.data.local.ChatMessageEntity
 import com.example.model.LanguageMode
+import com.example.model.ResponseStyle
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -139,10 +140,11 @@ class KhizrAiRepository {
         history: List<ChatMessageEntity>,
         userPrompt: String,
         languageMode: LanguageMode,
+        responseStyle: ResponseStyle = ResponseStyle.GENERAL,
         onPartialUpdate: (String) -> Unit
     ): String = withContext(Dispatchers.IO) {
         val sanitizedHistory = sanitizeHistory(history)
-        val formattedPrompt = buildPromptWithLanguageDirective(userPrompt, languageMode)
+        val formattedPrompt = buildPromptWithLanguageDirective(userPrompt, languageMode, responseStyle)
         val accumulated = StringBuilder()
 
         var primaryFailure: Exception? = null
@@ -413,15 +415,22 @@ class KhizrAiRepository {
 
     private fun buildPromptWithLanguageDirective(
         userPrompt: String,
-        languageMode: LanguageMode
+        languageMode: LanguageMode,
+        responseStyle: ResponseStyle = ResponseStyle.GENERAL
     ): String {
-        val directive = when (languageMode) {
+        val langPart = when (languageMode) {
             LanguageMode.AUTO -> ""
-            LanguageMode.ENGLISH -> "[Language Preference: Respond in clear, refined English.]\n"
-            LanguageMode.ROMAN_URDU -> "[Language Preference: Respond in polite, natural Roman Urdu written in Latin script.]\n"
-            LanguageMode.URDU -> "[Language Preference: Respond strictly in proper Urdu script (اردو).]\n"
+            LanguageMode.ENGLISH -> "Respond in clear, refined English."
+            LanguageMode.ROMAN_URDU -> "Respond in polite, natural Roman Urdu written in Latin script."
+            LanguageMode.URDU -> "Respond strictly in proper Urdu script (اردو)."
         }
-        return "$directive$userPrompt"
+        val stylePart = if (responseStyle == ResponseStyle.GENERAL) {
+            ""
+        } else {
+            responseStyle.promptDirective
+        }
+        val combined = listOf(langPart, stylePart).filter { it.isNotBlank() }.joinToString(" ")
+        return if (combined.isBlank()) userPrompt else "[Assistant Directive: $combined]\n$userPrompt"
     }
 
     private fun buildTranscriptionDirective(languageMode: LanguageMode): String {
