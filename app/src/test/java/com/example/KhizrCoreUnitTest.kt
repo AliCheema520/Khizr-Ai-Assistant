@@ -324,4 +324,246 @@ class KhizrCoreUnitTest {
         assertTrue(snap.formatCompactSummary().contains("Wake: 15ms"))
         assertTrue(snap.formatCompactSummary().contains("TTS: 105ms"))
     }
+
+    @Test
+    fun `app command parser handles English, Roman Urdu, and Urdu single-step open commands`() {
+        val parse = com.example.smart.KhizrAppCommandEngine::parseAppOpenCommand
+
+        assertEquals("YouTube", parse("KHIZR, YouTube kholo.")?.rawQuery)
+        assertEquals("WhatsApp", parse("WhatsApp open karo.")?.rawQuery)
+        assertEquals("Settings", parse("Settings kholo.")?.rawQuery)
+        assertEquals("Camera", parse("Camera launch karo.")?.rawQuery)
+        assertEquals("Chrome", parse("Hey Khizr, please open Chrome")?.rawQuery)
+        assertEquals("یوٹیوب", parse("یوٹیوب کھولو")?.rawQuery)
+        assertEquals("کیمرہ", parse("کیمرہ لانچ کرو")?.rawQuery)
+
+        // General AI questions and multi-step commands must NOT be hijacked by Phase 1 parser
+        assertEquals(null, parse("What is the weather in Lahore?"))
+        assertEquals(null, parse("KHIZR, YouTube kholo aur video search karo"))
+        assertEquals(null, parse("Open WhatsApp and send a message"))
+    }
+
+    @Test
+    fun `app resolver handles exact match, Urdu aliases, ambiguity, clarification replies, and not found`() {
+        val sampleApps = listOf(
+            com.example.smart.InstalledAppInfo("YouTube", "com.google.android.youtube"),
+            com.example.smart.InstalledAppInfo("YouTube Music", "com.google.android.apps.youtube.music"),
+            com.example.smart.InstalledAppInfo("WhatsApp", "com.whatsapp"),
+            com.example.smart.InstalledAppInfo("WhatsApp Business", "com.whatsapp.w4b"),
+            com.example.smart.InstalledAppInfo("Settings", "com.android.settings"),
+            com.example.smart.InstalledAppInfo("Open Camera", "net.sourceforge.opencamera"),
+            com.example.smart.InstalledAppInfo("HD Camera", "com.example.hdcamera")
+        )
+
+        val ytRes = com.example.smart.KhizrAppCommandEngine.resolveAppMatch("YouTube", sampleApps)
+        assertTrue(ytRes is com.example.smart.AppMatchResolution.ExactMatch)
+        assertEquals("com.google.android.youtube", (ytRes as com.example.smart.AppMatchResolution.ExactMatch).app.packageName)
+
+        val urduWaRes = com.example.smart.KhizrAppCommandEngine.resolveAppMatch("واٹس ایپ", sampleApps)
+        assertTrue(urduWaRes is com.example.smart.AppMatchResolution.ExactMatch)
+        assertEquals("com.whatsapp", (urduWaRes as com.example.smart.AppMatchResolution.ExactMatch).app.packageName)
+
+        val ambiguousCam = com.example.smart.KhizrAppCommandEngine.resolveAppMatch("کیمرہ", sampleApps)
+        assertTrue(ambiguousCam is com.example.smart.AppMatchResolution.Ambiguous)
+        val candidates = (ambiguousCam as com.example.smart.AppMatchResolution.Ambiguous).candidates
+        assertEquals(2, candidates.size)
+
+        // Clarification follow-up in Urdu/Roman Urdu/English
+        assertEquals(
+            candidates[0],
+            com.example.smart.KhizrAppCommandEngine.parseClarificationSelection("pehli", candidates)
+        )
+        assertEquals(
+            candidates[1],
+            com.example.smart.KhizrAppCommandEngine.parseClarificationSelection("2", candidates)
+        )
+        assertEquals(
+            "com.example.hdcamera",
+            com.example.smart.KhizrAppCommandEngine.parseClarificationSelection("HD Camera", candidates)?.packageName
+        )
+        assertEquals(
+            "net.sourceforge.opencamera",
+            com.example.smart.KhizrAppCommandEngine.parseClarificationSelection("Open Camera", candidates)?.packageName
+        )
+
+        val missing = com.example.smart.KhizrAppCommandEngine.resolveAppMatch("NonExistentAppXYZ", sampleApps)
+        assertTrue(missing is com.example.smart.AppMatchResolution.NotFound)
+    }
+
+    @Test
+    fun `structured app intent parser validates Gemini JSON responses cleanly`() {
+        val repo = KhizrAiRepository()
+
+        val openRes = repo.parseStructuredAppIntentJson(
+            """{"action":"OPEN_APP","appQuery":"YouTube"}"""
+        )
+        assertEquals("OPEN_APP", openRes?.action)
+        assertEquals("YouTube", openRes?.appQuery)
+
+        val fencedOpen = repo.parseStructuredAppIntentJson(
+            "```json\n{\"action\":\"OPEN_APP\",\"appQuery\":\"Settings\"}\n```"
+        )
+        assertEquals("OPEN_APP", fencedOpen?.action)
+        assertEquals("Settings", fencedOpen?.appQuery)
+
+        val fencedNone = repo.parseStructuredAppIntentJson(
+            "```json\n{\"action\":\"NONE\",\"appQuery\":\"\"}\n```"
+        )
+        assertEquals(null, fencedNone)
+
+        assertEquals(null, repo.parseStructuredAppIntentJson("invalid-payload"))
+    }
+
+    @Test
+    fun `automation parser handles Phase 2-5 multi-step, screen, notifications, device controls, and skips chat`() {
+        val parse = com.example.smart.KhizrAppCommandEngine::parseAutomationPlan
+
+        val ytSearch = parse("KHIZR, YouTube kholo aur Naat search karo")
+        assertEquals(2, ytSearch?.size)
+        assertEquals(com.example.smart.AutomationActionType.OPEN_APP, ytSearch?.get(0)?.type)
+        assertEquals("YouTube", ytSearch?.get(0)?.argument)
+        assertEquals(com.example.smart.AutomationActionType.SEARCH_IN_APP, ytSearch?.get(1)?.type)
+        assertEquals("Naat", ytSearch?.get(1)?.argument)
+
+        val settingsScroll = parse("Settings kholo aur niche scroll karo")
+        assertEquals(2, settingsScroll?.size)
+        assertEquals(com.example.smart.AutomationActionType.OPEN_APP, settingsScroll?.get(0)?.type)
+        assertEquals(com.example.smart.AutomationActionType.SCROLL_DOWN, settingsScroll?.get(1)?.type)
+
+        assertEquals(
+            com.example.smart.AutomationActionType.READ_SCREEN,
+            parse("اسکرین پڑھ کر سناؤ")?.singleOrNull()?.type
+        )
+        assertEquals(
+            com.example.smart.AutomationActionType.READ_NOTIFICATIONS,
+            parse("meri notifications parho")?.singleOrNull()?.type
+        )
+        val torchOn = parse("Flashlight on karo")?.singleOrNull()
+        assertEquals(com.example.smart.AutomationActionType.SET_TORCH, torchOn?.type)
+        assertEquals(true, torchOn?.boolArg)
+
+        val dndOff = parse("DND band karo")?.singleOrNull()
+        assertEquals(com.example.smart.AutomationActionType.SET_DND, dndOff?.type)
+        assertEquals(false, dndOff?.boolArg)
+
+        val vol = parse("Set volume to 65%")?.singleOrNull()
+        assertEquals(com.example.smart.AutomationActionType.SET_VOLUME, vol?.type)
+        assertEquals(65, vol?.numericArg)
+
+        val bright = parse("Set brightness to 40%")?.singleOrNull()
+        assertEquals(com.example.smart.AutomationActionType.SET_BRIGHTNESS, bright?.type)
+        assertEquals(40, bright?.numericArg)
+
+        assertEquals(
+            com.example.smart.AutomationActionType.OPEN_WIFI_PANEL,
+            parse("Open WiFi panel")?.singleOrNull()?.type
+        )
+
+        // Sensitive click requires confirmation; benign click does not
+        val sensitiveClick = parse("click Send Payment")?.singleOrNull()
+        assertEquals(com.example.smart.AutomationActionType.CLICK_TARGET, sensitiveClick?.type)
+        assertEquals(true, sensitiveClick?.requiresConfirmation)
+
+        val normalClick = parse("click Subscribe")?.singleOrNull()
+        assertEquals(com.example.smart.AutomationActionType.CLICK_TARGET, normalClick?.type)
+        assertEquals(false, normalClick?.requiresConfirmation)
+
+        // Conversational prompts with 'and' must NOT trigger automation
+        assertEquals(null, parse("Explain gravity and relativity in simple words"))
+    }
+
+    @Test
+    fun `notification bridge strictly filters notifications by user-selected allowed packages`() {
+        val waItem = com.example.smart.KhizrNotificationItem(
+            key = "k1",
+            packageName = "com.whatsapp",
+            appName = "WhatsApp",
+            title = "Ali",
+            text = "Assalam-o-Alaikum",
+            timestampMs = 1000L,
+            canReply = true
+        )
+        val igItem = com.example.smart.KhizrNotificationItem(
+            key = "k2",
+            packageName = "com.instagram.android",
+            appName = "Instagram",
+            title = "User",
+            text = "Liked your post",
+            timestampMs = 2000L,
+            canReply = false
+        )
+
+        com.example.smart.KhizrNotificationBridge.updateAllowedPackages(setOf("com.whatsapp"))
+        com.example.smart.KhizrNotificationBridge.replaceFilteredNotifications(
+            listOf(waItem, igItem),
+            emptyMap()
+        )
+        val filtered = com.example.smart.KhizrNotificationBridge.notifications.value
+        assertEquals(1, filtered.size)
+        assertEquals("com.whatsapp", filtered.first().packageName)
+
+        // Clearing allowed packages immediately purges stored notifications
+        com.example.smart.KhizrNotificationBridge.updateAllowedPackages(emptySet())
+        assertEquals(0, com.example.smart.KhizrNotificationBridge.notifications.value.size)
+    }
+
+    @Test
+    fun `accessibility bridge enforces pause, protected window blocking, and emergency stop`() {
+        val fakeDelegate = object : com.example.smart.KhizrAccessibilityDelegate {
+            var stopped = false
+            override fun performScroll(forward: Boolean) = com.example.smart.AccessibilityActionResult.Success("ok")
+            override fun performClickByText(targetText: String) = com.example.smart.AccessibilityActionResult.Success("ok")
+            override fun performInputAndSearch(query: String, submitSearch: Boolean) = com.example.smart.AccessibilityActionResult.Success("ok")
+            override fun performGlobalNavigation(globalAction: Int) = com.example.smart.AccessibilityActionResult.Success("ok")
+            override fun readVisibleScreenSummary() = com.example.smart.AccessibilityActionResult.Success("text")
+            override fun stopServiceFromApp() {
+                stopped = true
+                com.example.smart.KhizrAccessibilityBridge.detachService("Stopped")
+            }
+        }
+
+        com.example.smart.KhizrAccessibilityBridge.attachService(fakeDelegate, "com.whatsapp", isProtected = false)
+        assertTrue(com.example.smart.KhizrAccessibilityBridge.state.value.isReadyForInteraction)
+
+        // Protected window blocks actions
+        com.example.smart.KhizrAccessibilityBridge.updateForegroundWindow("com.android.systemui", isProtected = true)
+        val blocked = com.example.smart.KhizrAccessibilityBridge.executeIfPermitted { it.readVisibleScreenSummary() }
+        assertTrue(blocked is com.example.smart.AccessibilityActionResult.BlockedProtectedWindow)
+
+        // User pause blocks actions even on non-protected windows
+        com.example.smart.KhizrAccessibilityBridge.updateForegroundWindow("com.google.android.youtube", isProtected = false)
+        com.example.smart.KhizrAccessibilityBridge.setPausedByUser(true)
+        val paused = com.example.smart.KhizrAccessibilityBridge.executeIfPermitted { it.performScroll(true) }
+        assertTrue(paused is com.example.smart.AccessibilityActionResult.Failure)
+
+        // Emergency stop invokes service stop & detaches
+        com.example.smart.KhizrAccessibilityBridge.stopImmediately()
+        assertTrue(fakeDelegate.stopped)
+        assertTrue(!com.example.smart.KhizrAccessibilityBridge.state.value.isServiceConnected)
+    }
+
+    @Test
+    fun `structured automation JSON planner validates multi-step actions and sensitive confirmation flags`() {
+        val repo = KhizrAiRepository()
+        val json = """
+            ```json
+            {
+              "shouldAutomate": true,
+              "steps": [
+                {"type": "OPEN_APP", "argument": "YouTube", "numericArg": 0, "boolArg": false},
+                {"type": "SEARCH_IN_APP", "argument": "Naat", "numericArg": 0, "boolArg": false},
+                {"type": "CLICK_TARGET", "argument": "Pay Now", "numericArg": 0, "boolArg": false}
+              ]
+            }
+            ```
+        """.trimIndent()
+        val steps = repo.parseStructuredAutomationJson(json)
+        assertEquals(3, steps?.size)
+        assertEquals(com.example.smart.AutomationActionType.OPEN_APP, steps?.get(0)?.type)
+        assertEquals(com.example.smart.AutomationActionType.SEARCH_IN_APP, steps?.get(1)?.type)
+        assertEquals(true, steps?.get(2)?.requiresConfirmation)
+
+        val disabledJson = """{"shouldAutomate": false, "steps": []}"""
+        assertEquals(null, repo.parseStructuredAutomationJson(disabledJson))
+    }
 }

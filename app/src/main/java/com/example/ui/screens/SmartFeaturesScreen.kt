@@ -285,8 +285,8 @@ fun SmartFeaturesScreen(
                     testTag = "smart_feature_web_search"
                 )
                 SmartFeatureRowCard(
-                    title = "Device Control",
-                    subtitle = "Media & Ring Volume, Screen Brightness (with permission)",
+                    title = "Device Control & Assistant Access",
+                    subtitle = "Volume, Brightness, Flashlight, DND, Screen Helper & Notification Summaries",
                     icon = Icons.Rounded.Settings,
                     iconTint = SilverChrome,
                     onClick = { onNavigate(KhizrDestination.SMART_ACTIONS) },

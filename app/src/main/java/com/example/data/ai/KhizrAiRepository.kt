@@ -6,6 +6,9 @@ import com.example.core.LatencyStage
 import com.example.data.local.ChatMessageEntity
 import com.example.model.LanguageMode
 import com.example.model.ResponseStyle
+import com.example.smart.AutomationActionType
+import com.example.smart.AutomationStep
+import com.example.smart.KhizrNotificationItem
 import com.google.firebase.Firebase
 import com.google.firebase.ai.Chat
 import com.google.firebase.ai.GenerativeModel
@@ -34,6 +37,11 @@ data class AudioTranscriptionResult(
     val transcript: String,
     val detectedLanguage: String = "",
     val diagnosticReason: String = ""
+)
+
+data class StructuredAppIntent(
+    val action: String,
+    val appQuery: String
 )
 
 /**
@@ -157,6 +165,79 @@ class KhizrAiRepository {
                 }
             },
             requestOptions = RequestOptions(timeoutInMillis = FALLBACK_TIMEOUT_MS)
+        )
+    }
+
+    private val appIntentSchema: Schema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "action" to Schema.string(
+                    description = "Either 'OPEN_APP' if the user is asking to open/launch an installed phone application, or 'NONE' otherwise."
+                ),
+                "appQuery" to Schema.string(
+                    description = "The concise requested app name (e.g. 'WhatsApp', 'YouTube', 'Camera', 'Settings'), or empty string when action is 'NONE'."
+                )
+            )
+        )
+    }
+
+    private val appIntentClassifierModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_CHAT_MODEL,
+            generationConfig = generationConfig {
+                temperature = 0.0f
+                maxOutputTokens = 128
+                responseMimeType = "application/json"
+                responseSchema = appIntentSchema
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            },
+            requestOptions = RequestOptions(timeoutInMillis = 8_000L)
+        )
+    }
+
+    private val automationPlanSchema: Schema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "shouldAutomate" to Schema.boolean(
+                    description = "True ONLY if the user wants KHIZR to perform Android device, app, screen, or notification actions."
+                ),
+                "steps" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "type" to Schema.string(
+                                description = "One of: OPEN_APP, SEARCH_IN_APP, SCROLL_DOWN, SCROLL_UP, CLICK_TARGET, NAVIGATE_BACK, NAVIGATE_HOME, NAVIGATE_RECENTS, READ_SCREEN, READ_NOTIFICATIONS, SET_VOLUME, SET_BRIGHTNESS, SET_DND, SET_TORCH, OPEN_WIFI_PANEL, OPEN_BLUETOOTH_SETTINGS."
+                            ),
+                            "argument" to Schema.string(
+                                description = "App name, search text, or clickable label; empty string if not needed."
+                            ),
+                            "numericArg" to Schema.integer(
+                                description = "0-100 percentage for volume or brightness; 0 otherwise."
+                            ),
+                            "boolArg" to Schema.boolean(
+                                description = "True/false for SET_TORCH or SET_DND; false otherwise."
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    }
+
+    private val automationPlannerModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_CHAT_MODEL,
+            generationConfig = generationConfig {
+                temperature = 0.0f
+                maxOutputTokens = 384
+                responseMimeType = "application/json"
+                responseSchema = automationPlanSchema
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            },
+            requestOptions = RequestOptions(timeoutInMillis = 10_000L)
         )
     }
 
@@ -397,6 +478,220 @@ class KhizrAiRepository {
         }
 
         parseTranscriptionJson(rawText)
+    }
+
+    /**
+     * Produces a structured, validated Phase 1 app-launch intent using Gemini JSON schema.
+     * Never executes arbitrary AI text; returns an unprivileged app name query for the
+     * Android execution layer ([com.example.smart.KhizrAppCommandEngine]) to verify.
+     */
+    suspend fun classifyAppLaunchIntent(
+        userPrompt: String,
+        installedAppNames: List<String>
+    ): StructuredAppIntent? = withContext(Dispatchers.IO) {
+        val sampleApps = installedAppNames.take(60).joinToString(", ")
+        val classifierPrompt = """
+            Determine if the user's message (English, Roman Urdu, or Urdu script) is requesting to open/launch an Android app on their phone.
+            Installed app examples: [$sampleApps]
+            User message: "$userPrompt"
+            Return JSON with action='OPEN_APP' and appQuery=<app name> ONLY if they clearly want to open/launch an app; otherwise action='NONE' and appQuery=''.
+        """.trimIndent()
+
+        val rawJson = runCatching {
+            withTimeout(8_000L) {
+                appIntentClassifierModel.generateContent(classifierPrompt).text
+            }
+        }.getOrNull()?.trim().orEmpty()
+
+        if (rawJson.isEmpty()) return@withContext null
+        parseStructuredAppIntentJson(rawJson)
+    }
+
+    internal fun parseStructuredAppIntentJson(rawJson: String): StructuredAppIntent? {
+        val cleaned = rawJson
+            .trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val fields = parseFlatJsonObject(cleaned) ?: return null
+        val action = fields["action"]?.trim()?.uppercase().orEmpty()
+        val appQuery = fields["appQuery"]?.trim().orEmpty()
+        return if (action == "OPEN_APP" && appQuery.isNotBlank()) {
+            StructuredAppIntent(action = action, appQuery = appQuery)
+        } else {
+            null
+        }
+    }
+
+    /**
+     * Phase 5: Plans multi-step Android assistant actions via Gemini structured JSON output.
+     * Gemini produces data-only steps; KhizrAutomationEngine enforces permissions and user confirmation.
+     */
+    suspend fun planAutomationSteps(
+        userPrompt: String,
+        installedAppNames: List<String>
+    ): List<AutomationStep>? = withContext(Dispatchers.IO) {
+        val sampleApps = installedAppNames.take(50).joinToString(", ")
+        val plannerPrompt = """
+            Convert the user's command (English, Roman Urdu, or Urdu) into sequential Android assistant steps ONLY if they are asking to control apps, device settings, notifications, or screen actions.
+            Installed apps: [$sampleApps]
+            Allowed step types: OPEN_APP, SEARCH_IN_APP, SCROLL_DOWN, SCROLL_UP, CLICK_TARGET, NAVIGATE_BACK, NAVIGATE_HOME, NAVIGATE_RECENTS, READ_SCREEN, READ_NOTIFICATIONS, SET_VOLUME, SET_BRIGHTNESS, SET_DND, SET_TORCH, OPEN_WIFI_PANEL, OPEN_BLUETOOTH_SETTINGS.
+            User message: "$userPrompt"
+            If this is a general conversation question, set shouldAutomate=false and steps=[].
+        """.trimIndent()
+
+        val rawJson = runCatching {
+            withTimeout(10_000L) {
+                automationPlannerModel.generateContent(plannerPrompt).text
+            }
+        }.getOrNull()?.trim().orEmpty()
+
+        if (rawJson.isEmpty()) return@withContext null
+        parseStructuredAutomationJson(rawJson)
+    }
+
+    internal fun parseStructuredAutomationJson(rawJson: String): List<AutomationStep>? {
+        val cleaned = rawJson
+            .trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+
+        val shouldMatch = Regex("\"shouldAutomate\"\\s*:\\s*(true|false)", RegexOption.IGNORE_CASE)
+            .find(cleaned)?.groupValues?.getOrNull(1)?.lowercase()
+        if (shouldMatch != "true") return null
+
+        val stepsKeyIdx = cleaned.indexOf("\"steps\"")
+        if (stepsKeyIdx < 0) return null
+        val bracketStart = cleaned.indexOf('[', stepsKeyIdx)
+        val bracketEnd = cleaned.lastIndexOf(']')
+        if (bracketStart < 0 || bracketEnd <= bracketStart) return null
+
+        val arrayBody = cleaned.substring(bracketStart + 1, bracketEnd)
+        val objectChunks = mutableListOf<String>()
+        var depth = 0
+        var inQuotes = false
+        var escaped = false
+        var objStart = -1
+
+        for (i in arrayBody.indices) {
+            val ch = arrayBody[i]
+            if (escaped) {
+                escaped = false
+                continue
+            }
+            if (ch == '\\' && inQuotes) {
+                escaped = true
+                continue
+            }
+            if (ch == '"') {
+                inQuotes = !inQuotes
+                continue
+            }
+            if (!inQuotes) {
+                if (ch == '{') {
+                    if (depth == 0) objStart = i
+                    depth++
+                } else if (ch == '}') {
+                    depth--
+                    if (depth == 0 && objStart >= 0) {
+                        objectChunks.add(arrayBody.substring(objStart, i + 1))
+                        objStart = -1
+                    }
+                }
+            }
+        }
+
+        val sensitiveWords = listOf("send", "pay", "delete", "confirm", "submit", "buy", "transfer")
+        val parsedSteps = mutableListOf<AutomationStep>()
+        for ((idx, chunk) in objectChunks.take(6).withIndex()) {
+            val fields = parseFlatJsonObject(chunk) ?: continue
+            val typeStr = fields["type"]?.trim()?.uppercase().orEmpty()
+            val actionType = runCatching { AutomationActionType.valueOf(typeStr) }.getOrNull() ?: continue
+            val arg = fields["argument"]?.trim().orEmpty()
+            val num = fields["numericArg"]?.trim()?.toIntOrNull()
+            val boolVal = fields["boolArg"]?.trim()?.lowercase()?.let {
+                when (it) {
+                    "true" -> true
+                    "false" -> false
+                    else -> null
+                }
+            }
+            val desc = when (actionType) {
+                AutomationActionType.OPEN_APP -> "Open ${arg.ifBlank { "app" }}"
+                AutomationActionType.SEARCH_IN_APP -> "Search \"$arg\" in app"
+                AutomationActionType.SCROLL_DOWN -> "Scroll down"
+                AutomationActionType.SCROLL_UP -> "Scroll up"
+                AutomationActionType.CLICK_TARGET -> "Tap \"${arg.ifBlank { "item" }}\""
+                AutomationActionType.NAVIGATE_BACK -> "Navigate back"
+                AutomationActionType.NAVIGATE_HOME -> "Go Home"
+                AutomationActionType.NAVIGATE_RECENTS -> "Open Recent Apps"
+                AutomationActionType.READ_SCREEN -> "Read visible screen content"
+                AutomationActionType.READ_NOTIFICATIONS -> "Summarize selected notifications"
+                AutomationActionType.SET_VOLUME -> "Set media volume to ${num ?: 50}%"
+                AutomationActionType.SET_BRIGHTNESS -> "Set brightness to ${num ?: 50}%"
+                AutomationActionType.SET_DND -> if (boolVal == true) "Enable Do Not Disturb" else "Disable Do Not Disturb"
+                AutomationActionType.SET_TORCH -> if (boolVal == true) "Turn ON flashlight" else "Turn OFF flashlight"
+                AutomationActionType.OPEN_WIFI_PANEL -> "Open Wi-Fi Quick Panel"
+                AutomationActionType.OPEN_BLUETOOTH_SETTINGS -> "Open Bluetooth Settings"
+            }
+            val needsConfirm = actionType == AutomationActionType.CLICK_TARGET &&
+                sensitiveWords.any { arg.lowercase().contains(it) }
+
+            parsedSteps.add(
+                AutomationStep(
+                    id = idx + 1,
+                    type = actionType,
+                    description = desc,
+                    argument = arg,
+                    numericArg = num,
+                    boolArg = boolVal,
+                    requiresConfirmation = needsConfirm
+                )
+            )
+        }
+        return parsedSteps.takeIf { it.isNotEmpty() }
+    }
+
+    suspend fun summarizeNotifications(
+        items: List<KhizrNotificationItem>,
+        languageMode: LanguageMode
+    ): String = withContext(Dispatchers.IO) {
+        if (items.isEmpty()) return@withContext ""
+        val digest = items.take(15).joinToString("\n") { n ->
+            "- [${n.appName}] ${n.title}: ${n.text}"
+        }
+        val prompt = buildPromptWithLanguageDirective(
+            userPrompt = "Summarize these user-permitted Android notifications concisely with priority items first. Never invent notifications or actions.\n$digest",
+            languageMode = languageMode
+        )
+        runCatching {
+            withTimeout(15_000L) {
+                fastFallbackModel.generateContent(prompt).text.orEmpty().trim()
+            }
+        }.getOrElse {
+            "Active notifications (${items.size}):\n$digest"
+        }
+    }
+
+    suspend fun summarizeScreenContent(
+        screenContent: String,
+        userRequest: String,
+        languageMode: LanguageMode
+    ): String = withContext(Dispatchers.IO) {
+        val prompt = buildPromptWithLanguageDirective(
+            userPrompt = "The user explicitly asked to read or summarize their visible non-sensitive Android screen.\nUser request: \"$userRequest\"\nVisible text:\n$screenContent\nProvide a clear, concise spoken summary.",
+            languageMode = languageMode
+        )
+        runCatching {
+            withTimeout(15_000L) {
+                fastFallbackModel.generateContent(prompt).text.orEmpty().trim()
+            }
+        }.getOrElse {
+            screenContent
+        }
     }
 
     internal fun parseTranscriptionJson(rawJson: String): AudioTranscriptionResult {

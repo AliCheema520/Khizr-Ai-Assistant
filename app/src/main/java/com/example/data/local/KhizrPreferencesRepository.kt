@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.KhizrUserPreferences
 import com.example.model.LanguageMode
@@ -26,6 +27,7 @@ class KhizrPreferencesRepository(private val context: Context) {
         val VOICE_PITCH = floatPreferencesKey("voice_pitch")
         val VOICE_RATE = floatPreferencesKey("voice_rate")
         val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
+        val ALLOWED_NOTIFICATION_PACKAGES = stringSetPreferencesKey("allowed_notification_packages")
     }
 
     val preferencesFlow: Flow<KhizrUserPreferences> = context.khizrDataStore.data.map { prefs ->
@@ -37,7 +39,8 @@ class KhizrPreferencesRepository(private val context: Context) {
             autoSpeak = prefs[Keys.AUTO_SPEAK] ?: true,
             voicePitch = (prefs[Keys.VOICE_PITCH] ?: 0.72f).coerceIn(0.55f, 1.20f),
             voiceRate = (prefs[Keys.VOICE_RATE] ?: 0.94f).coerceIn(0.70f, 1.30f),
-            wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false
+            wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false,
+            allowedNotificationPackages = prefs[Keys.ALLOWED_NOTIFICATION_PACKAGES] ?: emptySet()
         )
     }
 
@@ -74,5 +77,16 @@ class KhizrPreferencesRepository(private val context: Context) {
 
     suspend fun setWakeWordEnabled(enabled: Boolean) {
         context.khizrDataStore.edit { it[Keys.WAKE_WORD_ENABLED] = enabled }
+    }
+
+    suspend fun toggleAllowedNotificationPackage(packageName: String, allowed: Boolean) {
+        context.khizrDataStore.edit { prefs ->
+            val current = prefs[Keys.ALLOWED_NOTIFICATION_PACKAGES] ?: emptySet()
+            prefs[Keys.ALLOWED_NOTIFICATION_PACKAGES] = if (allowed) {
+                current + packageName
+            } else {
+                current - packageName
+            }
+        }
     }
 }

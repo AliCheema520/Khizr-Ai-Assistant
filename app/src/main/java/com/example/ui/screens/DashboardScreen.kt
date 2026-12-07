@@ -39,6 +39,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -93,6 +94,9 @@ fun DashboardScreen(
     onSelectLanguage: (LanguageMode) -> Unit,
     onNavigate: (KhizrDestination) -> Unit,
     onOpenQuickTool: (AiToolId) -> Unit,
+    onSelectDisambiguationApp: (com.example.smart.InstalledAppInfo) -> Unit = {},
+    onStopAutomation: () -> Unit = {},
+    onConfirmAutomationStep: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -239,14 +243,25 @@ fun DashboardScreen(
                 uiState.isPreparingSpeech ||
                 uiState.isSpeaking ||
                 uiState.streamingReply.isNotBlank() ||
-                uiState.latestAssistantReply.isNotBlank()
+                uiState.latestAssistantReply.isNotBlank() ||
+                uiState.pendingAppDisambiguation.isNotEmpty()
 
             if (showLiveCard) {
                 Spacer(modifier = Modifier.height(12.dp))
                 DashboardLiveStatusCard(
                     uiState = uiState,
                     onStopOrCancel = onCentralMicClick,
-                    onOpenChat = { onNavigate(KhizrDestination.AI_CHAT) }
+                    onOpenChat = { onNavigate(KhizrDestination.AI_CHAT) },
+                    onSelectDisambiguationApp = onSelectDisambiguationApp
+                )
+            }
+
+            if (uiState.automationState.isRunning || uiState.automationState.pendingConfirmationStep != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                AutomationLiveBannerCard(
+                    uiState = uiState,
+                    onStopAutomation = onStopAutomation,
+                    onConfirmStep = onConfirmAutomationStep
                 )
             }
 
@@ -533,7 +548,8 @@ private fun QuickActionTile(
 private fun DashboardLiveStatusCard(
     uiState: KhizrUiState,
     onStopOrCancel: () -> Unit,
-    onOpenChat: () -> Unit
+    onOpenChat: () -> Unit,
+    onSelectDisambiguationApp: (com.example.smart.InstalledAppInfo) -> Unit
 ) {
     val activeText = when {
         uiState.streamingReply.isNotBlank() -> "${uiState.streamingReply} ▍"
@@ -627,6 +643,32 @@ private fun DashboardLiveStatusCard(
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            if (uiState.pendingAppDisambiguation.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    uiState.pendingAppDisambiguation.take(3).forEach { candidate ->
+                        OutlinedButton(
+                            onClick = { onSelectDisambiguationApp(candidate) },
+                            border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .testTag("dashboard_disambiguate_${candidate.packageName}")
+                        ) {
+                            Text(
+                                text = candidate.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = BrightGold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
         }
     }

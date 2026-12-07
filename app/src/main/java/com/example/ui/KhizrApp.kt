@@ -30,6 +30,9 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +50,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -86,13 +90,16 @@ import com.example.ui.screens.SmartFeaturesScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.VoiceDashboardScreen
 import com.example.ui.screens.WakeWordScreen
+import com.example.ui.theme.AlertCoral
 import com.example.ui.theme.AlertCoralContainer
 import com.example.ui.theme.BrightGold
+import com.example.ui.theme.BrushedSilver
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.FrostWhite
 import com.example.ui.theme.IceCyan
 import com.example.ui.theme.ObsidianVoid
+import com.example.ui.theme.PulseEmerald
 import com.example.ui.theme.TelemetrySlate
 import kotlinx.coroutines.launch
 
@@ -274,6 +281,63 @@ fun KhizrApp(
         return
     }
 
+    uiState.pendingNotificationReply?.let { replyConfirm ->
+        AlertDialog(
+            onDismissRequest = viewModel::cancelNotificationReplyConfirmation,
+            containerColor = DeepNavy,
+            titleContentColor = BrightGold,
+            textContentColor = BrushedSilver,
+            title = { Text("Confirm Notification Reply") },
+            text = {
+                Text(
+                    "App: ${replyConfirm.appName}\nTo: ${replyConfirm.title}\nReply: \"${replyConfirm.replyText}\"\n\nKHIZR never sends replies silently. Send this reply now?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = viewModel::confirmAndSendNotificationReply,
+                    colors = ButtonDefaults.buttonColors(containerColor = PulseEmerald, contentColor = ObsidianVoid),
+                    modifier = Modifier.testTag("confirm_notification_reply_button")
+                ) {
+                    Text("Confirm & Send")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::cancelNotificationReplyConfirmation) {
+                    Text("Cancel", color = AlertCoral)
+                }
+            }
+        )
+    }
+
+    uiState.automationState.pendingConfirmationStep?.let { pendingStep ->
+        AlertDialog(
+            onDismissRequest = { viewModel.resolveAutomationConfirmation(false) },
+            containerColor = DeepNavy,
+            titleContentColor = BrightGold,
+            textContentColor = BrushedSilver,
+            title = { Text("Confirm Assistant Action") },
+            text = {
+                Text(
+                    "KHIZR paused before performing:\n\"${pendingStep.description}\"\n\nDo you approve continuing?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.resolveAutomationConfirmation(true) },
+                    colors = ButtonDefaults.buttonColors(containerColor = PulseEmerald, contentColor = ObsidianVoid)
+                ) {
+                    Text("Approve Step")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.resolveAutomationConfirmation(false) }) {
+                    Text("Stop Task", color = AlertCoral)
+                }
+            }
+        )
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = !isFullScreenOverlay,
@@ -419,7 +483,10 @@ fun KhizrApp(
                                         onOpenQuickTool = { toolId ->
                                             selectedAiToolId = toolId
                                             viewModel.navigateTo(KhizrDestination.AI_TOOLS)
-                                        }
+                                        },
+                                        onSelectDisambiguationApp = viewModel::selectDisambiguationApp,
+                                        onStopAutomation = viewModel::stopAutomationImmediately,
+                                        onConfirmAutomationStep = viewModel::resolveAutomationConfirmation
                                     )
 
                                     KhizrDestination.AI_CHAT -> ChatScreen(
@@ -440,6 +507,9 @@ fun KhizrApp(
                                         onOpenVoiceAssistant = {
                                             viewModel.navigateTo(KhizrDestination.VOICE_ASSISTANT)
                                         },
+                                        onSelectDisambiguationApp = viewModel::selectDisambiguationApp,
+                                        onStopAutomation = viewModel::stopAutomationImmediately,
+                                        onConfirmAutomationStep = viewModel::resolveAutomationConfirmation,
                                         onBack = { viewModel.navigateBack() }
                                     )
 
@@ -518,6 +588,18 @@ fun KhizrApp(
                                         onMediaVolumeChange = { pct -> viewModel.setMediaVolume(context, pct) },
                                         onRingVolumeChange = { pct -> viewModel.setRingVolume(context, pct) },
                                         onBrightnessChange = { pct -> viewModel.setScreenBrightness(context, pct) },
+                                        onToggleTorch = { enable -> viewModel.toggleFlashlight(context, enable) },
+                                        onToggleDnd = { enable -> viewModel.setDoNotDisturb(context, enable) },
+                                        onLaunchApp = { app -> viewModel.launchInstalledApp(context, app) },
+                                        onOpenAppSettings = openAndroidAppSettings,
+                                        onTogglePauseAccessibility = viewModel::toggleAccessibilityPause,
+                                        onStopAccessibilityImmediately = { viewModel.stopAccessibilityImmediately(context) },
+                                        onToggleAllowedNotificationPackage = viewModel::toggleAllowedNotificationPackage,
+                                        onSummarizeNotifications = { viewModel.summarizeSelectedNotificationsInChat(context) },
+                                        onRequestNotificationReplyConfirmation = viewModel::requestNotificationReplyConfirmation,
+                                        onRunAutomationCommand = { cmd -> viewModel.sendMessage(cmd) },
+                                        onStopAutomation = viewModel::stopAutomationImmediately,
+                                        onConfirmAutomationStep = viewModel::resolveAutomationConfirmation,
                                         onNotify = { msg ->
                                             coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
                                         },

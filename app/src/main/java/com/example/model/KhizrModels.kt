@@ -179,7 +179,8 @@ data class KhizrUserPreferences(
     val autoSpeak: Boolean = true,
     val voicePitch: Float = 0.72f,
     val voiceRate: Float = 0.94f,
-    val wakeWordEnabled: Boolean = false
+    val wakeWordEnabled: Boolean = false,
+    val allowedNotificationPackages: Set<String> = emptySet()
 )
 
 data class QuickPromptSuggestion(
@@ -325,10 +326,10 @@ object KhizrDefaults {
         ),
         SystemModuleInfo(
             id = "smart_intents",
-            title = "Android Smart Actions & Device Intents",
-            subtitle = "App Launcher, Calendar Event Intent, Web Search, Google Maps Geo Intent, and AudioManager Volume / Brightness controls.",
+            title = "Android Assistant Control Suite (Phases 1–5)",
+            subtitle = "Mobile App Manager, optional Accessibility Screen Helper, selected-app Notification Summarizer, Device Controls (Volume/Brightness/Torch/DND/Panels), and multi-step Automation Engine.",
             state = IntegrationState.ON_DEVICE,
-            badgeLabel = "ANDROID INTENTS"
+            badgeLabel = "MOBILE CONTROL"
         ),
         SystemModuleInfo(
             id = "local_history",

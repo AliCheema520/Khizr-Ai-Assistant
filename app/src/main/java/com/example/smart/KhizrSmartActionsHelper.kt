@@ -7,16 +7,21 @@ import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.provider.CalendarContract
 import android.provider.Settings
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
 import java.net.URLEncoder
 import java.util.Locale
 import kotlin.math.roundToInt
 
 data class InstalledAppInfo(
     val label: String,
-    val packageName: String
+    val packageName: String,
+    val icon: ImageBitmap? = null
 )
 
 data class DeviceTelemetryState(
@@ -25,21 +30,40 @@ data class DeviceTelemetryState(
     val canWriteSystemSettings: Boolean = false,
     val brightnessPercent: Int = 50,
     val hasCoarseLocation: Boolean = false,
-    val locationLabel: String = "Location permission not granted"
+    val locationLabel: String = "Location permission not granted",
+    val isDndPolicyGranted: Boolean = false,
+    val isDndActive: Boolean = false,
+    val hasFlashlight: Boolean = false,
+    val isWifiEnabled: Boolean = false,
+    val isBluetoothEnabled: Boolean = false,
+    val isAccessibilityEnabled: Boolean = false,
+    val isNotificationListenerEnabled: Boolean = false
 )
 
 /**
  * Permission-safe Android Intent & System API executor for Smart Features and Smart Actions.
- * Never fabricates weather or sensor values; delegates to actual Android Intents and system managers.
+ * Never fabricates sensor values or uses hidden APIs; delegates strictly to supported Android APIs & settings panels.
  */
 object KhizrSmartActionsHelper {
 
-    fun queryLaunchableApps(context: Context): List<InstalledAppInfo> {
+    fun queryLaunchableApps(
+        context: Context,
+        includeIcons: Boolean = true
+    ): List<InstalledAppInfo> {
         val pm = context.packageManager
         val mainIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
-        val resolveInfos = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+        val resolveInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(
+                mainIntent,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+        }
+
         return resolveInfos
             .asSequence()
             .mapNotNull { info ->
@@ -47,7 +71,14 @@ object KhizrSmartActionsHelper {
                 if (pkg == context.packageName) return@mapNotNull null
                 val label = info.loadLabel(pm)?.toString()?.trim().orEmpty()
                 if (label.isEmpty()) return@mapNotNull null
-                InstalledAppInfo(label = label, packageName = pkg)
+                val appIcon = if (includeIcons) {
+                    runCatching {
+                        info.loadIcon(pm).toBitmap(width = 96, height = 96).asImageBitmap()
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                InstalledAppInfo(label = label, packageName = pkg, icon = appIcon)
             }
             .distinctBy { it.packageName }
             .sortedBy { it.label.lowercase(Locale.ROOT) }
@@ -56,7 +87,7 @@ object KhizrSmartActionsHelper {
 
     fun launchApp(context: Context, packageName: String): Result<Unit> {
         val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
-            ?: return Result.failure(IllegalStateException("App is not launchable on this device."))
+            ?: return Result.failure(IllegalStateException("App ($packageName) is not launchable on this device."))
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching { context.startActivity(launchIntent) }
     }
@@ -137,14 +168,54 @@ object KhizrSmartActionsHelper {
             "Permission not granted (optional)"
         }
 
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+        val dndGranted = nm?.isNotificationPolicyAccessGranted == true
+        val dndActive = (nm?.currentInterruptionFilter ?: android.app.NotificationManager.INTERRUPTION_FILTER_ALL) !=
+            android.app.NotificationManager.INTERRUPTION_FILTER_ALL
+
+        val hasFlash = context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)
+        val wifiOn = runCatching {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.WIFI_ON, 0) != 0
+        }.getOrDefault(false)
+        val btOn = runCatching {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.BLUETOOTH_ON, 0) != 0
+        }.getOrDefault(false)
+
+        val isA11yEnabled = isAccessibilityServiceEnabledInSettings(context) ||
+            KhizrAccessibilityBridge.state.value.isServiceConnected
+        val isNotifEnabled = androidx.core.app.NotificationManagerCompat
+            .getEnabledListenerPackages(context)
+            .contains(context.packageName) ||
+            KhizrNotificationBridge.isServiceConnected.value
+
         return DeviceTelemetryState(
             mediaVolumePercent = ((mediaCur.toFloat() / mediaMax) * 100f).roundToInt().coerceIn(0, 100),
             ringVolumePercent = ((ringCur.toFloat() / ringMax) * 100f).roundToInt().coerceIn(0, 100),
             canWriteSystemSettings = canWrite,
             brightnessPercent = ((rawBrightness / 255f) * 100f).roundToInt().coerceIn(0, 100),
             hasCoarseLocation = hasLocation,
-            locationLabel = locationText
+            locationLabel = locationText,
+            isDndPolicyGranted = dndGranted,
+            isDndActive = dndActive,
+            hasFlashlight = hasFlash,
+            isWifiEnabled = wifiOn,
+            isBluetoothEnabled = btOn,
+            isAccessibilityEnabled = isA11yEnabled,
+            isNotificationListenerEnabled = isNotifEnabled
         )
+    }
+
+    fun isAccessibilityServiceEnabledInSettings(context: Context): Boolean {
+        val enabledServices = runCatching {
+            Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            )
+        }.getOrNull().orEmpty()
+        val expectedComponent = "${context.packageName}/${KhizrAccessibilityService::class.java.name}"
+        val shortComponent = "${context.packageName}/.smart.${KhizrAccessibilityService::class.java.simpleName}"
+        return enabledServices.contains(expectedComponent, ignoreCase = true) ||
+            enabledServices.contains(shortComponent, ignoreCase = true)
     }
 
     fun setMediaVolumePercent(context: Context, percent: Int): DeviceTelemetryState {
@@ -167,6 +238,11 @@ object KhizrSmartActionsHelper {
         return readDeviceTelemetry(context)
     }
 
+    fun adjustMediaVolumeByDelta(context: Context, deltaPercent: Int): DeviceTelemetryState {
+        val current = readDeviceTelemetry(context).mediaVolumePercent
+        return setMediaVolumePercent(context, (current + deltaPercent).coerceIn(0, 100))
+    }
+
     fun setSystemBrightnessPercent(context: Context, percent: Int): Result<DeviceTelemetryState> {
         if (!Settings.System.canWrite(context)) {
             return Result.failure(SecurityException("Allow Modify System Settings to adjust screen brightness."))
@@ -187,6 +263,45 @@ object KhizrSmartActionsHelper {
         }
     }
 
+    fun setDoNotDisturbEnabled(context: Context, enable: Boolean): Result<DeviceTelemetryState> {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+            ?: return Result.failure(IllegalStateException("NotificationManager unavailable."))
+        if (!nm.isNotificationPolicyAccessGranted) {
+            return Result.failure(SecurityException("Allow Do Not Disturb access in Android Settings first."))
+        }
+        return runCatching {
+            nm.setInterruptionFilter(
+                if (enable) {
+                    android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                } else {
+                    android.app.NotificationManager.INTERRUPTION_FILTER_ALL
+                }
+            )
+            readDeviceTelemetry(context)
+        }
+    }
+
+    fun setTorchEnabled(context: Context, enable: Boolean): Result<Boolean> {
+        if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)) {
+            return Result.failure(IllegalStateException("No camera flashlight hardware found on this device."))
+        }
+        val camMgr = context.getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
+            ?: return Result.failure(IllegalStateException("CameraManager unavailable."))
+        return runCatching {
+            val torchId = camMgr.cameraIdList.firstOrNull { id ->
+                val chars = camMgr.getCameraCharacteristics(id)
+                val hasFlash = chars.get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val facing = chars.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING)
+                hasFlash && facing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
+            } ?: camMgr.cameraIdList.firstOrNull { id ->
+                camMgr.getCameraCharacteristics(id)
+                    .get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: error("No controllable torch camera ID found.")
+            camMgr.setTorchMode(torchId, enable)
+            enable
+        }
+    }
+
     fun openModifyWriteSettings(context: Context) {
         val intent = Intent(
             Settings.ACTION_MANAGE_WRITE_SETTINGS,
@@ -195,6 +310,60 @@ object KhizrSmartActionsHelper {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
+    }
+
+    fun openDndPolicySettings(context: Context): Result<Unit> = runCatching {
+        val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+
+    fun openWifiPanel(context: Context): Result<Unit> = runCatching {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Intent(Settings.Panel.ACTION_WIFI)
+        } else {
+            Intent(Settings.ACTION_WIFI_SETTINGS)
+        }.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (intent.resolveActivity(context.packageManager) != null) {
+            context.startActivity(intent)
+        } else {
+            context.startActivity(
+                Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    fun openBluetoothSettings(context: Context): Result<Unit> = runCatching {
+        context.startActivity(
+            Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    fun openLocationSettings(context: Context): Result<Unit> = runCatching {
+        context.startActivity(
+            Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    fun openAirplaneModeSettings(context: Context): Result<Unit> = runCatching {
+        context.startActivity(
+            Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    fun openAccessibilitySettings(context: Context): Result<Unit> = runCatching {
+        context.startActivity(
+            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    fun openNotificationListenerSettings(context: Context): Result<Unit> = runCatching {
+        context.startActivity(
+            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 
     @Suppress("MissingPermission")

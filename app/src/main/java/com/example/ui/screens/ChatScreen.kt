@@ -126,6 +126,9 @@ fun ChatScreen(
     onPickPhotoUri: (Uri) -> Unit,
     onEditPhotoInChat: (String) -> Unit,
     onOpenVoiceAssistant: () -> Unit,
+    onSelectDisambiguationApp: (com.example.smart.InstalledAppInfo) -> Unit = {},
+    onStopAutomation: () -> Unit = {},
+    onConfirmAutomationStep: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -536,6 +539,42 @@ fun ChatScreen(
                         color = PulseEmerald,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     )
+                }
+            }
+
+            if (uiState.automationState.isRunning || uiState.automationState.pendingConfirmationStep != null) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    AutomationLiveBannerCard(
+                        uiState = uiState,
+                        onStopAutomation = onStopAutomation,
+                        onConfirmStep = onConfirmAutomationStep
+                    )
+                }
+            }
+
+            if (uiState.pendingAppDisambiguation.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    uiState.pendingAppDisambiguation.take(3).forEach { candidate ->
+                        OutlinedButton(
+                            onClick = { onSelectDisambiguationApp(candidate) },
+                            border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("disambiguate_${candidate.packageName}")
+                        ) {
+                            Text(
+                                text = candidate.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = BrightGold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
 

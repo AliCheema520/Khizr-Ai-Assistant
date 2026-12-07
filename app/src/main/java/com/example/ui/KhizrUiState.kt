@@ -8,8 +8,12 @@ import com.example.model.AssistantStatus
 import com.example.model.KhizrDestination
 import com.example.model.KhizrTab
 import com.example.model.KhizrUserPreferences
+import com.example.smart.AccessibilityBridgeState
+import com.example.smart.AutomationExecutionState
 import com.example.smart.DeviceTelemetryState
 import com.example.smart.InstalledAppInfo
+import com.example.smart.KhizrNotificationItem
+import com.example.smart.PendingNotificationReply
 import com.example.voice.KhizrTtsEngine
 
 data class KhizrUiState(
@@ -43,6 +47,13 @@ data class KhizrUiState(
     val selectedSourceBitmap: Bitmap? = null,
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val deviceTelemetry: DeviceTelemetryState = DeviceTelemetryState(),
+    val activeControlTask: String? = null,
+    val pendingAppDisambiguation: List<InstalledAppInfo> = emptyList(),
+    val accessibilityState: AccessibilityBridgeState = AccessibilityBridgeState(),
+    val notifications: List<KhizrNotificationItem> = emptyList(),
+    val automationState: AutomationExecutionState = AutomationExecutionState(),
+    val pendingNotificationReply: PendingNotificationReply? = null,
+    val isTorchOn: Boolean = false,
     val errorMessage: String? = null
 ) {
     val latestAssistantReply: String
