@@ -7,6 +7,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.core.KhizrLatencyTracker
 import com.example.core.LatencyStage
 import com.example.data.ai.KhizrAiRepository
@@ -816,11 +817,24 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
                         true
                     } else {
                         // Phase 2–5: Deterministic or Gemini-planned multi-step / screen / notification / device controls
-                        val deterministicPlan = KhizrAppCommandEngine.parseAutomationPlan(prompt)
-                        val automationPlan = deterministicPlan ?: if (KhizrAppCommandEngine.hasIndirectAutomationCue(prompt)) {
+                        val allowPersonalAccess = BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS
+                        val deterministicPlan = KhizrAppCommandEngine.parseAutomationPlan(
+                            prompt,
+                            allowPersonalDeviceAccess = allowPersonalAccess
+                        )
+                        val automationPlan = deterministicPlan ?: if (
+                            KhizrAppCommandEngine.hasIndirectAutomationCue(
+                                prompt,
+                                allowPersonalDeviceAccess = allowPersonalAccess
+                            )
+                        ) {
                             activeControlTask.value = "Planning assistant actions via Gemini…"
                             val appsNow = ensureInstalledAppsLoaded()
-                            aiRepo.planAutomationSteps(prompt, appsNow.map { it.label })
+                            aiRepo.planAutomationSteps(
+                                prompt,
+                                appsNow.map { it.label },
+                                allowPersonalDeviceAccess = allowPersonalAccess
+                            )
                         } else {
                             null
                         }

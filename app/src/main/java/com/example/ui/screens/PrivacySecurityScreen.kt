@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.ui.KhizrUiState
 import com.example.ui.components.KhizrGlassCard
@@ -284,6 +285,40 @@ fun PrivacySecurityScreen(
                                 color = BrushedSilver
                             )
                         }
+                    }
+                }
+
+                // Build Profile, App ID & Data Safety Disclosure
+                KhizrGlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val variantLabel = if (BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS) {
+                            "Personal Full (Debug)"
+                        } else {
+                            "Google Play Public (Release)"
+                        }
+                        val appCheckLabel = if (BuildConfig.DEBUG) {
+                            "Debug App Check Provider"
+                        } else {
+                            "Google Play Integrity"
+                        }
+                        Text(
+                            text = "Build Profile & Data Safety",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = FrostWhite
+                        )
+                        Text(
+                            text = "Edition: $variantLabel\nApp ID: ${BuildConfig.APPLICATION_ID}\nApp Check: $appCheckLabel\nCloud Backup: Disabled (local Room & DataStore stay on-device)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = IceCyan
+                        )
+                        Text(
+                            text = "Only prompts, voice clips, or photos you explicitly submit are transmitted over TLS to Firebase AI Logic. Coarse location is strictly optional; manual Maps search works without it.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TelemetrySlate
+                        )
                     }
                 }
             }

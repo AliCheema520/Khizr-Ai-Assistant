@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.model.KhizrDestination
 import com.example.smart.KhizrSmartActionsHelper
@@ -146,6 +147,11 @@ fun SmartFeaturesScreen(
                                 text = "Current location status: ${uiState.deviceTelemetry.locationLabel}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (uiState.deviceTelemetry.hasCoarseLocation) PulseEmerald else BrightGold
+                            )
+                            Text(
+                                text = "Coarse location is optional — you can search any place manually in Maps without granting location access.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TelemetrySlate
                             )
                             if (!uiState.deviceTelemetry.hasCoarseLocation) {
                                 TextButton(onClick = onRequestLocationPermission) {
@@ -285,8 +291,16 @@ fun SmartFeaturesScreen(
                     testTag = "smart_feature_web_search"
                 )
                 SmartFeatureRowCard(
-                    title = "Device Control & Assistant Access",
-                    subtitle = "Volume, Brightness, Flashlight, DND, Screen Helper & Notification Summaries",
+                    title = if (BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS) {
+                        "Device Control & Assistant Access"
+                    } else {
+                        "Device Control & Settings"
+                    },
+                    subtitle = if (BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS) {
+                        "Volume, Brightness, Flashlight, DND, Screen Helper & Notification Summaries"
+                    } else {
+                        "Volume, Brightness, Flashlight, DND & System Settings Panels"
+                    },
                     icon = Icons.Rounded.Settings,
                     iconTint = SilverChrome,
                     onClick = { onNavigate(KhizrDestination.SMART_ACTIONS) },

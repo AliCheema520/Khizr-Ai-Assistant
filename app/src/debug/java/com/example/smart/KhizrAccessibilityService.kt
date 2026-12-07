@@ -11,18 +11,19 @@ import java.util.Locale
 private const val TAG = "KhizrAccessibilitySvc"
 
 /**
- * Optional permission-based AccessibilityService for KHIZR Phase 2.
+ * Optional permission-based AccessibilityService for KHIZR Personal Full (debug) builds.
+ * Excluded from public Google Play release builds.
  *
- * Security & Policy guarantees:
+ * Security & Privacy guarantees:
  * - Only performs UI interactions or reads visible text when explicitly invoked by the user.
  * - Never records keystrokes or caches screen content in the background.
- * - Ignores password fields (isPassword), biometric/credential prompts, and sensitive banking/auth packages.
+ * - Ignores password fields (isPassword), biometric/credential prompts, password managers, and banking/wallet apps.
  * - Provides immediate stop via disableSelf() when requested by the user.
  */
 class KhizrAccessibilityService : AccessibilityService(), KhizrAccessibilityDelegate {
 
     companion object {
-        private val RESTRICTED_PACKAGE_PREFIXES = listOf(
+        private val RESTRICTED_PACKAGE_SUBSTRINGS = listOf(
             "com.android.systemui",
             "com.google.android.gms.auth",
             "com.android.vending.billing",
@@ -33,16 +34,38 @@ class KhizrAccessibilityService : AccessibilityService(), KhizrAccessibilityDele
             "com.lastpass",
             "com.x8bit.bitwarden",
             "com.onepassword",
-            "keepass"
+            "keepass",
+            "authenticator",
+            "wallet",
+            "paypal",
+            "venmo",
+            "easypaisa",
+            "jazzcash",
+            "nayapay",
+            "sadapay",
+            "hbl",
+            "meezan",
+            "ubldigital",
+            "alfalah",
+            "mcblive",
+            "bank"
         )
 
         private val SENSITIVE_HINTS = listOf(
             "password",
             "passcode",
             "pin code",
+            "mpin",
+            "tpin",
             "cvv",
+            "cvc",
             "card number",
+            "iban",
+            "account number",
+            "routing",
             "otp",
+            "verification code",
+            "security code",
             "biometric",
             "fingerprint"
         )
@@ -90,7 +113,7 @@ class KhizrAccessibilityService : AccessibilityService(), KhizrAccessibilityDele
         val pkg = root.packageName?.toString().orEmpty()
         if (isProtectedPackageOrWindow(pkg, root)) {
             return AccessibilityActionResult.BlockedProtectedWindow(
-                "Current window contains protected or credential fields and cannot be scrolled by KHIZR."
+                "Current window contains protected, financial, or credential fields and cannot be scrolled by KHIZR."
             )
         }
 
@@ -123,7 +146,7 @@ class KhizrAccessibilityService : AccessibilityService(), KhizrAccessibilityDele
         val pkg = root.packageName?.toString().orEmpty()
         if (isProtectedPackageOrWindow(pkg, root)) {
             return AccessibilityActionResult.BlockedProtectedWindow(
-                "Protected screen detected; KHIZR will not tap controls on security or credential screens."
+                "Protected screen detected; KHIZR will not tap controls on security, banking, or credential screens."
             )
         }
 
@@ -171,7 +194,6 @@ class KhizrAccessibilityService : AccessibilityService(), KhizrAccessibilityDele
             node.isEditable && !node.isPassword && node.isVisibleToUser
         }
 
-        // If a search icon/button exists (e.g., YouTube top bar), tap it first and re-check
         if (editNode == null && submitSearch) {
             val searchTrigger = findFirstNode(root) { node ->
                 !node.isPassword && node.isVisibleToUser && (
@@ -228,7 +250,7 @@ class KhizrAccessibilityService : AccessibilityService(), KhizrAccessibilityDele
         val pkg = root.packageName?.toString().orEmpty()
         if (isProtectedPackageOrWindow(pkg, root)) {
             return AccessibilityActionResult.BlockedProtectedWindow(
-                "Protected, password, or restricted screen content cannot be read by KHIZR."
+                "Protected, banking, password, or restricted screen content cannot be read by KHIZR."
             )
         }
 
@@ -257,7 +279,7 @@ class KhizrAccessibilityService : AccessibilityService(), KhizrAccessibilityDele
 
     private fun isProtectedPackageOrWindow(pkg: String, root: AccessibilityNodeInfo?): Boolean {
         val lowerPkg = pkg.lowercase(Locale.ROOT)
-        if (RESTRICTED_PACKAGE_PREFIXES.any { lowerPkg.startsWith(it) || lowerPkg.contains(it) }) {
+        if (RESTRICTED_PACKAGE_SUBSTRINGS.any { lowerPkg.startsWith(it) || lowerPkg.contains(it) }) {
             return true
         }
         if (root == null) return false

@@ -197,13 +197,23 @@ object KhizrNotificationBridge {
 
     fun getAllowedPackages(): Set<String> = allowedPackages
 
+    private val SENSITIVE_NOTIFICATION_REGEX = Regex(
+        "(?iu)(?:\\b(?:otp|one[-\\s]?time\\s+password|verification\\s+code|auth(?:entication)?\\s+code|security\\s+code|2fa|cvv|cvc|mpin|tpin|atm\\s+pin|(?:use|enter|your|card|upi|bank)\\s+pin|pin\\s*(?::|is|#|\\d{3,8})|debit\\s+card|credit\\s+card|password\\s+reset|do\\s+not\\s+share\\s+(?:this\\s+)?code)\\b|کوڈ|او\\s*ٹی\\s*پی|پاس\\s*ورڈ)"
+    )
+
+    fun isSensitiveCredentialOrOtp(title: String, text: String): Boolean {
+        val combined = "$title\n$text".trim()
+        if (combined.isEmpty()) return false
+        return SENSITIVE_NOTIFICATION_REGEX.containsMatchIn(combined)
+    }
+
     fun replaceFilteredNotifications(
         items: List<KhizrNotificationItem>,
         executors: Map<String, KhizrNotificationReplyExecutor>
     ) {
         val allowed = allowedPackages
         val strictItems = items
-            .filter { it.packageName in allowed }
+            .filter { it.packageName in allowed && !isSensitiveCredentialOrOtp(it.title, it.text) }
             .sortedByDescending { it.timestampMs }
             .take(40)
         val validKeys = strictItems.map { it.key }.toSet()

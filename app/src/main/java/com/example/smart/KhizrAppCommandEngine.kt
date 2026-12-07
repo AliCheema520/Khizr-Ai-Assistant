@@ -374,7 +374,31 @@ object KhizrAppCommandEngine {
         "(?iu)^(.+?)\\s+(?:par|pe|ko)?\\s*(?:click|tap|press|select|dabao)\\s*(?:karo|karen|karein|kr\\s*do)?$"
     )
 
-    fun parseAutomationPlan(rawInput: String): List<AutomationStep>? {
+    fun isRestrictedPersonalAccessAction(type: AutomationActionType): Boolean {
+        return when (type) {
+            AutomationActionType.SEARCH_IN_APP,
+            AutomationActionType.SCROLL_DOWN,
+            AutomationActionType.SCROLL_UP,
+            AutomationActionType.CLICK_TARGET,
+            AutomationActionType.NAVIGATE_BACK,
+            AutomationActionType.NAVIGATE_HOME,
+            AutomationActionType.NAVIGATE_RECENTS,
+            AutomationActionType.READ_SCREEN,
+            AutomationActionType.READ_NOTIFICATIONS -> true
+            AutomationActionType.OPEN_APP,
+            AutomationActionType.SET_VOLUME,
+            AutomationActionType.SET_BRIGHTNESS,
+            AutomationActionType.SET_DND,
+            AutomationActionType.SET_TORCH,
+            AutomationActionType.OPEN_WIFI_PANEL,
+            AutomationActionType.OPEN_BLUETOOTH_SETTINGS -> false
+        }
+    }
+
+    fun parseAutomationPlan(
+        rawInput: String,
+        allowPersonalDeviceAccess: Boolean = true
+    ): List<AutomationStep>? {
         val cleaned = rawInput
             .trim()
             .trimEnd('.', '!', '?', '۔')
@@ -385,8 +409,11 @@ object KhizrAppCommandEngine {
 
         // Single-step assistant actions (excluding pure app-open, which stays in Phase 1 fast path)
         if (!MULTI_STEP_CONNECTOR.containsMatchIn(cleaned)) {
-            val single = parseSingleNonOpenStep(cleaned, id = 1)
-            return single?.let { listOf(it) }
+            val single = parseSingleNonOpenStep(cleaned, id = 1) ?: return null
+            if (!allowPersonalDeviceAccess && isRestrictedPersonalAccessAction(single.type)) {
+                return null
+            }
+            return listOf(single)
         }
 
         val clauses = cleaned
@@ -399,6 +426,9 @@ object KhizrAppCommandEngine {
         val steps = mutableListOf<AutomationStep>()
         for ((idx, clause) in clauses.withIndex()) {
             val step = parseClauseAsAnyStep(clause, id = idx + 1) ?: return null
+            if (!allowPersonalDeviceAccess && isRestrictedPersonalAccessAction(step.type)) {
+                return null
+            }
             steps.add(step)
         }
         return if (steps.size >= 2) steps else null
@@ -627,8 +657,20 @@ object KhizrAppCommandEngine {
         "(?iu)(?:\\b(?:scroll|click|tap|notification|notifications|brightness|volume|flashlight|torch|wifi|wi-fi|bluetooth|dnd|disturb|screen\\s+parho|read\\s+screen|search\\s+karo|aur)\\b|نوٹیفیکیشن|اسکرین|سکرول|ٹارچ)"
     )
 
-    fun hasIndirectAutomationCue(rawInput: String): Boolean {
+    private val PUBLIC_DEVICE_CONTROL_CUE = Regex(
+        "(?iu)(?:\\b(?:brightness|volume|flashlight|torch|wifi|wi-fi|bluetooth|dnd|disturb)\\b|ٹارچ)"
+    )
+
+    fun hasIndirectAutomationCue(
+        rawInput: String,
+        allowPersonalDeviceAccess: Boolean = true
+    ): Boolean {
         val cleaned = rawInput.trim()
-        return cleaned.isNotEmpty() && INDIRECT_AUTOMATION_CUE.containsMatchIn(cleaned)
+        if (cleaned.isEmpty()) return false
+        return if (allowPersonalDeviceAccess) {
+            INDIRECT_AUTOMATION_CUE.containsMatchIn(cleaned)
+        } else {
+            PUBLIC_DEVICE_CONTROL_CUE.containsMatchIn(cleaned)
+        }
     }
 }

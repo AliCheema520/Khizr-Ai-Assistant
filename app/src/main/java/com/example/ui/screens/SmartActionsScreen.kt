@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.smart.InstalledAppInfo
 import com.example.smart.KhizrNotificationItem
 import com.example.smart.KhizrSmartActionsHelper
@@ -101,7 +102,19 @@ fun SmartActionsScreen(
     BackHandler(onBack = onBack)
     val context = LocalContext.current
 
+    val personalAccessEnabled = BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS
+    val availableTabs = remember(personalAccessEnabled) {
+        if (personalAccessEnabled) {
+            MobileControlTab.entries.toList()
+        } else {
+            listOf(MobileControlTab.APPS, MobileControlTab.CONTROLS)
+        }
+    }
+
     var activeTab by rememberSaveable { mutableStateOf(MobileControlTab.APPS) }
+    if (activeTab !in availableTabs) {
+        activeTab = MobileControlTab.APPS
+    }
     var appFilter by rememberSaveable { mutableStateOf("") }
     var showAllApps by rememberSaveable { mutableStateOf(false) }
 
@@ -134,7 +147,11 @@ fun SmartActionsScreen(
         ) {
             KhizrTopBar(
                 title = "Mobile Control",
-                subtitle = "Apps, device settings, optional screen helper & notifications",
+                subtitle = if (personalAccessEnabled) {
+                    "Apps, device settings, optional screen helper & notifications"
+                } else {
+                    "Launch installed apps & manage supported device controls"
+                },
                 onBack = onBack
             )
 
@@ -146,7 +163,7 @@ fun SmartActionsScreen(
                     .padding(horizontal = 18.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                MobileControlTab.entries.forEach { tab ->
+                availableTabs.forEach { tab ->
                     val selected = activeTab == tab
                     FilterChip(
                         selected = selected,
@@ -234,7 +251,11 @@ fun SmartActionsScreen(
                                     )
                                 }
                                 Text(
-                                    text = "Voice or chat examples: \"KHIZR, YouTube kholo\", \"WhatsApp open karo\", \"KHIZR, YouTube kholo aur Naat search karo\".",
+                                    text = if (personalAccessEnabled) {
+                                        "Voice or chat examples: \"KHIZR, YouTube kholo\", \"WhatsApp open karo\", \"KHIZR, YouTube kholo aur Naat search karo\"."
+                                    } else {
+                                        "Voice or chat examples: \"KHIZR, YouTube kholo\", \"WhatsApp open karo\", \"Settings kholo\", \"Flashlight on karo\"."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TelemetrySlate
                                 )
@@ -372,29 +393,33 @@ fun SmartActionsScreen(
                     }
 
                     MobileControlTab.SCREEN_AUTO -> {
-                        AccessibilityAutomationSection(
-                            uiState = uiState,
-                            onOpenAccessibilitySettings = {
-                                KhizrSmartActionsHelper.openAccessibilitySettings(context)
-                                    .onFailure { onNotify(it.localizedMessage ?: "Unable to open Accessibility Settings.") }
-                            },
-                            onTogglePauseAccessibility = onTogglePauseAccessibility,
-                            onStopAccessibilityImmediately = onStopAccessibilityImmediately,
-                            onRunCommand = onRunAutomationCommand
-                        )
+                        if (personalAccessEnabled) {
+                            AccessibilityAutomationSection(
+                                uiState = uiState,
+                                onOpenAccessibilitySettings = {
+                                    KhizrSmartActionsHelper.openAccessibilitySettings(context)
+                                        .onFailure { onNotify(it.localizedMessage ?: "Unable to open Accessibility Settings.") }
+                                },
+                                onTogglePauseAccessibility = onTogglePauseAccessibility,
+                                onStopAccessibilityImmediately = onStopAccessibilityImmediately,
+                                onRunCommand = onRunAutomationCommand
+                            )
+                        }
                     }
 
                     MobileControlTab.ALERTS -> {
-                        NotificationsManagerSection(
-                            uiState = uiState,
-                            onOpenNotificationSettings = {
-                                KhizrSmartActionsHelper.openNotificationListenerSettings(context)
-                                    .onFailure { onNotify(it.localizedMessage ?: "Unable to open Notification Settings.") }
-                            },
-                            onToggleAllowedPackage = onToggleAllowedNotificationPackage,
-                            onSummarizeNotifications = onSummarizeNotifications,
-                            onRequestReplyConfirmation = onRequestNotificationReplyConfirmation
-                        )
+                        if (personalAccessEnabled) {
+                            NotificationsManagerSection(
+                                uiState = uiState,
+                                onOpenNotificationSettings = {
+                                    KhizrSmartActionsHelper.openNotificationListenerSettings(context)
+                                        .onFailure { onNotify(it.localizedMessage ?: "Unable to open Notification Settings.") }
+                                },
+                                onToggleAllowedPackage = onToggleAllowedNotificationPackage,
+                                onSummarizeNotifications = onSummarizeNotifications,
+                                onRequestReplyConfirmation = onRequestNotificationReplyConfirmation
+                            )
+                        }
                     }
                 }
             }

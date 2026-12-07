@@ -11,9 +11,13 @@ import android.util.Log
 private const val TAG = "KhizrNotifListener"
 
 /**
- * Optional Phase 3 NotificationListenerService.
- * Strictly reads notifications ONLY from packages explicitly selected by the user in KHIZR,
- * and never triggers RemoteInput replies without explicit UI confirmation.
+ * Optional NotificationListenerService for KHIZR Personal Full (debug) builds.
+ * Excluded from public Google Play release builds.
+ *
+ * Security & Privacy guarantees:
+ * - Strictly reads notifications ONLY from packages explicitly selected by the user in KHIZR.
+ * - Automatically redacts/skips OTP, 2FA, PIN, CVV, and sensitive financial alerts.
+ * - Never triggers RemoteInput replies without explicit UI confirmation.
  */
 class KhizrNotificationListenerService : NotificationListenerService(), KhizrNotificationSyncDelegate {
 
@@ -68,6 +72,11 @@ class KhizrNotificationListenerService : NotificationListenerService(), KhizrNot
             val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
                 ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
             if (title.isBlank() && text.isBlank()) continue
+
+            // Never capture or forward OTP, 2FA, PIN, or financial credential notifications
+            if (KhizrNotificationBridge.isSensitiveCredentialOrOtp(title, text)) {
+                continue
+            }
 
             val appName = runCatching {
                 val appInfo = pm.getApplicationInfo(pkg, 0)

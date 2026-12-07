@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
+import com.example.BuildConfig
 import java.net.URLEncoder
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -181,12 +182,16 @@ object KhizrSmartActionsHelper {
             Settings.Global.getInt(context.contentResolver, Settings.Global.BLUETOOTH_ON, 0) != 0
         }.getOrDefault(false)
 
-        val isA11yEnabled = isAccessibilityServiceEnabledInSettings(context) ||
-            KhizrAccessibilityBridge.state.value.isServiceConnected
-        val isNotifEnabled = androidx.core.app.NotificationManagerCompat
-            .getEnabledListenerPackages(context)
-            .contains(context.packageName) ||
-            KhizrNotificationBridge.isServiceConnected.value
+        val isA11yEnabled = BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS && (
+            isAccessibilityServiceEnabledInSettings(context) ||
+                KhizrAccessibilityBridge.state.value.isServiceConnected
+            )
+        val isNotifEnabled = BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS && (
+            androidx.core.app.NotificationManagerCompat
+                .getEnabledListenerPackages(context)
+                .contains(context.packageName) ||
+                KhizrNotificationBridge.isServiceConnected.value
+            )
 
         return DeviceTelemetryState(
             mediaVolumePercent = ((mediaCur.toFloat() / mediaMax) * 100f).roundToInt().coerceIn(0, 100),
@@ -206,14 +211,15 @@ object KhizrSmartActionsHelper {
     }
 
     fun isAccessibilityServiceEnabledInSettings(context: Context): Boolean {
+        if (!BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS) return false
         val enabledServices = runCatching {
             Settings.Secure.getString(
                 context.contentResolver,
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
             )
         }.getOrNull().orEmpty()
-        val expectedComponent = "${context.packageName}/${KhizrAccessibilityService::class.java.name}"
-        val shortComponent = "${context.packageName}/.smart.${KhizrAccessibilityService::class.java.simpleName}"
+        val expectedComponent = "${context.packageName}/com.example.smart.KhizrAccessibilityService"
+        val shortComponent = "${context.packageName}/.smart.KhizrAccessibilityService"
         return enabledServices.contains(expectedComponent, ignoreCase = true) ||
             enabledServices.contains(shortComponent, ignoreCase = true)
     }
@@ -355,12 +361,18 @@ object KhizrSmartActionsHelper {
     }
 
     fun openAccessibilitySettings(context: Context): Result<Unit> = runCatching {
+        check(BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS) {
+            "Accessibility service is excluded from the public Google Play release."
+        }
         context.startActivity(
             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }
 
     fun openNotificationListenerSettings(context: Context): Result<Unit> = runCatching {
+        check(BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS) {
+            "Notification listener is excluded from the public Google Play release."
+        }
         context.startActivity(
             Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )

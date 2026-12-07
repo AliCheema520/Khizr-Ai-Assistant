@@ -416,7 +416,9 @@ class KhizrCoreUnitTest {
 
     @Test
     fun `automation parser handles Phase 2-5 multi-step, screen, notifications, device controls, and skips chat`() {
-        val parse = com.example.smart.KhizrAppCommandEngine::parseAutomationPlan
+        val parse: (String) -> List<com.example.smart.AutomationStep>? = { cmd ->
+            com.example.smart.KhizrAppCommandEngine.parseAutomationPlan(cmd)
+        }
 
         val ytSearch = parse("KHIZR, YouTube kholo aur Naat search karo")
         assertEquals(2, ytSearch?.size)
@@ -566,4 +568,85 @@ class KhizrCoreUnitTest {
         val disabledJson = """{"shouldAutomate": false, "steps": []}"""
         assertEquals(null, repo.parseStructuredAutomationJson(disabledJson))
     }
+
+    @Test
+    fun `release mode excludes Phase 2 Accessibility and Phase 3 Notification actions while preserving Phase 1 and 4`() {
+        // Phase 2 & 3 actions blocked when allowPersonalDeviceAccess = false
+        assertEquals(null, com.example.smart.KhizrAppCommandEngine.parseAutomationPlan("اسکرین پڑھ کر سناؤ", allowPersonalDeviceAccess = false))
+        assertEquals(null, com.example.smart.KhizrAppCommandEngine.parseAutomationPlan("meri notifications parho", allowPersonalDeviceAccess = false))
+        assertEquals(null, com.example.smart.KhizrAppCommandEngine.parseAutomationPlan("click Subscribe", allowPersonalDeviceAccess = false))
+
+        // Multi-step command containing Phase 2 SEARCH_IN_APP is excluded in release mode; Phase 1+4 multi-step still succeeds
+        assertEquals(null, com.example.smart.KhizrAppCommandEngine.parseAutomationPlan("KHIZR, YouTube kholo aur Naat search karo", allowPersonalDeviceAccess = false))
+        val ytAndTorchRelease = com.example.smart.KhizrAppCommandEngine.parseAutomationPlan("YouTube kholo aur flashlight on karo", allowPersonalDeviceAccess = false)
+        assertEquals(2, ytAndTorchRelease?.size)
+        assertEquals(com.example.smart.AutomationActionType.OPEN_APP, ytAndTorchRelease?.get(0)?.type)
+        assertEquals(com.example.smart.AutomationActionType.SET_TORCH, ytAndTorchRelease?.get(1)?.type)
+
+        // Phase 4 device controls continue working in release mode
+        val torchRelease = com.example.smart.KhizrAppCommandEngine.parseAutomationPlan("Flashlight on karo", allowPersonalDeviceAccess = false)?.singleOrNull()
+        assertEquals(com.example.smart.AutomationActionType.SET_TORCH, torchRelease?.type)
+        assertEquals(true, torchRelease?.boolArg)
+
+        // Indirect cues follow the same variant boundary
+        assertTrue(!com.example.smart.KhizrAppCommandEngine.hasIndirectAutomationCue("Read my notifications", allowPersonalDeviceAccess = false))
+        assertTrue(com.example.smart.KhizrAppCommandEngine.hasIndirectAutomationCue("Turn on flashlight", allowPersonalDeviceAccess = false))
+
+        // Gemini structured JSON strips restricted actions in release mode
+        val repo = KhizrAiRepository()
+        val json = """
+            {
+              "shouldAutomate": true,
+              "steps": [
+                {"type": "OPEN_APP", "argument": "YouTube", "numericArg": 0, "boolArg": false},
+                {"type": "SEARCH_IN_APP", "argument": "Naat", "numericArg": 0, "boolArg": false},
+                {"type": "READ_NOTIFICATIONS", "argument": "", "numericArg": 0, "boolArg": false},
+                {"type": "SET_TORCH", "argument": "", "numericArg": 0, "boolArg": true}
+              ]
+            }
+        """.trimIndent()
+        val releaseSteps = repo.parseStructuredAutomationJson(json, allowPersonalDeviceAccess = false)
+        assertEquals(2, releaseSteps?.size)
+        assertEquals(com.example.smart.AutomationActionType.OPEN_APP, releaseSteps?.get(0)?.type)
+        assertEquals(com.example.smart.AutomationActionType.SET_TORCH, releaseSteps?.get(1)?.type)
+    }
+
+    @Test
+    fun `notification bridge filters OTP, verification code, PIN, CVV, and password reset notifications`() {
+        assertTrue(com.example.smart.KhizrNotificationBridge.isSensitiveCredentialOrOtp("Bank Alert", "Your OTP is 482910. Do not share."))
+        assertTrue(com.example.smart.KhizrNotificationBridge.isSensitiveCredentialOrOtp("Google", "Your verification code is 991204"))
+        assertTrue(com.example.smart.KhizrNotificationBridge.isSensitiveCredentialOrOtp("Security", "Use PIN 4321 for card transaction"))
+        assertTrue(!com.example.smart.KhizrNotificationBridge.isSensitiveCredentialOrOtp("Maps", "Drop a map pin at Clifton"))
+        assertTrue(!com.example.smart.KhizrNotificationBridge.isSensitiveCredentialOrOtp("Ali", "Assalam-o-Alaikum, meeting at 5 PM"))
+
+        val safeItem = com.example.smart.KhizrNotificationItem(
+            key = "safe-1",
+            packageName = "com.whatsapp",
+            appName = "WhatsApp",
+            title = "Ali",
+            text = "Assalam-o-Alaikum, meeting at 5 PM",
+            timestampMs = 1000L,
+            canReply = true
+        )
+        val otpItem = com.example.smart.KhizrNotificationItem(
+            key = "otp-1",
+            packageName = "com.whatsapp",
+            appName = "WhatsApp",
+            title = "Bank OTP",
+            text = "482910 is your one-time password",
+            timestampMs = 2000L,
+            canReply = false
+        )
+
+        com.example.smart.KhizrNotificationBridge.updateAllowedPackages(setOf("com.whatsapp"))
+        com.example.smart.KhizrNotificationBridge.replaceFilteredNotifications(
+            listOf(safeItem, otpItem),
+            emptyMap()
+        )
+        val retained = com.example.smart.KhizrNotificationBridge.notifications.value
+        assertEquals(1, retained.size)
+        assertEquals("safe-1", retained.first().key)
+        com.example.smart.KhizrNotificationBridge.updateAllowedPackages(emptySet())
+    }
 }
+

@@ -42,14 +42,18 @@ android {
 
   buildTypes {
     release {
+      applicationIdSuffix = ".play"
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
+      buildConfigField("boolean", "ENABLE_PERSONAL_DEVICE_ACCESS", "false")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      buildConfigField("boolean", "ENABLE_PERSONAL_DEVICE_ACCESS", "true")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
@@ -79,6 +83,19 @@ secrets {
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+
+tasks.matching { it.name == "processReleaseGoogleServices" }.configureEach {
+  val releaseJson = file("src/release/google-services.json")
+  val rootJson = file("google-services.json")
+  onlyIf {
+    val ok = (releaseJson.exists() && releaseJson.readText().contains("com.aistudio.khizr.kzrmqx.play")) ||
+      (rootJson.exists() && rootJson.readText().contains("com.aistudio.khizr.kzrmqx.play"))
+    if (!ok) {
+      logger.warn("KHIZR release: com.aistudio.khizr.kzrmqx.play not yet configured in app/src/release/google-services.json; skipping processReleaseGoogleServices.")
+    }
+    ok
+  }
+}
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
@@ -117,8 +134,10 @@ dependencies {
   // implementation(libs.androidx.credentials)
   // implementation(libs.androidx.credentials.play.services)
   // implementation(libs.googleid)
-  implementation(libs.firebase.appcheck.recaptcha)
-  implementation(libs.firebase.appcheck.debug)
+  // Release uses Play Integrity App Check; Debug uses DebugAppCheckProviderFactory only.
+  // implementation(libs.firebase.appcheck.recaptcha)
+  releaseImplementation(libs.firebase.appcheck.playintegrity)
+  debugImplementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)

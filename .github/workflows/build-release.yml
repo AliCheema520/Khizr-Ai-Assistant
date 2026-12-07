@@ -1,0 +1,150 @@
+name: Build KHIZR Release AAB (Play Store)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build-release-aab:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Prepare upload keystore from GitHub Secrets
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$RELEASE_STORE_PASSWORD" ] || [ -z "$RELEASE_KEY_PASSWORD" ]; then
+            echo "::error::Missing release signing secrets. Add RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, and RELEASE_KEY_PASSWORD (alias: upload) in GitHub Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          KEYSTORE_TMP="$RUNNER_TEMP/khizr-upload-key.jks"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_TMP"
+          if [ ! -s "$KEYSTORE_TMP" ]; then
+            echo "::error::Decoded upload keystore is empty."
+            exit 1
+          fi
+          echo "KEYSTORE_PATH=$KEYSTORE_TMP" >> "$GITHUB_ENV"
+
+      - name: Ensure debug keystore for unit tests
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 --decode debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Configure Release Google Services
+        env:
+          GOOGLE_SERVICES_RELEASE_JSON: ${{ secrets.GOOGLE_SERVICES_RELEASE_JSON }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, sys
+
+          def parse_gs_json(raw_value, secret_name):
+              raw = (raw_value or "").strip()
+              if not raw:
+                  return None
+              for candidate in (raw,):
+                  try:
+                      data = json.loads(candidate)
+                      if isinstance(data, dict) and data.get("project_info", {}).get("project_id"):
+                          return data
+                  except Exception:
+                      pass
+              try:
+                  decoded = base64.b64decode(raw, validate=True).decode("utf-8-sig").strip()
+                  data = json.loads(decoded)
+                  if isinstance(data, dict) and data.get("project_info", {}).get("project_id"):
+                      return data
+              except Exception:
+                  pass
+              print(f"::error::{secret_name} is not valid Firebase google-services.json content.")
+              sys.exit(1)
+
+          os.makedirs("app/src/release", exist_ok=True)
+          release_data = parse_gs_json(os.environ.get("GOOGLE_SERVICES_RELEASE_JSON"), "GOOGLE_SERVICES_RELEASE_JSON")
+          if release_data is None:
+              print("::error::Missing GOOGLE_SERVICES_RELEASE_JSON secret for Play Store app ID com.aistudio.khizr.kzrmqx.play.")
+              sys.exit(1)
+
+          pkgs = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name", "")
+              for c in release_data.get("client", [])
+          ]
+          if "com.aistudio.khizr.kzrmqx.play" not in pkgs:
+              print(f"::error::GOOGLE_SERVICES_RELEASE_JSON must include package com.aistudio.khizr.kzrmqx.play. Found: {pkgs}")
+              sys.exit(1)
+
+          with open("app/src/release/google-services.json", "w", encoding="utf-8") as f:
+              json.dump(release_data, f, indent=2)
+
+          if not os.path.exists("app/google-services.json"):
+              debug_data = parse_gs_json(os.environ.get("GOOGLE_SERVICES_JSON"), "GOOGLE_SERVICES_JSON")
+              if debug_data is not None:
+                  with open("app/google-services.json", "w", encoding="utf-8") as f:
+                      json.dump(debug_data, f, indent=2)
+          PY
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Run Unit Tests and Build Signed Release AAB
+        env:
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: gradle :app:testDebugUnitTest :app:bundleRelease --no-daemon
+
+      - name: Verify Release Manifest Excludes Personal-Only Services
+        run: |
+          MANIFEST_PATH="app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml"
+          if [ ! -f "$MANIFEST_PATH" ]; then
+            echo "::error::Merged release manifest not found at $MANIFEST_PATH"
+            exit 1
+          fi
+          if grep -qE "BIND_ACCESSIBILITY_SERVICE|BIND_NOTIFICATION_LISTENER_SERVICE|KhizrAccessibilityService|KhizrNotificationListenerService" "$MANIFEST_PATH"; then
+            echo "::error::Release manifest unexpectedly contains restricted personal-only service declarations!"
+            exit 1
+          fi
+          echo "Verified: release manifest excludes AccessibilityService and NotificationListenerService."
+
+      - name: Clean up temporary release credentials
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/khizr-upload-key.jks" app/src/release/google-services.json
+
+      - name: Upload Play Store Release AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: khizr-play-release-aab
+          path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error

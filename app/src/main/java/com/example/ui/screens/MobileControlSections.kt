@@ -69,6 +69,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.smart.AutomationStepStatus
 import com.example.smart.KhizrNotificationItem
 import com.example.smart.KhizrSmartActionsHelper
@@ -290,8 +291,13 @@ fun DeviceControlSection(
                 }
                 StatusBadgeLine("App Discovery (<queries>)", if (uiState.installedApps.isNotEmpty()) "GRANTED" else "CHECKING", uiState.installedApps.isNotEmpty())
                 StatusBadgeLine("Microphone (Voice)", if (uiState.hasMicPermission) "GRANTED" else "REQUIRED", uiState.hasMicPermission)
-                StatusBadgeLine("Accessibility Assistant", if (uiState.accessibilityState.isServiceConnected) "ACTIVE" else if (telemetry.isAccessibilityEnabled) "ENABLED" else "OFF", uiState.accessibilityState.isServiceConnected || telemetry.isAccessibilityEnabled)
-                StatusBadgeLine("Notification Listener", if (telemetry.isNotificationListenerEnabled) "GRANTED" else "OPTIONAL", telemetry.isNotificationListenerEnabled)
+                StatusBadgeLine("Location (Optional)", if (telemetry.hasCoarseLocation) "GRANTED" else "OPTIONAL", telemetry.hasCoarseLocation)
+                if (BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS) {
+                    StatusBadgeLine("Accessibility Assistant", if (uiState.accessibilityState.isServiceConnected) "ACTIVE" else if (telemetry.isAccessibilityEnabled) "ENABLED" else "OFF", uiState.accessibilityState.isServiceConnected || telemetry.isAccessibilityEnabled)
+                    StatusBadgeLine("Notification Listener", if (telemetry.isNotificationListenerEnabled) "GRANTED" else "OPTIONAL", telemetry.isNotificationListenerEnabled)
+                } else {
+                    StatusBadgeLine("Public Play Build", "COMPLIANT", true)
+                }
                 StatusBadgeLine("Modify System Settings", if (telemetry.canWriteSystemSettings) "GRANTED" else "OPTIONAL", telemetry.canWriteSystemSettings)
                 StatusBadgeLine("Do Not Disturb Policy", if (telemetry.isDndPolicyGranted) "GRANTED" else "OPTIONAL", telemetry.isDndPolicyGranted)
             }

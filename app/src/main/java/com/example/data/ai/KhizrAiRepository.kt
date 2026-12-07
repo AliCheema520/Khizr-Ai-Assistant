@@ -530,13 +530,19 @@ class KhizrAiRepository {
      */
     suspend fun planAutomationSteps(
         userPrompt: String,
-        installedAppNames: List<String>
+        installedAppNames: List<String>,
+        allowPersonalDeviceAccess: Boolean = true
     ): List<AutomationStep>? = withContext(Dispatchers.IO) {
         val sampleApps = installedAppNames.take(50).joinToString(", ")
+        val allowedStepNames = if (allowPersonalDeviceAccess) {
+            "OPEN_APP, SEARCH_IN_APP, SCROLL_DOWN, SCROLL_UP, CLICK_TARGET, NAVIGATE_BACK, NAVIGATE_HOME, NAVIGATE_RECENTS, READ_SCREEN, READ_NOTIFICATIONS, SET_VOLUME, SET_BRIGHTNESS, SET_DND, SET_TORCH, OPEN_WIFI_PANEL, OPEN_BLUETOOTH_SETTINGS"
+        } else {
+            "OPEN_APP, SET_VOLUME, SET_BRIGHTNESS, SET_DND, SET_TORCH, OPEN_WIFI_PANEL, OPEN_BLUETOOTH_SETTINGS"
+        }
         val plannerPrompt = """
-            Convert the user's command (English, Roman Urdu, or Urdu) into sequential Android assistant steps ONLY if they are asking to control apps, device settings, notifications, or screen actions.
+            Convert the user's command (English, Roman Urdu, or Urdu) into sequential Android assistant steps ONLY if they are asking to control apps or device settings.
             Installed apps: [$sampleApps]
-            Allowed step types: OPEN_APP, SEARCH_IN_APP, SCROLL_DOWN, SCROLL_UP, CLICK_TARGET, NAVIGATE_BACK, NAVIGATE_HOME, NAVIGATE_RECENTS, READ_SCREEN, READ_NOTIFICATIONS, SET_VOLUME, SET_BRIGHTNESS, SET_DND, SET_TORCH, OPEN_WIFI_PANEL, OPEN_BLUETOOTH_SETTINGS.
+            Allowed step types: $allowedStepNames.
             User message: "$userPrompt"
             If this is a general conversation question, set shouldAutomate=false and steps=[].
         """.trimIndent()
@@ -548,10 +554,13 @@ class KhizrAiRepository {
         }.getOrNull()?.trim().orEmpty()
 
         if (rawJson.isEmpty()) return@withContext null
-        parseStructuredAutomationJson(rawJson)
+        parseStructuredAutomationJson(rawJson, allowPersonalDeviceAccess = allowPersonalDeviceAccess)
     }
 
-    internal fun parseStructuredAutomationJson(rawJson: String): List<AutomationStep>? {
+    internal fun parseStructuredAutomationJson(
+        rawJson: String,
+        allowPersonalDeviceAccess: Boolean = true
+    ): List<AutomationStep>? {
         val cleaned = rawJson
             .trim()
             .removePrefix("```json")
@@ -610,6 +619,11 @@ class KhizrAiRepository {
             val fields = parseFlatJsonObject(chunk) ?: continue
             val typeStr = fields["type"]?.trim()?.uppercase().orEmpty()
             val actionType = runCatching { AutomationActionType.valueOf(typeStr) }.getOrNull() ?: continue
+            if (!allowPersonalDeviceAccess &&
+                com.example.smart.KhizrAppCommandEngine.isRestrictedPersonalAccessAction(actionType)
+            ) {
+                continue
+            }
             val arg = fields["argument"]?.trim().orEmpty()
             val num = fields["numericArg"]?.trim()?.toIntOrNull()
             val boolVal = fields["boolArg"]?.trim()?.lowercase()?.let {
