@@ -26,20 +26,42 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Prepare upload keystore from GitHub Secrets
+      - name: Validate required release GitHub Secrets
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          GOOGLE_SERVICES_RELEASE_JSON: ${{ secrets.GOOGLE_SERVICES_RELEASE_JSON }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$RELEASE_STORE_PASSWORD" ] || [ -z "$RELEASE_KEY_PASSWORD" ]; then
-            echo "::error::Missing release signing secrets. Add RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, and RELEASE_KEY_PASSWORD (alias: upload) in GitHub Settings -> Secrets and variables -> Actions."
+          MISSING=()
+          [ -z "$RELEASE_KEYSTORE_BASE64" ] && MISSING+=("RELEASE_KEYSTORE_BASE64")
+          [ -z "$RELEASE_STORE_PASSWORD" ] && MISSING+=("RELEASE_STORE_PASSWORD")
+          [ -z "$RELEASE_KEY_PASSWORD" ] && MISSING+=("RELEASE_KEY_PASSWORD")
+          [ -z "$GOOGLE_SERVICES_RELEASE_JSON" ] && MISSING+=("GOOGLE_SERVICES_RELEASE_JSON")
+          if [ ! -f app/google-services.json ] && [ -z "$GOOGLE_SERVICES_JSON" ]; then
+            MISSING+=("GOOGLE_SERVICES_JSON")
+          fi
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::Missing required GitHub Secrets in Settings -> Secrets and variables -> Actions: ${MISSING[*]}"
             exit 1
           fi
+          echo "All required release GitHub Secrets are present."
+
+      - name: Prepare upload keystore from GitHub Secrets
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+        run: |
           KEYSTORE_TMP="$RUNNER_TEMP/khizr-upload-key.jks"
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_TMP"
+          chmod 600 "$KEYSTORE_TMP"
           if [ ! -s "$KEYSTORE_TMP" ]; then
-            echo "::error::Decoded upload keystore is empty."
+            echo "::error::Decoded upload keystore is empty. Check RELEASE_KEYSTORE_BASE64."
+            exit 1
+          fi
+          if ! keytool -list -keystore "$KEYSTORE_TMP" -alias upload -storepass:env RELEASE_STORE_PASSWORD > /dev/null 2>&1; then
+            echo "::error::Unable to open upload keystore or locate key alias 'upload'. Verify RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, and that the key alias is 'upload'."
             exit 1
           fi
           echo "KEYSTORE_PATH=$KEYSTORE_TMP" >> "$GITHUB_ENV"
@@ -126,16 +148,16 @@ jobs:
 
       - name: Verify Release Manifest Excludes Personal-Only Services
         run: |
-          MANIFEST_PATH="app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml"
-          if [ ! -f "$MANIFEST_PATH" ]; then
-            echo "::error::Merged release manifest not found at $MANIFEST_PATH"
+          MANIFEST_PATH=$(find app/build/intermediates/merged_manifests -path "*release*" -name "AndroidManifest.xml" | head -n 1)
+          if [ -z "$MANIFEST_PATH" ] || [ ! -f "$MANIFEST_PATH" ]; then
+            echo "::error::Merged release manifest not found under app/build/intermediates/merged_manifests."
             exit 1
           fi
           if grep -qE "BIND_ACCESSIBILITY_SERVICE|BIND_NOTIFICATION_LISTENER_SERVICE|KhizrAccessibilityService|KhizrNotificationListenerService" "$MANIFEST_PATH"; then
             echo "::error::Release manifest unexpectedly contains restricted personal-only service declarations!"
             exit 1
           fi
-          echo "Verified: release manifest excludes AccessibilityService and NotificationListenerService."
+          echo "Verified: release manifest ($MANIFEST_PATH) excludes AccessibilityService and NotificationListenerService."
 
       - name: Clean up temporary release credentials
         if: always()
