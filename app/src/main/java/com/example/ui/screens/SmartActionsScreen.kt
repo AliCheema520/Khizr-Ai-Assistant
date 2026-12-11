@@ -45,19 +45,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.BuildConfig
 import com.example.smart.InstalledAppInfo
-import com.example.smart.KhizrNotificationItem
-import com.example.smart.KhizrSmartActionsHelper
 import com.example.ui.KhizrUiState
 import com.example.ui.components.KhizrGlassCard
 import com.example.ui.components.KhizrTopBar
-import com.example.ui.theme.BrightGold
 import com.example.ui.theme.BrushedSilver
 import com.example.ui.theme.CyanBorderSubtle
 import com.example.ui.theme.DeepNavy
@@ -72,8 +67,7 @@ import com.example.ui.theme.TelemetrySlate
 private enum class MobileControlTab(val label: String) {
     APPS("Apps"),
     CONTROLS("Device"),
-    SCREEN_AUTO("Screen & Auto"),
-    ALERTS("Notifications")
+    SMART_AUTO("Smart Auto")
 }
 
 @Composable
@@ -87,11 +81,6 @@ fun SmartActionsScreen(
     onToggleDnd: (Boolean) -> Unit,
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onOpenAppSettings: () -> Unit,
-    onTogglePauseAccessibility: (Boolean) -> Unit,
-    onStopAccessibilityImmediately: () -> Unit,
-    onToggleAllowedNotificationPackage: (String, Boolean) -> Unit,
-    onSummarizeNotifications: () -> Unit,
-    onRequestNotificationReplyConfirmation: (KhizrNotificationItem, String) -> Unit,
     onRunAutomationCommand: (String) -> Unit,
     onStopAutomation: () -> Unit,
     onConfirmAutomationStep: (Boolean) -> Unit,
@@ -100,21 +89,8 @@ fun SmartActionsScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
-    val context = LocalContext.current
-
-    val personalAccessEnabled = BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS
-    val availableTabs = remember(personalAccessEnabled) {
-        if (personalAccessEnabled) {
-            MobileControlTab.entries.toList()
-        } else {
-            listOf(MobileControlTab.APPS, MobileControlTab.CONTROLS)
-        }
-    }
 
     var activeTab by rememberSaveable { mutableStateOf(MobileControlTab.APPS) }
-    if (activeTab !in availableTabs) {
-        activeTab = MobileControlTab.APPS
-    }
     var appFilter by rememberSaveable { mutableStateOf("") }
     var showAllApps by rememberSaveable { mutableStateOf(false) }
 
@@ -147,11 +123,7 @@ fun SmartActionsScreen(
         ) {
             KhizrTopBar(
                 title = "Mobile Control",
-                subtitle = if (personalAccessEnabled) {
-                    "Apps, device settings, optional screen helper & notifications"
-                } else {
-                    "Launch installed apps & manage supported device controls"
-                },
+                subtitle = "Launch apps, adjust device controls & run Intent smart actions",
                 onBack = onBack
             )
 
@@ -163,17 +135,17 @@ fun SmartActionsScreen(
                     .padding(horizontal = 18.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                availableTabs.forEach { tab ->
+                MobileControlTab.entries.forEach { tab ->
                     val selected = activeTab == tab
                     FilterChip(
                         selected = selected,
                         onClick = { activeTab = tab },
                         label = {
                             Text(
-                                text = when (tab) {
-                                    MobileControlTab.APPS -> "Apps (${uiState.installedApps.size})"
-                                    MobileControlTab.ALERTS -> "Alerts (${uiState.notifications.size})"
-                                    else -> tab.label
+                                text = if (tab == MobileControlTab.APPS) {
+                                    "Apps (${uiState.installedApps.size})"
+                                } else {
+                                    tab.label
                                 },
                                 maxLines = 1
                             )
@@ -251,11 +223,7 @@ fun SmartActionsScreen(
                                     )
                                 }
                                 Text(
-                                    text = if (personalAccessEnabled) {
-                                        "Voice or chat examples: \"KHIZR, YouTube kholo\", \"WhatsApp open karo\", \"KHIZR, YouTube kholo aur Naat search karo\"."
-                                    } else {
-                                        "Voice or chat examples: \"KHIZR, YouTube kholo\", \"WhatsApp open karo\", \"Settings kholo\", \"Flashlight on karo\"."
-                                    },
+                                    text = "Voice or chat examples: \"KHIZR, YouTube kholo\", \"WhatsApp open karo\", \"KHIZR, YouTube kholo aur Naat search karo\".",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TelemetrySlate
                                 )
@@ -373,7 +341,7 @@ fun SmartActionsScreen(
                                     colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text("Refresh App & Service Status")
+                                    Text("Refresh App & Device Status")
                                 }
                             }
                         }
@@ -382,6 +350,7 @@ fun SmartActionsScreen(
                     MobileControlTab.CONTROLS -> {
                         DeviceControlSection(
                             uiState = uiState,
+                            onRefreshTelemetry = onRefreshTelemetry,
                             onMediaVolumeChange = onMediaVolumeChange,
                             onRingVolumeChange = onRingVolumeChange,
                             onBrightnessChange = onBrightnessChange,
@@ -392,34 +361,11 @@ fun SmartActionsScreen(
                         )
                     }
 
-                    MobileControlTab.SCREEN_AUTO -> {
-                        if (personalAccessEnabled) {
-                            AccessibilityAutomationSection(
-                                uiState = uiState,
-                                onOpenAccessibilitySettings = {
-                                    KhizrSmartActionsHelper.openAccessibilitySettings(context)
-                                        .onFailure { onNotify(it.localizedMessage ?: "Unable to open Accessibility Settings.") }
-                                },
-                                onTogglePauseAccessibility = onTogglePauseAccessibility,
-                                onStopAccessibilityImmediately = onStopAccessibilityImmediately,
-                                onRunCommand = onRunAutomationCommand
-                            )
-                        }
-                    }
-
-                    MobileControlTab.ALERTS -> {
-                        if (personalAccessEnabled) {
-                            NotificationsManagerSection(
-                                uiState = uiState,
-                                onOpenNotificationSettings = {
-                                    KhizrSmartActionsHelper.openNotificationListenerSettings(context)
-                                        .onFailure { onNotify(it.localizedMessage ?: "Unable to open Notification Settings.") }
-                                },
-                                onToggleAllowedPackage = onToggleAllowedNotificationPackage,
-                                onSummarizeNotifications = onSummarizeNotifications,
-                                onRequestReplyConfirmation = onRequestNotificationReplyConfirmation
-                            )
-                        }
+                    MobileControlTab.SMART_AUTO -> {
+                        IntentAutomationSection(
+                            uiState = uiState,
+                            onRunCommand = onRunAutomationCommand
+                        )
                     }
                 }
             }

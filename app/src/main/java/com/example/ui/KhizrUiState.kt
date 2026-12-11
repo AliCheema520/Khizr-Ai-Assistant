@@ -2,18 +2,18 @@ package com.example.ui
 
 import android.graphics.Bitmap
 import com.example.data.ai.KhizrImageState
+import com.example.data.ai.KhizrPendingAttachment
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.ConversationSessionEntity
+import com.example.data.local.KhizrNoteEntity
 import com.example.model.AssistantStatus
+import com.example.model.BuilderStudioState
 import com.example.model.KhizrDestination
 import com.example.model.KhizrTab
 import com.example.model.KhizrUserPreferences
-import com.example.smart.AccessibilityBridgeState
 import com.example.smart.AutomationExecutionState
 import com.example.smart.DeviceTelemetryState
 import com.example.smart.InstalledAppInfo
-import com.example.smart.KhizrNotificationItem
-import com.example.smart.PendingNotificationReply
 import com.example.voice.KhizrTtsEngine
 
 data class KhizrUiState(
@@ -30,6 +30,8 @@ data class KhizrUiState(
     val activeSessionId: Long? = null,
     val messages: List<ChatMessageEntity> = emptyList(),
     val sessions: List<ConversationSessionEntity> = emptyList(),
+    val notes: List<KhizrNoteEntity> = emptyList(),
+    val sharedIncomingText: String? = null,
     val preferences: KhizrUserPreferences = KhizrUserPreferences(),
     val activeVoiceName: String = KhizrTtsEngine.LABEL_GEMINI_ALGENIB,
     val isListening: Boolean = false,
@@ -45,17 +47,19 @@ data class KhizrUiState(
     val wakeLastHeard: String = "",
     val imageState: KhizrImageState = KhizrImageState.Idle,
     val selectedSourceBitmap: Bitmap? = null,
+    val pendingAttachment: KhizrPendingAttachment? = null,
+    val builderState: BuilderStudioState = BuilderStudioState(),
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val deviceTelemetry: DeviceTelemetryState = DeviceTelemetryState(),
     val activeControlTask: String? = null,
     val pendingAppDisambiguation: List<InstalledAppInfo> = emptyList(),
-    val accessibilityState: AccessibilityBridgeState = AccessibilityBridgeState(),
-    val notifications: List<KhizrNotificationItem> = emptyList(),
     val automationState: AutomationExecutionState = AutomationExecutionState(),
-    val pendingNotificationReply: PendingNotificationReply? = null,
     val isTorchOn: Boolean = false,
     val errorMessage: String? = null
 ) {
+    val pendingVisionBitmap: Bitmap?
+        get() = (pendingAttachment as? KhizrPendingAttachment.Photo)?.bitmap
+
     val latestAssistantReply: String
         get() = streamingReply.ifBlank {
             messages.lastOrNull { !it.isUser }?.content.orEmpty()

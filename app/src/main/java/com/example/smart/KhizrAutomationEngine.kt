@@ -1,6 +1,5 @@
 package com.example.smart
 
-import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -13,17 +12,16 @@ data class AutomationRunSummary(
     val completedSteps: Int,
     val totalSteps: Int,
     val outputMessages: List<String>,
-    val stoppedEarly: Boolean,
-    val capturedScreenText: String? = null,
-    val requestedNotificationSummary: Boolean = false
+    val stoppedEarly: Boolean
 )
 
 /**
- * Phase 5 sequential automation & device-action executor.
+ * Sequential Intent-based Smart Automation & Device Control executor.
  * Features:
  * - Step-by-step live state tracking for UI progress cards
- * - Explicit user confirmation suspension before sensitive steps
- * - Immediate cancellation via active Job/CompletableDeferred stop hook
+ * - Explicit user confirmation suspension before draft communication/dialer intents
+ * - Immediate cancellation via Stop button
+ * - Zero AccessibilityService or NotificationListenerService access
  */
 class KhizrAutomationEngine(
     private val context: Context
@@ -69,13 +67,12 @@ class KhizrAutomationEngine(
         goal: String,
         initialSteps: List<AutomationStep>,
         installedApps: List<InstalledAppInfo>,
-        onTorchStateChanged: (Boolean) -> Unit
+        onTorchStateChanged: (Boolean) -> Unit,
+        onSaveNote: suspend (title: String, content: String, isTodo: Boolean) -> Unit = { _, _, _ -> }
     ): AutomationRunSummary {
         cancelledByUser = false
         val workingSteps = initialSteps.toMutableList()
         val outputs = mutableListOf<String>()
-        var capturedScreenText: String? = null
-        var requestedNotifSummary = false
         var stoppedEarly = false
 
         _state.value = AutomationExecutionState(
@@ -83,7 +80,7 @@ class KhizrAutomationEngine(
             currentGoal = goal,
             steps = workingSteps.toList(),
             currentStepIndex = 0,
-            statusNote = "Starting ${workingSteps.size}-step assistant task…"
+            statusNote = "Starting ${workingSteps.size}-step smart action…"
         )
 
         try {
@@ -95,7 +92,6 @@ class KhizrAutomationEngine(
 
                 var step = workingSteps[index]
 
-                // Safety Confirmation Gate for sensitive steps
                 if (step.requiresConfirmation) {
                     step = step.copy(status = AutomationStepStatus.WAITING_CONFIRMATION)
                     workingSteps[index] = step
@@ -114,9 +110,9 @@ class KhizrAutomationEngine(
                         _state.value = _state.value.copy(
                             steps = workingSteps.toList(),
                             pendingConfirmationStep = null,
-                            statusNote = "Cancelled before executing sensitive action: ${step.description}."
+                            statusNote = "Cancelled before: ${step.description}."
                         )
-                        outputs.add("Stopped before \"${step.description}\" per your cancellation.")
+                        outputs.add("Cancelled before \"${step.description}\".")
                         stoppedEarly = true
                         break
                     }
@@ -133,26 +129,16 @@ class KhizrAutomationEngine(
                 val outcome = executeSingleStep(
                     step = step,
                     installedApps = installedApps,
-                    onTorchStateChanged = onTorchStateChanged
+                    onTorchStateChanged = onTorchStateChanged,
+                    onSaveNote = onSaveNote
                 )
-
-                if (outcome.capturedScreen != null) {
-                    capturedScreenText = outcome.capturedScreen
-                }
-                if (outcome.notifSummaryRequested) {
-                    requestedNotifSummary = true
-                }
 
                 if (outcome.success) {
                     workingSteps[index] = step.copy(status = AutomationStepStatus.COMPLETED)
                     outputs.add(outcome.message)
                     _state.value = _state.value.copy(steps = workingSteps.toList())
-
-                    // Give launched app time to settle in foreground before subsequent accessibility steps
-                    if (step.type == AutomationActionType.OPEN_APP && index < workingSteps.lastIndex) {
-                        waitForAppForeground(outcome.launchedPackage)
-                    } else if (index < workingSteps.lastIndex) {
-                        delay(350L)
+                    if (index < workingSteps.lastIndex) {
+                        delay(300L)
                     }
                 } else {
                     workingSteps[index] = step.copy(status = AutomationStepStatus.FAILED)
@@ -186,66 +172,36 @@ class KhizrAutomationEngine(
             completedSteps = completed,
             totalSteps = workingSteps.size,
             outputMessages = outputs,
-            stoppedEarly = stoppedEarly,
-            capturedScreenText = capturedScreenText,
-            requestedNotificationSummary = requestedNotifSummary
+            stoppedEarly = stoppedEarly
         )
-    }
-
-    private suspend fun waitForAppForeground(expectedPackage: String?) {
-        val target = expectedPackage?.takeIf { it.isNotBlank() }
-        repeat(10) {
-            if (cancelledByUser) return
-            val currentPkg = KhizrAccessibilityBridge.state.value.activePackage
-            if (target != null && currentPkg == target) {
-                delay(450L)
-                return
-            }
-            delay(250L)
-        }
     }
 
     private data class StepOutcome(
         val success: Boolean,
-        val message: String,
-        val launchedPackage: String? = null,
-        val capturedScreen: String? = null,
-        val notifSummaryRequested: Boolean = false
+        val message: String
     )
 
-    private fun executeSingleStep(
+    private suspend fun executeSingleStep(
         step: AutomationStep,
         installedApps: List<InstalledAppInfo>,
-        onTorchStateChanged: (Boolean) -> Unit
+        onTorchStateChanged: (Boolean) -> Unit,
+        onSaveNote: suspend (title: String, content: String, isTodo: Boolean) -> Unit
     ): StepOutcome {
         return when (step.type) {
             AutomationActionType.OPEN_APP -> {
                 val query = step.argument
                 when (val res = KhizrAppCommandEngine.resolveAppMatch(query, installedApps)) {
                     is AppMatchResolution.ExactMatch -> {
-                        val launched = KhizrSmartActionsHelper.launchApp(context, res.app.packageName)
-                        launched.fold(
-                            onSuccess = {
-                                StepOutcome(
-                                    success = true,
-                                    message = "Opened ${res.app.label}.",
-                                    launchedPackage = res.app.packageName
-                                )
-                            },
+                        KhizrSmartActionsHelper.launchApp(context, res.app.packageName).fold(
+                            onSuccess = { StepOutcome(true, "Opened ${res.app.label}.") },
                             onFailure = { err ->
-                                StepOutcome(
-                                    success = false,
-                                    message = "Failed to open ${res.app.label}: ${err.localizedMessage ?: "Launch error"}"
-                                )
+                                StepOutcome(false, "Failed to open ${res.app.label}: ${err.localizedMessage ?: "Launch error"}")
                             }
                         )
                     }
                     is AppMatchResolution.Ambiguous -> {
                         val names = res.candidates.take(3).joinToString(", ") { it.label }
-                        StepOutcome(
-                            success = false,
-                            message = "Multiple apps match \"$query\" ($names). Please clarify which app to open."
-                        )
+                        StepOutcome(false, "Multiple apps match \"$query\" ($names). Please clarify which app to open.")
                     }
                     is AppMatchResolution.NotFound -> StepOutcome(
                         success = false,
@@ -254,72 +210,143 @@ class KhizrAutomationEngine(
                 }
             }
 
-            AutomationActionType.SEARCH_IN_APP -> {
-                val res = KhizrAccessibilityBridge.executeIfPermitted {
-                    it.performInputAndSearch(step.argument, submitSearch = true)
+            AutomationActionType.SEARCH_YOUTUBE -> {
+                KhizrSmartActionsHelper.openYouTubeSearch(context, step.argument).fold(
+                    onSuccess = { StepOutcome(true, "Opened YouTube search for \"${step.argument}\".") },
+                    onFailure = { err -> StepOutcome(false, err.localizedMessage ?: "Unable to search YouTube.") }
+                )
+            }
+
+            AutomationActionType.SEARCH_MAPS -> {
+                KhizrSmartActionsHelper.openMapsLocation(context, step.argument).fold(
+                    onSuccess = { StepOutcome(true, "Opened Maps for \"${step.argument}\".") },
+                    onFailure = { err -> StepOutcome(false, err.localizedMessage ?: "Unable to open Maps search.") }
+                )
+            }
+
+            AutomationActionType.SEARCH_WEB -> {
+                KhizrSmartActionsHelper.openWebSearch(context, step.argument).fold(
+                    onSuccess = { StepOutcome(true, "Opened web search for \"${step.argument}\".") },
+                    onFailure = { err -> StepOutcome(false, err.localizedMessage ?: "Unable to launch web search.") }
+                )
+            }
+
+            AutomationActionType.SEARCH_PLAY_STORE -> {
+                KhizrSmartActionsHelper.openPlayStoreSearch(context, step.argument).fold(
+                    onSuccess = { StepOutcome(true, "Opened Play Store search for \"${step.argument}\".") },
+                    onFailure = { err -> StepOutcome(false, err.localizedMessage ?: "Unable to open Play Store search.") }
+                )
+            }
+
+            AutomationActionType.SEARCH_MUSIC -> {
+                KhizrSmartActionsHelper.openMusicSearch(context, step.argument).fold(
+                    onSuccess = { StepOutcome(true, "Opened music search for \"${step.argument}\".") },
+                    onFailure = { err -> StepOutcome(false, err.localizedMessage ?: "Unable to search music.") }
+                )
+            }
+
+            AutomationActionType.COMPOSE_WHATSAPP -> {
+                KhizrSmartActionsHelper.openWhatsAppDraft(context, step.argument).fold(
+                    onSuccess = { StepOutcome(true, "Prepared message draft in WhatsApp/Share sheet (tap Send manually).") },
+                    onFailure = { err -> StepOutcome(false, err.localizedMessage ?: "Unable to open WhatsApp message draft.") }
+                )
+            }
+
+            AutomationActionType.COMPOSE_EMAIL -> {
+                val parts = step.argument.split("|", limit = 3)
+                val (recipient, subject, body) = when (parts.size) {
+                    3 -> Triple(parts[0].trim(), parts[1].trim(), parts[2].trim())
+                    2 -> Triple("", parts[0].trim(), parts[1].trim())
+                    else -> Triple("", "Message from KHIZR", step.argument.trim())
                 }
-                mapAccessibilityOutcome(res)
+                KhizrSmartActionsHelper.openEmailDraft(context, recipient, subject, body).fold(
+                    onSuccess = { StepOutcome(true, "Opened Email composer with your draft ready to review and send.") },
+                    onFailure = { err -> StepOutcome(false, err.localizedMessage ?: "No email app found on device.") }
+                )
             }
 
-            AutomationActionType.SCROLL_DOWN -> {
-                val res = KhizrAccessibilityBridge.executeIfPermitted { it.performScroll(forward = true) }
-                mapAccessibilityOutcome(res)
-            }
-
-            AutomationActionType.SCROLL_UP -> {
-                val res = KhizrAccessibilityBridge.executeIfPermitted { it.performScroll(forward = false) }
-                mapAccessibilityOutcome(res)
-            }
-
-            AutomationActionType.CLICK_TARGET -> {
-                val res = KhizrAccessibilityBridge.executeIfPermitted { it.performClickByText(step.argument) }
-                mapAccessibilityOutcome(res)
-            }
-
-            AutomationActionType.NAVIGATE_BACK -> {
-                val res = KhizrAccessibilityBridge.executeIfPermitted {
-                    it.performGlobalNavigation(AccessibilityService.GLOBAL_ACTION_BACK)
+            AutomationActionType.COMPOSE_SMS -> {
+                val parts = step.argument.split("|", limit = 2)
+                val (number, body) = if (parts.size == 2) {
+                    parts[0].trim() to parts[1].trim()
+                } else {
+                    "" to step.argument.trim()
                 }
-                mapAccessibilityOutcome(res)
+                KhizrSmartActionsHelper.openSmsDraft(context, number, body).fold(
+                    onSuccess = { StepOutcome(true, "Opened Messages app with your SMS draft ready to review and send.") },
+                    onFailure = { err -> StepOutcome(false, err.localizedMessage ?: "No SMS messaging app found.") }
+                )
             }
 
-            AutomationActionType.NAVIGATE_HOME -> {
-                val res = KhizrAccessibilityBridge.executeIfPermitted {
-                    it.performGlobalNavigation(AccessibilityService.GLOBAL_ACTION_HOME)
+            AutomationActionType.DIAL_NUMBER_DRAFT -> {
+                KhizrSmartActionsHelper.openDialerDraft(context, step.argument).fold(
+                    onSuccess = { StepOutcome(true, "Opened Android Dialer pre-filled with ${step.argument}.") },
+                    onFailure = { err -> StepOutcome(false, err.localizedMessage ?: "Unable to open dialer draft.") }
+                )
+            }
+
+            AutomationActionType.SET_ALARM -> {
+                val encoded = step.numericArg ?: 700
+                val hour = (encoded / 100).coerceIn(0, 23)
+                val minute = (encoded % 100).coerceIn(0, 59)
+                val label = step.argument.ifBlank { "KHIZR Alarm" }
+                KhizrSmartActionsHelper.setAlarm(context, hour, minute, label).fold(
+                    onSuccess = {
+                        StepOutcome(
+                            true,
+                            String.format(java.util.Locale.US, "Opened Clock to set alarm for %02d:%02d (%s).", hour, minute, label)
+                        )
+                    },
+                    onFailure = { err -> StepOutcome(false, err.localizedMessage ?: "Unable to open Clock alarm.") }
+                )
+            }
+
+            AutomationActionType.SET_TIMER -> {
+                val seconds = (step.numericArg ?: 300).coerceIn(1, 86_400)
+                val label = step.argument.ifBlank { "KHIZR Timer" }
+                KhizrSmartActionsHelper.setTimer(context, seconds, label).fold(
+                    onSuccess = {
+                        val mins = seconds / 60
+                        val remSec = seconds % 60
+                        val durLabel = if (mins > 0 && remSec == 0) "$mins min" else if (mins > 0) "${mins}m ${remSec}s" else "${seconds}s"
+                        StepOutcome(true, "Opened Clock to start $durLabel timer ($label).")
+                    },
+                    onFailure = { err -> StepOutcome(false, err.localizedMessage ?: "Unable to open Clock timer.") }
+                )
+            }
+
+            AutomationActionType.ADD_CALENDAR_EVENT -> {
+                val title = step.argument.trim().ifBlank { "KHIZR Reminder" }
+                KhizrSmartActionsHelper.openCalendarReminder(context, title).fold(
+                    onSuccess = { StepOutcome(true, "Opened Calendar to save reminder: \"$title\".") },
+                    onFailure = { err -> StepOutcome(false, err.localizedMessage ?: "Unable to open Calendar app.") }
+                )
+            }
+
+            AutomationActionType.SAVE_NOTE -> {
+                val text = step.argument.trim()
+                if (text.isBlank()) {
+                    StepOutcome(false, "Please provide some text to save in your note.")
+                } else {
+                    onSaveNote(text.take(48), text, false)
+                    StepOutcome(true, "Saved note locally: \"$text\".")
                 }
-                mapAccessibilityOutcome(res)
             }
 
-            AutomationActionType.NAVIGATE_RECENTS -> {
-                val res = KhizrAccessibilityBridge.executeIfPermitted {
-                    it.performGlobalNavigation(AccessibilityService.GLOBAL_ACTION_RECENTS)
-                }
-                mapAccessibilityOutcome(res)
-            }
-
-            AutomationActionType.READ_SCREEN -> {
-                when (val res = KhizrAccessibilityBridge.executeIfPermitted { it.readVisibleScreenSummary() }) {
-                    is AccessibilityActionResult.Success -> StepOutcome(
-                        success = true,
-                        message = "Captured visible non-sensitive screen content.",
-                        capturedScreen = res.detail
-                    )
-                    is AccessibilityActionResult.BlockedProtectedWindow -> StepOutcome(
-                        success = false,
-                        message = res.reason
-                    )
-                    is AccessibilityActionResult.Failure -> StepOutcome(
-                        success = false,
-                        message = res.reason
-                    )
+            AutomationActionType.SAVE_TODO -> {
+                val text = step.argument.trim()
+                if (text.isBlank()) {
+                    StepOutcome(false, "Please provide a task to add to your To-Do list.")
+                } else {
+                    onSaveNote(text.take(48), text, true)
+                    StepOutcome(true, "Added to To-Do list: \"$text\".")
                 }
             }
 
-            AutomationActionType.READ_NOTIFICATIONS -> StepOutcome(
-                success = true,
-                message = "Checked notification access.",
-                notifSummaryRequested = true
-            )
+            AutomationActionType.CHECK_DEVICE_STATUS -> {
+                val telemetry = KhizrSmartActionsHelper.readDeviceTelemetry(context)
+                StepOutcome(true, KhizrSmartActionsHelper.formatSystemHealthSummary(telemetry))
+            }
 
             AutomationActionType.SET_VOLUME -> {
                 val arg = step.numericArg ?: 50
@@ -328,89 +355,51 @@ class KhizrAutomationEngine(
                     -16 -> KhizrSmartActionsHelper.adjustMediaVolumeByDelta(context, -15)
                     else -> KhizrSmartActionsHelper.setMediaVolumePercent(context, arg)
                 }
-                StepOutcome(
-                    success = true,
-                    message = "Media volume set to ${telemetry.mediaVolumePercent}%."
-                )
+                StepOutcome(true, "Media volume set to ${telemetry.mediaVolumePercent}%.")
             }
 
             AutomationActionType.SET_BRIGHTNESS -> {
                 val pct = (step.numericArg ?: 50).coerceIn(5, 100)
-                val res = KhizrSmartActionsHelper.setSystemBrightnessPercent(context, pct)
-                res.fold(
-                    onSuccess = { t ->
-                        StepOutcome(true, "Screen brightness set to ${t.brightnessPercent}%.")
-                    },
-                    onFailure = { err ->
-                        StepOutcome(false, err.localizedMessage ?: "Modify System Settings permission is required for brightness.")
-                    }
+                KhizrSmartActionsHelper.setSystemBrightnessPercent(context, pct).fold(
+                    onSuccess = { t -> StepOutcome(true, "Screen brightness set to ${t.brightnessPercent}%.") },
+                    onFailure = { err -> StepOutcome(false, err.localizedMessage ?: "Modify System Settings permission is required for brightness.") }
                 )
             }
 
             AutomationActionType.SET_DND -> {
                 val enable = step.boolArg ?: true
-                val res = KhizrSmartActionsHelper.setDoNotDisturbEnabled(context, enable)
-                res.fold(
-                    onSuccess = {
-                        StepOutcome(
-                            true,
-                            if (enable) "Do Not Disturb enabled." else "Do Not Disturb disabled."
-                        )
-                    },
-                    onFailure = { err ->
-                        StepOutcome(false, err.localizedMessage ?: "Allow Do Not Disturb access in Settings first.")
-                    }
+                KhizrSmartActionsHelper.setDoNotDisturbEnabled(context, enable).fold(
+                    onSuccess = { StepOutcome(true, if (enable) "Do Not Disturb enabled." else "Do Not Disturb disabled.") },
+                    onFailure = { err -> StepOutcome(false, err.localizedMessage ?: "Allow Do Not Disturb access in Settings first.") }
                 )
             }
 
             AutomationActionType.SET_TORCH -> {
                 val enable = step.boolArg ?: true
-                val res = KhizrSmartActionsHelper.setTorchEnabled(context, enable)
-                res.fold(
+                KhizrSmartActionsHelper.setTorchEnabled(context, enable).fold(
                     onSuccess = { isOn ->
                         onTorchStateChanged(isOn)
                         StepOutcome(true, if (isOn) "Flashlight turned ON." else "Flashlight turned OFF.")
                     },
-                    onFailure = { err ->
-                        StepOutcome(false, err.localizedMessage ?: "Unable to toggle flashlight.")
-                    }
+                    onFailure = { err -> StepOutcome(false, err.localizedMessage ?: "Unable to toggle flashlight.") }
                 )
             }
 
             AutomationActionType.OPEN_WIFI_PANEL -> {
-                val res = KhizrSmartActionsHelper.openWifiPanel(context)
-                res.fold(
+                KhizrSmartActionsHelper.openWifiPanel(context).fold(
                     onSuccess = {
-                        StepOutcome(
-                            true,
-                            "Opened Android's Wi-Fi Quick Panel (Android 10+ requires manual toggle inside the system panel)."
-                        )
+                        StepOutcome(true, "Opened Android's Wi-Fi Quick Panel (Android 10+ requires manual toggle inside the system panel).")
                     },
-                    onFailure = { err ->
-                        StepOutcome(false, err.localizedMessage ?: "Unable to open Wi-Fi panel.")
-                    }
+                    onFailure = { err -> StepOutcome(false, err.localizedMessage ?: "Unable to open Wi-Fi panel.") }
                 )
             }
 
             AutomationActionType.OPEN_BLUETOOTH_SETTINGS -> {
-                val res = KhizrSmartActionsHelper.openBluetoothSettings(context)
-                res.fold(
-                    onSuccess = {
-                        StepOutcome(true, "Opened Android Bluetooth Settings.")
-                    },
-                    onFailure = { err ->
-                        StepOutcome(false, err.localizedMessage ?: "Unable to open Bluetooth settings.")
-                    }
+                KhizrSmartActionsHelper.openBluetoothSettings(context).fold(
+                    onSuccess = { StepOutcome(true, "Opened Android Bluetooth Settings.") },
+                    onFailure = { err -> StepOutcome(false, err.localizedMessage ?: "Unable to open Bluetooth settings.") }
                 )
             }
-        }
-    }
-
-    private fun mapAccessibilityOutcome(result: AccessibilityActionResult): StepOutcome {
-        return when (result) {
-            is AccessibilityActionResult.Success -> StepOutcome(true, result.detail)
-            is AccessibilityActionResult.BlockedProtectedWindow -> StepOutcome(false, result.reason)
-            is AccessibilityActionResult.Failure -> StepOutcome(false, result.reason)
         }
     }
 }

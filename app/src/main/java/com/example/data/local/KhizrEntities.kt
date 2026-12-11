@@ -44,3 +44,14 @@ data class ChatMessageEntity(
         const val ROLE_MODEL = "model"
     }
 }
+
+@Entity(tableName = "khizr_notes")
+data class KhizrNoteEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val title: String,
+    val content: String,
+    val isTodo: Boolean = false,
+    val isDone: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)

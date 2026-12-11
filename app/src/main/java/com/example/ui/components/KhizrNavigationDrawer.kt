@@ -23,6 +23,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridView
@@ -167,6 +169,13 @@ fun KhizrNavigationDrawerContent(
                 testTag = "drawer_ai_tools"
             )
             DrawerNavRow(
+                label = stringResource(R.string.nav_builder_studio),
+                icon = Icons.Rounded.Code,
+                selected = uiState.currentDestination == KhizrDestination.BUILDER_STUDIO,
+                onClick = { onNavigate(KhizrDestination.BUILDER_STUDIO) },
+                testTag = "drawer_builder_studio"
+            )
+            DrawerNavRow(
                 label = stringResource(R.string.nav_voice_language),
                 icon = Icons.Rounded.RecordVoiceOver,
                 selected = uiState.currentDestination == KhizrDestination.VOICE_SETTINGS,
@@ -237,6 +246,13 @@ fun KhizrNavigationDrawerContent(
                 selected = uiState.currentDestination == KhizrDestination.INTEGRATIONS,
                 onClick = { onNavigate(KhizrDestination.INTEGRATIONS) },
                 testTag = "drawer_integrations"
+            )
+            DrawerNavRow(
+                label = stringResource(R.string.nav_notes_todo),
+                icon = Icons.Rounded.Checklist,
+                selected = uiState.currentDestination == KhizrDestination.NOTES,
+                onClick = { onNavigate(KhizrDestination.NOTES) },
+                testTag = "drawer_notes_todo"
             )
             DrawerNavRow(
                 label = "Memory Archive",

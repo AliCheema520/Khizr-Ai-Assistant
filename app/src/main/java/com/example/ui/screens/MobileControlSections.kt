@@ -17,34 +17,32 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Reply
-import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AirplanemodeActive
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Brightness6
-import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -53,7 +51,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -63,15 +60,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.BuildConfig
 import com.example.smart.AutomationStepStatus
-import com.example.smart.KhizrNotificationItem
 import com.example.smart.KhizrSmartActionsHelper
 import com.example.ui.KhizrUiState
 import com.example.ui.components.KhizrGlassCard
@@ -88,9 +81,6 @@ import com.example.ui.theme.PulseEmerald
 import com.example.ui.theme.SilverChrome
 import com.example.ui.theme.TacticalNavy
 import com.example.ui.theme.TelemetrySlate
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -242,6 +232,7 @@ fun AutomationLiveBannerCard(
 @Composable
 fun DeviceControlSection(
     uiState: KhizrUiState,
+    onRefreshTelemetry: () -> Unit = {},
     onMediaVolumeChange: (Int) -> Unit,
     onRingVolumeChange: (Int) -> Unit,
     onBrightnessChange: (Int) -> Unit,
@@ -264,6 +255,93 @@ fun DeviceControlSection(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Live Battery, Storage & Network Telemetry
+        KhizrGlassCard(
+            highlighted = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("device_telemetry_health_card")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Live System Health Telemetry",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = IceCyan
+                    )
+                    IconButton(
+                        onClick = onRefreshTelemetry,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("device_telemetry_refresh_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh device telemetry",
+                            tint = ElectricCyan
+                        )
+                    }
+                }
+
+                val batteryLabel = if (telemetry.batteryPercent >= 0) {
+                    val temp = telemetry.batteryTempCelsius?.let { String.format(java.util.Locale.US, " • %.1f°C", it) }.orEmpty()
+                    val status = if (telemetry.isBatteryCharging) "Charging" else "On Battery"
+                    "${telemetry.batteryPercent}% ($status$temp)"
+                } else {
+                    "Unavailable"
+                }
+                val storageLabel = if (telemetry.totalStorageGb > 0.0) {
+                    String.format(java.util.Locale.US, "%.1f GB free / %.1f GB", telemetry.freeStorageGb, telemetry.totalStorageGb)
+                } else {
+                    "Unavailable"
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (telemetry.isBatteryCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
+                        contentDescription = null,
+                        tint = if (telemetry.batteryPercent in 0..20) AlertCoral else PulseEmerald,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text("Battery", style = MaterialTheme.typography.bodySmall, color = BrushedSilver, modifier = Modifier.weight(1f))
+                    Text(batteryLabel, style = MaterialTheme.typography.labelMedium, color = FrostWhite)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.SdStorage, contentDescription = null, tint = BrightGold, modifier = Modifier.size(18.dp))
+                    Text("Internal Storage", style = MaterialTheme.typography.bodySmall, color = BrushedSilver, modifier = Modifier.weight(1f))
+                    Text(storageLabel, style = MaterialTheme.typography.labelMedium, color = FrostWhite)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Wifi, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp))
+                    Text("Network", style = MaterialTheme.typography.bodySmall, color = BrushedSilver, modifier = Modifier.weight(1f))
+                    Text(telemetry.networkStatusLabel, style = MaterialTheme.typography.labelMedium, color = FrostWhite)
+                }
+            }
+        }
+
         // Permissions Overview
         KhizrGlassCard(modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -292,12 +370,7 @@ fun DeviceControlSection(
                 StatusBadgeLine("App Discovery (<queries>)", if (uiState.installedApps.isNotEmpty()) "GRANTED" else "CHECKING", uiState.installedApps.isNotEmpty())
                 StatusBadgeLine("Microphone (Voice)", if (uiState.hasMicPermission) "GRANTED" else "REQUIRED", uiState.hasMicPermission)
                 StatusBadgeLine("Location (Optional)", if (telemetry.hasCoarseLocation) "GRANTED" else "OPTIONAL", telemetry.hasCoarseLocation)
-                if (BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS) {
-                    StatusBadgeLine("Accessibility Assistant", if (uiState.accessibilityState.isServiceConnected) "ACTIVE" else if (telemetry.isAccessibilityEnabled) "ENABLED" else "OFF", uiState.accessibilityState.isServiceConnected || telemetry.isAccessibilityEnabled)
-                    StatusBadgeLine("Notification Listener", if (telemetry.isNotificationListenerEnabled) "GRANTED" else "OPTIONAL", telemetry.isNotificationListenerEnabled)
-                } else {
-                    StatusBadgeLine("Public Play Build", "COMPLIANT", true)
-                }
+                StatusBadgeLine("Intent Smart Automation", "PLAY-SAFE", true)
                 StatusBadgeLine("Modify System Settings", if (telemetry.canWriteSystemSettings) "GRANTED" else "OPTIONAL", telemetry.canWriteSystemSettings)
                 StatusBadgeLine("Do Not Disturb Policy", if (telemetry.isDndPolicyGranted) "GRANTED" else "OPTIONAL", telemetry.isDndPolicyGranted)
             }
@@ -511,24 +584,33 @@ fun DeviceControlSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AccessibilityAutomationSection(
+fun IntentAutomationSection(
     uiState: KhizrUiState,
-    onOpenAccessibilitySettings: () -> Unit,
-    onTogglePauseAccessibility: (Boolean) -> Unit,
-    onStopAccessibilityImmediately: () -> Unit,
     onRunCommand: (String) -> Unit
 ) {
-    val a11y = uiState.accessibilityState
     var commandDraft by rememberSaveable { mutableStateOf("KHIZR, YouTube kholo aur Naat search karo") }
 
+    val quickExamples = remember {
+        listOf(
+            "YouTube Search" to "KHIZR, YouTube kholo aur Naat search karo",
+            "Alarm 6:30 AM" to "Subah 6:30 AM ka alarm lagao",
+            "5 Min Timer" to "5 minute ka timer lagao",
+            "Calendar Event" to "Project review ka reminder calendar mein add karo",
+            "Spotify Music" to "Spotify par Coke Studio search karo",
+            "Maps Mosque" to "Maps par Faisal Mosque search karo",
+            "Play Store" to "Play Store par Telegram search karo",
+            "Save To-Do" to "To-do add karo Pay electricity bill",
+            "Email Draft" to "Email likho Assalam o Alaikum, please find today's update",
+            "SMS Draft" to "SMS likho Main 10 minute mein aa raha hoon",
+            "WhatsApp Draft" to "WhatsApp par Assalam-o-Alaikum message likho",
+            "Battery & Storage" to "Battery aur storage check karo"
+        )
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Phase 2 Optional Accessibility Service Card
-        KhizrGlassCard(
-            highlighted = a11y.isServiceConnected,
-            accentGold = a11y.isPausedByUser || a11y.isProtectedWindow,
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        KhizrGlassCard(highlighted = true, modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -541,104 +623,35 @@ fun AccessibilityAutomationSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.AccessibilityNew, contentDescription = null, tint = ElectricCyan)
+                        Icon(Icons.Rounded.Security, contentDescription = null, tint = PulseEmerald)
                         Text(
-                            text = "Screen Assistant (Phase 2)",
+                            text = "Intent-Based Smart Automation",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = FrostWhite
                         )
                     }
-                    val statusLabel = when {
-                        !a11y.isServiceConnected -> "OFF"
-                        a11y.isPausedByUser -> "PAUSED"
-                        a11y.isProtectedWindow -> "PROTECTED"
-                        else -> "ACTIVE"
-                    }
-                    val statusColor = when {
-                        !a11y.isServiceConnected -> TelemetrySlate
-                        a11y.isPausedByUser || a11y.isProtectedWindow -> BrightGold
-                        else -> PulseEmerald
-                    }
                     Surface(
-                        color = statusColor.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.6f)),
+                        color = PulseEmerald.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, PulseEmerald.copy(alpha = 0.6f)),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
-                            text = statusLabel,
+                            text = "PLAY-SAFE",
                             style = MaterialTheme.typography.labelSmall,
-                            color = statusColor,
+                            color = PulseEmerald,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
 
                 Text(
-                    text = "Why it is needed: Optional Accessibility permission lets KHIZR scroll supported apps, tap visible buttons, type search text, or read non-sensitive screen content ONLY when you ask. Password fields, lock screens, and credential screens are blocked automatically.",
+                    text = "Executes multi-step voice or text commands using official Android Intents (Alarms, Timers, Calendar, Spotify/Music, YouTube, Maps, Play Store, Email/SMS/WhatsApp/Dialer drafts) plus Notes/To-Do and live Hardware Telemetry — with zero Accessibility, SMS, or Notification Listener permissions.",
                     style = MaterialTheme.typography.bodySmall,
                     color = BrushedSilver
                 )
-
-                if (a11y.activePackage.isNotBlank()) {
-                    Text(
-                        text = "Current foreground window: ${a11y.activePackage}" +
-                            if (a11y.isProtectedWindow) " (Protected — automation paused)" else "",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (a11y.isProtectedWindow) BrightGold else IceCyan
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = onOpenAccessibilitySettings,
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("a11y_open_settings_button")
-                    ) {
-                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (a11y.isServiceConnected) "Android Settings" else "Enable in Settings")
-                    }
-
-                    if (a11y.isServiceConnected) {
-                        OutlinedButton(
-                            onClick = { onTogglePauseAccessibility(!a11y.isPausedByUser) },
-                            border = BorderStroke(1.dp, BrightGold),
-                            modifier = Modifier.testTag("a11y_pause_resume_button")
-                        ) {
-                            Icon(
-                                imageVector = if (a11y.isPausedByUser) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                                contentDescription = null,
-                                tint = BrightGold,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (a11y.isPausedByUser) "Resume" else "Pause", color = BrightGold)
-                        }
-                    }
-                }
-
-                if (a11y.isServiceConnected) {
-                    Button(
-                        onClick = onStopAccessibilityImmediately,
-                        colors = ButtonDefaults.buttonColors(containerColor = AlertCoral, contentColor = FrostWhite),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("a11y_immediate_stop_button")
-                    ) {
-                        Icon(Icons.Rounded.Cancel, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Stop & Deactivate Accessibility Service")
-                    }
-                }
             }
         }
 
-        // Phase 5 Multi-Step Automation Runner
         KhizrGlassCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
@@ -649,20 +662,42 @@ fun AccessibilityAutomationSection(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = BrightGold)
                     Text(
-                        text = "Multi-Step Assistant Automation (Phase 5)",
+                        text = "Multi-Step Command Runner",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = FrostWhite
                     )
                 }
-                Text(
-                    text = "Run multi-step commands in English, Roman Urdu, or Urdu. High-impact taps pause for your confirmation, and Stop halts execution immediately.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TelemetrySlate
-                )
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    quickExamples.forEach { (label, cmd) ->
+                        FilterChip(
+                            selected = commandDraft == cmd,
+                            onClick = { commandDraft = cmd },
+                            label = { Text(label, maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ElectricCyan,
+                                selectedLabelColor = ObsidianVoid,
+                                containerColor = DeepNavy.copy(alpha = 0.85f),
+                                labelColor = IceCyan
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = commandDraft == cmd,
+                                borderColor = CyanBorderSubtle,
+                                selectedBorderColor = ElectricCyan
+                            )
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = commandDraft,
                     onValueChange = { commandDraft = it },
-                    label = { Text("Assistant command") },
+                    label = { Text("Smart command (English / Roman Urdu / Urdu)") },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = ElectricCyan,
                         unfocusedBorderColor = CyanBorderSubtle,
@@ -673,6 +708,7 @@ fun AccessibilityAutomationSection(
                         .fillMaxWidth()
                         .testTag("automation_command_input")
                 )
+
                 Button(
                     onClick = { if (commandDraft.isNotBlank()) onRunCommand(commandDraft) },
                     enabled = commandDraft.isNotBlank() && !uiState.automationState.isRunning,
@@ -684,287 +720,6 @@ fun AccessibilityAutomationSection(
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Run Command")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun NotificationsManagerSection(
-    uiState: KhizrUiState,
-    onOpenNotificationSettings: () -> Unit,
-    onToggleAllowedPackage: (String, Boolean) -> Unit,
-    onSummarizeNotifications: () -> Unit,
-    onRequestReplyConfirmation: (KhizrNotificationItem, String) -> Unit
-) {
-    val allowedSet = uiState.preferences.allowedNotificationPackages
-    val isEnabled = uiState.deviceTelemetry.isNotificationListenerEnabled
-    var appFilter by rememberSaveable { mutableStateOf("") }
-    var replyTargetItem by remember { mutableStateOf<KhizrNotificationItem?>(null) }
-    var replyDraft by remember { mutableStateOf("") }
-    val timeFormatter = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()) }
-
-    if (replyTargetItem != null) {
-        val target = replyTargetItem!!
-        AlertDialog(
-            onDismissRequest = { replyTargetItem = null },
-            containerColor = DeepNavy,
-            titleContentColor = BrightGold,
-            textContentColor = BrushedSilver,
-            title = { Text("Draft Reply (${target.appName})") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Replying to: ${target.title}\nNext step will show a final confirmation before Android sends anything.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    OutlinedTextField(
-                        value = replyDraft,
-                        onValueChange = { replyDraft = it },
-                        placeholder = { Text("Type your reply…") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ElectricCyan,
-                            unfocusedBorderColor = CyanBorderSubtle,
-                            focusedTextColor = FrostWhite,
-                            unfocusedTextColor = FrostWhite
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val draft = replyDraft
-                        replyTargetItem = null
-                        replyDraft = ""
-                        onRequestReplyConfirmation(target, draft)
-                    },
-                    enabled = replyDraft.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid)
-                ) {
-                    Text("Review Reply")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { replyTargetItem = null }) {
-                    Text("Cancel", color = BrushedSilver)
-                }
-            }
-        )
-    }
-
-    val filteredApps = remember(uiState.installedApps, appFilter) {
-        val q = appFilter.trim()
-        val list = if (q.isEmpty()) uiState.installedApps
-        else uiState.installedApps.filter {
-            it.label.contains(q, ignoreCase = true) || it.packageName.contains(q, ignoreCase = true)
-        }
-        // Sort already-selected apps to the top for easy management
-        list.sortedWith(compareByDescending<com.example.smart.InstalledAppInfo> { it.packageName in allowedSet }
-            .thenBy { it.label.lowercase(Locale.ROOT) })
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Notification Listener Status Card
-        KhizrGlassCard(highlighted = isEnabled, modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = ElectricCyan)
-                        Text(
-                            text = "Notification Manager (Phase 3)",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = FrostWhite
-                        )
-                    }
-                    Surface(
-                        color = (if (isEnabled) PulseEmerald else BrightGold).copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, (if (isEnabled) PulseEmerald else BrightGold).copy(alpha = 0.6f)),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = if (isEnabled) "ENABLED" else "PERMISSION NEEDED",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isEnabled) PulseEmerald else BrightGold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                Text(
-                    text = "KHIZR reads notifications ONLY after you grant Notification Access AND select allowed apps below. Replies always require explicit confirmation.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = BrushedSilver
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onOpenNotificationSettings,
-                        border = BorderStroke(1.dp, CyanBorderSubtle),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("notif_open_settings_button")
-                    ) {
-                        Text(if (isEnabled) "Notification Settings" else "Grant Notification Access", color = IceCyan)
-                    }
-
-                    Button(
-                        onClick = onSummarizeNotifications,
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("notif_summarize_button")
-                    ) {
-                        Text("Summarize (${uiState.notifications.size})")
-                    }
-                }
-            }
-        }
-
-        // Active Filtered Notifications List
-        KhizrGlassCard(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Active Selected Notifications (${uiState.notifications.size})",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = FrostWhite
-                )
-                if (uiState.notifications.isEmpty()) {
-                    Text(
-                        text = if (!isEnabled) {
-                            "Enable Notification Access above and pick allowed apps below to view summaries here."
-                        } else if (allowedSet.isEmpty()) {
-                            "No apps selected yet. Check the apps below that you want KHIZR to monitor."
-                        } else {
-                            "No active notifications from your ${allowedSet.size} selected app(s)."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TelemetrySlate
-                    )
-                } else {
-                    uiState.notifications.forEach { item ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(DeepNavy.copy(alpha = 0.72f))
-                                .border(1.dp, CyanBorderSubtle, RoundedCornerShape(12.dp))
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "${item.appName} • ${item.title}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = BrightGold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = timeFormatter.format(Date(item.timestampMs)),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TelemetrySlate
-                                )
-                            }
-                            if (item.text.isNotBlank()) {
-                                Text(
-                                    text = item.text,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = FrostWhite
-                                )
-                            }
-                            if (item.canReply) {
-                                OutlinedButton(
-                                    onClick = {
-                                        replyDraft = ""
-                                        replyTargetItem = item
-                                    },
-                                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.6f))
-                                ) {
-                                    Icon(Icons.AutoMirrored.Rounded.Reply, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Reply (Needs Confirmation)", color = IceCyan, style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Allowed Apps Selector
-        KhizrGlassCard(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Allowed Notification Apps (${allowedSet.size} selected)",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = FrostWhite
-                )
-                OutlinedTextField(
-                    value = appFilter,
-                    onValueChange = { appFilter = it },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = ElectricCyan) },
-                    placeholder = { Text("Filter apps to allow/block…") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ElectricCyan,
-                        unfocusedBorderColor = CyanBorderSubtle,
-                        focusedTextColor = FrostWhite,
-                        unfocusedTextColor = FrostWhite
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                filteredApps.take(16).forEach { app ->
-                    val checked = app.packageName in allowedSet
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onToggleAllowedPackage(app.packageName, !checked) }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(app.label, style = MaterialTheme.typography.bodyMedium, color = FrostWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(app.packageName, style = MaterialTheme.typography.labelSmall, color = TelemetrySlate, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Checkbox(
-                            checked = checked,
-                            onCheckedChange = { isChecked -> onToggleAllowedPackage(app.packageName, isChecked) },
-                            colors = CheckboxDefaults.colors(checkedColor = ElectricCyan, uncheckedColor = BrushedSilver)
-                        )
-                    }
                 }
             }
         }

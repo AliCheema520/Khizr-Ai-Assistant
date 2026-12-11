@@ -78,11 +78,13 @@ import com.example.ui.components.KhizrAtmosphereBackground
 import com.example.ui.components.KhizrNavigationDrawerContent
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.AiToolsScreen
+import com.example.ui.screens.BuilderStudioScreen
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.IntegrationsScreen
 import com.example.ui.screens.ListeningScreen
+import com.example.ui.screens.NotesTodoScreen
 import com.example.ui.screens.PrivacySecurityScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SmartActionsScreen
@@ -137,8 +139,16 @@ private val primaryBottomNavItems = listOf(
     )
 )
 
+sealed interface KhizrLaunchPayload {
+    val id: Long
+    data class SharedText(override val id: Long, val text: String) : KhizrLaunchPayload
+    data class WidgetAction(override val id: Long, val action: String) : KhizrLaunchPayload
+}
+
 @Composable
 fun KhizrApp(
+    launchPayload: KhizrLaunchPayload? = null,
+    onConsumeLaunchPayload: () -> Unit = {},
     viewModel: KhizrViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -273,41 +283,21 @@ fun KhizrApp(
         }
     }
 
+    LaunchedEffect(launchPayload?.id) {
+        val payload = launchPayload ?: return@LaunchedEffect
+        when (payload) {
+            is KhizrLaunchPayload.SharedText -> viewModel.handleSharedIncomingText(payload.text)
+            is KhizrLaunchPayload.WidgetAction -> viewModel.handleWidgetLaunchAction(payload.action)
+        }
+        onConsumeLaunchPayload()
+    }
+
     val isFullScreenOverlay = uiState.currentDestination == KhizrDestination.SPLASH ||
         uiState.currentDestination == KhizrDestination.LISTENING
 
     if (uiState.currentDestination == KhizrDestination.SPLASH) {
         SplashScreen(onFinished = viewModel::completeSplash)
         return
-    }
-
-    uiState.pendingNotificationReply?.let { replyConfirm ->
-        AlertDialog(
-            onDismissRequest = viewModel::cancelNotificationReplyConfirmation,
-            containerColor = DeepNavy,
-            titleContentColor = BrightGold,
-            textContentColor = BrushedSilver,
-            title = { Text("Confirm Notification Reply") },
-            text = {
-                Text(
-                    "App: ${replyConfirm.appName}\nTo: ${replyConfirm.title}\nReply: \"${replyConfirm.replyText}\"\n\nKHIZR never sends replies silently. Send this reply now?"
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = viewModel::confirmAndSendNotificationReply,
-                    colors = ButtonDefaults.buttonColors(containerColor = PulseEmerald, contentColor = ObsidianVoid),
-                    modifier = Modifier.testTag("confirm_notification_reply_button")
-                ) {
-                    Text("Confirm & Send")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::cancelNotificationReplyConfirmation) {
-                    Text("Cancel", color = AlertCoral)
-                }
-            }
-        )
     }
 
     uiState.automationState.pendingConfirmationStep?.let { pendingStep ->
@@ -504,6 +494,16 @@ fun KhizrApp(
                                         onEditPhotoInChat = { instruction ->
                                             viewModel.editPickedPhoto(instruction, saveToChat = true)
                                         },
+                                        onAttachVisionPhotoUri = viewModel::attachVisionPhoto,
+                                        onAttachVideoUri = viewModel::attachVideoUri,
+                                        onAttachDocumentUri = viewModel::attachDocumentUri,
+                                        onClearAttachment = viewModel::clearAttachment,
+                                        onClearVisionPhoto = viewModel::clearVisionPhoto,
+                                        onAskAboutAttachedPhoto = { q -> viewModel.askAboutAttachedPhoto(q) },
+                                        onAnalyzeAttachment = { q -> viewModel.analyzePendingAttachment(q) },
+                                        onRunSharedTextAction = viewModel::runSharedTextAction,
+                                        onSaveSharedTextAsNote = viewModel::saveSharedTextAsNote,
+                                        onDismissSharedText = viewModel::dismissSharedIncomingText,
                                         onOpenVoiceAssistant = {
                                             viewModel.navigateTo(KhizrDestination.VOICE_ASSISTANT)
                                         },
@@ -541,6 +541,18 @@ fun KhizrApp(
                                         onPickPhotoUri = viewModel::loadPickedPhoto,
                                         onClearPickedPhoto = viewModel::clearPickedPhoto,
                                         onEditPickedPhoto = viewModel::editPickedPhoto,
+                                        onAskVisionPhoto = { question ->
+                                            viewModel.askAboutAttachedPhoto(question)
+                                            viewModel.navigateTo(KhizrDestination.AI_CHAT)
+                                        },
+                                        onAttachVideoAndOpenChat = { uri ->
+                                            viewModel.attachVideoUri(uri)
+                                            viewModel.navigateTo(KhizrDestination.AI_CHAT)
+                                        },
+                                        onAttachDocumentAndOpenChat = { uri ->
+                                            viewModel.attachDocumentUri(uri)
+                                            viewModel.navigateTo(KhizrDestination.AI_CHAT)
+                                        },
                                         onSpeakText = viewModel::speakMessage,
                                         onStopSpeaking = viewModel::stopSpeaking,
                                         onNavigate = { target -> viewModel.navigateTo(target) },
@@ -592,11 +604,6 @@ fun KhizrApp(
                                         onToggleDnd = { enable -> viewModel.setDoNotDisturb(context, enable) },
                                         onLaunchApp = { app -> viewModel.launchInstalledApp(context, app) },
                                         onOpenAppSettings = openAndroidAppSettings,
-                                        onTogglePauseAccessibility = viewModel::toggleAccessibilityPause,
-                                        onStopAccessibilityImmediately = { viewModel.stopAccessibilityImmediately(context) },
-                                        onToggleAllowedNotificationPackage = viewModel::toggleAllowedNotificationPackage,
-                                        onSummarizeNotifications = { viewModel.summarizeSelectedNotificationsInChat(context) },
-                                        onRequestNotificationReplyConfirmation = viewModel::requestNotificationReplyConfirmation,
                                         onRunAutomationCommand = { cmd -> viewModel.sendMessage(cmd) },
                                         onStopAutomation = viewModel::stopAutomationImmediately,
                                         onConfirmAutomationStep = viewModel::resolveAutomationConfirmation,
@@ -625,6 +632,16 @@ fun KhizrApp(
                                         onBack = { viewModel.navigateBack() }
                                     )
 
+                                    KhizrDestination.NOTES -> NotesTodoScreen(
+                                        uiState = uiState,
+                                        onAddNoteOrTodo = viewModel::addNoteOrTodo,
+                                        onToggleTodoDone = viewModel::toggleNoteDone,
+                                        onDeleteNote = viewModel::deleteNote,
+                                        onClearCompletedTodos = viewModel::clearCompletedTodos,
+                                        onSpeakText = viewModel::speakMessage,
+                                        onBack = { viewModel.navigateBack() }
+                                    )
+
                                     KhizrDestination.HISTORY -> HistoryScreen(
                                         uiState = uiState,
                                         onOpenSession = { id -> viewModel.openSession(id, navigateToChat = true) },
@@ -632,6 +649,23 @@ fun KhizrApp(
                                         onClearAll = viewModel::clearAllHistory,
                                         onStartChat = { viewModel.navigateTo(KhizrDestination.AI_CHAT) },
                                         onBackToVoice = { viewModel.navigateBack() }
+                                    )
+
+                                    KhizrDestination.BUILDER_STUDIO -> BuilderStudioScreen(
+                                        uiState = uiState,
+                                        onSelectTarget = viewModel::selectBuilderTarget,
+                                        onPromptChange = viewModel::updateBuilderPrompt,
+                                        onGenerate = viewModel::generateBuilderProject,
+                                        onStopGenerating = viewModel::stopBuilderGeneration,
+                                        onClearProject = viewModel::clearBuilderProject,
+                                        onSaveToNotes = {
+                                            viewModel.saveBuilderProjectToNotes {
+                                                coroutineScope.launch {
+                                                    snackbarHostState.showSnackbar("Saved project code to Notes")
+                                                }
+                                            }
+                                        },
+                                        onBack = { viewModel.navigateBack() }
                                     )
                                 }
                             }

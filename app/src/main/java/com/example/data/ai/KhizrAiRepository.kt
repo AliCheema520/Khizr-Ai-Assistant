@@ -1,14 +1,15 @@
 package com.example.data.ai
 
+import android.graphics.Bitmap
 import android.util.Log
 import com.example.core.KhizrLatencyTracker
 import com.example.core.LatencyStage
 import com.example.data.local.ChatMessageEntity
+import com.example.model.BuilderTargetType
 import com.example.model.LanguageMode
 import com.example.model.ResponseStyle
 import com.example.smart.AutomationActionType
 import com.example.smart.AutomationStep
-import com.example.smart.KhizrNotificationItem
 import com.google.firebase.Firebase
 import com.google.firebase.ai.Chat
 import com.google.firebase.ai.GenerativeModel
@@ -201,19 +202,19 @@ class KhizrAiRepository {
         Schema.obj(
             properties = mapOf(
                 "shouldAutomate" to Schema.boolean(
-                    description = "True ONLY if the user wants KHIZR to perform Android device, app, screen, or notification actions."
+                    description = "True ONLY if the user wants KHIZR to perform Android app/search Intents or supported hardware/settings actions."
                 ),
                 "steps" to Schema.array(
                     items = Schema.obj(
                         properties = mapOf(
                             "type" to Schema.string(
-                                description = "One of: OPEN_APP, SEARCH_IN_APP, SCROLL_DOWN, SCROLL_UP, CLICK_TARGET, NAVIGATE_BACK, NAVIGATE_HOME, NAVIGATE_RECENTS, READ_SCREEN, READ_NOTIFICATIONS, SET_VOLUME, SET_BRIGHTNESS, SET_DND, SET_TORCH, OPEN_WIFI_PANEL, OPEN_BLUETOOTH_SETTINGS."
+                                description = "One of: OPEN_APP, SEARCH_YOUTUBE, SEARCH_MAPS, SEARCH_WEB, SEARCH_PLAY_STORE, SEARCH_MUSIC, COMPOSE_WHATSAPP, COMPOSE_EMAIL, COMPOSE_SMS, DIAL_NUMBER_DRAFT, SET_ALARM, SET_TIMER, ADD_CALENDAR_EVENT, SAVE_NOTE, SAVE_TODO, CHECK_DEVICE_STATUS, SET_VOLUME, SET_BRIGHTNESS, SET_DND, SET_TORCH, OPEN_WIFI_PANEL, OPEN_BLUETOOTH_SETTINGS."
                             ),
                             "argument" to Schema.string(
-                                description = "App name, search text, or clickable label; empty string if not needed."
+                                description = "App name, search query, draft message ('recipient|subject|body' for email or 'phone|body' for SMS), phone number, alarm/timer label, note/todo text, or event title."
                             ),
                             "numericArg" to Schema.integer(
-                                description = "0-100 percentage for volume or brightness; 0 otherwise."
+                                description = "0-100 percentage for volume/brightness, HH*100+MM (e.g. 630 for 06:30, 1930 for 19:30) for SET_ALARM, duration in seconds for SET_TIMER; 0 otherwise."
                             ),
                             "boolArg" to Schema.boolean(
                                 description = "True/false for SET_TORCH or SET_DND; false otherwise."
@@ -239,6 +240,27 @@ class KhizrAiRepository {
             },
             requestOptions = RequestOptions(timeoutInMillis = 10_000L)
         )
+    }
+
+    private fun createBuilderModel(modelName: String, level: ThinkingLevel) =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                temperature = 0.35f
+                maxOutputTokens = 8192
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
+            requestOptions = RequestOptions(timeoutInMillis = 55_000L)
+        )
+
+    private val primaryBuilderModel by lazy {
+        createBuilderModel(PRIMARY_CHAT_MODEL, ThinkingLevel.LOW)
+    }
+
+    private val fallbackBuilderModel by lazy {
+        createBuilderModel(FALLBACK_CHAT_MODEL, ThinkingLevel.MINIMAL)
     }
 
     // Active Chat session cache so sequential turns in the same conversation reuse the live Chat object
@@ -439,6 +461,264 @@ class KhizrAiRepository {
         finalReply
     }
 
+    /**
+     * Streaming multimodal Photo / Document Vision Q&A using `gemini-4-hydrogen`
+     * with automatic split-timeout failover to `gemini-3.5-flash-lite`.
+     */
+    suspend fun analyzeImageWithGemini(
+        bitmap: Bitmap,
+        question: String,
+        languageMode: LanguageMode,
+        responseStyle: ResponseStyle = ResponseStyle.GENERAL,
+        onPartialUpdate: (String) -> Unit
+    ): String {
+        val cleanQuestion = question.trim().ifBlank {
+            "Analyze this image or document carefully and explain its key details."
+        }
+        val formattedPrompt = buildPromptWithLanguageDirective(cleanQuestion, languageMode, responseStyle)
+        val visionContent = content {
+            image(bitmap)
+            text(formattedPrompt)
+        }
+        return streamMultimodalContent(
+            payload = visionContent,
+            onPartialUpdate = onPartialUpdate
+        )
+    }
+
+    /**
+     * Streaming multimodal Video Q&A & scene/audio analysis via Firebase AI Logic (`gemini-4-hydrogen`
+     * with automatic split-timeout failover to `gemini-3.5-flash-lite`).
+     */
+    suspend fun analyzeVideoWithGemini(
+        videoBytes: ByteArray,
+        mimeType: String,
+        fileName: String,
+        question: String,
+        languageMode: LanguageMode,
+        responseStyle: ResponseStyle = ResponseStyle.GENERAL,
+        onPartialUpdate: (String) -> Unit
+    ): String {
+        val cleanQuestion = question.trim().ifBlank {
+            "Analyze this video ($fileName) carefully: summarize what happens, spoken dialogue or key visuals, and important takeaways."
+        }
+        val formattedPrompt = buildPromptWithLanguageDirective(
+            "Attached video filename: $fileName\nUser request: $cleanQuestion",
+            languageMode,
+            responseStyle
+        )
+        val videoContent = content {
+            inlineData(videoBytes, mimeType.ifBlank { "video/mp4" })
+            text(formattedPrompt)
+        }
+        return streamMultimodalContent(
+            payload = videoContent,
+            primaryTimeoutMs = 45_000L,
+            fallbackTimeoutMs = 45_000L,
+            onPartialUpdate = onPartialUpdate
+        )
+    }
+
+    /**
+     * Streaming Document Q&A & analysis for PDF (`inlineData`) or plain text/CSV/JSON/Markdown documents.
+     */
+    suspend fun analyzeDocumentWithGemini(
+        fileName: String,
+        mimeType: String,
+        pdfBytes: ByteArray?,
+        extractedText: String?,
+        question: String,
+        languageMode: LanguageMode,
+        responseStyle: ResponseStyle = ResponseStyle.GENERAL,
+        onPartialUpdate: (String) -> Unit
+    ): String {
+        val cleanQuestion = question.trim().ifBlank {
+            "Read and analyze the document \"$fileName\" carefully, then provide a clear structured summary and key points."
+        }
+        val formattedPrompt = buildPromptWithLanguageDirective(cleanQuestion, languageMode, responseStyle)
+        val docContent = content {
+            if (pdfBytes != null) {
+                inlineData(pdfBytes, mimeType.ifBlank { "application/pdf" })
+                text("Attached PDF document: $fileName\n$formattedPrompt")
+            } else {
+                val safeText = extractedText.orEmpty().ifBlank { "(Document appears empty)" }
+                text(
+                    """
+                    Attached document: $fileName ($mimeType)
+                    --- DOCUMENT CONTENT START ---
+                    $safeText
+                    --- DOCUMENT CONTENT END ---
+
+                    $formattedPrompt
+                    """.trimIndent()
+                )
+            }
+        }
+        return streamMultimodalContent(
+            payload = docContent,
+            primaryTimeoutMs = 35_000L,
+            fallbackTimeoutMs = 40_000L,
+            onPartialUpdate = onPartialUpdate
+        )
+    }
+
+    /**
+     * Generates complete Website HTML/CSS/JS, Playable HTML5 Canvas Games, or Kotlin + Jetpack Compose Android screens.
+     */
+    suspend fun generateBuilderProject(
+        targetType: BuilderTargetType,
+        prompt: String,
+        languageMode: LanguageMode,
+        onPartialUpdate: (String) -> Unit
+    ): String = withContext(Dispatchers.IO) {
+        val cleanPrompt = prompt.trim()
+        require(cleanPrompt.isNotEmpty()) { "Please describe what you want KHIZR Builder Studio to create." }
+
+        val systemSpec = when (targetType) {
+            BuilderTargetType.WEBSITE -> """
+                Generate a COMPLETE, production-polished, self-contained single-file HTML5 website (`<!DOCTYPE html><html>...</html>`).
+                Requirements:
+                - Include responsive mobile-first CSS (`<meta name="viewport" content="width=device-width, initial-scale=1.0">`) inside `<style>` and interactive vanilla JavaScript inside `<script>`.
+                - Make it visually striking, accessible, and 100% functional offline without external CDN JS/CSS dependencies.
+                - If any visible UI copy fits the prompt's language (${languageMode.displayName}), honor it cleanly.
+                - Output ONLY raw HTML starting with `<!DOCTYPE html>` and ending with `</html>` (no explanations before or after).
+            """.trimIndent()
+
+            BuilderTargetType.GAME -> """
+                Generate a COMPLETE, immediately playable, single-file HTML5 Canvas/DOM mini-game (`<!DOCTYPE html><html>...</html>`).
+                Requirements:
+                - Include `<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">` inside `<style>` sized cleanly to fit inside a mobile portrait WebView (`100vw` x `100vh`) without awkward scrolling.
+                - Support BOTH touch/pointer tap/drag controls AND mouse/keyboard controls cleanly.
+                - Include a crisp Start/Play HUD, live Score display, sound-free smooth animation loop (`requestAnimationFrame`), and instant Play Again / Restart button.
+                - Zero external assets or CDN dependencies — draw graphics cleanly with Canvas 2D / SVG / CSS.
+                - Output ONLY raw HTML starting with `<!DOCTYPE html>` and ending with `</html>` (no prose before or after).
+            """.trimIndent()
+
+            BuilderTargetType.ANDROID_APP -> """
+                Generate a COMPLETE, idiomatic Android Jetpack Compose (Material 3) Kotlin source file for the requested app feature.
+                Requirements:
+                - Use Material 3 (`androidx.compose.material3.*`), `remember`/`mutableStateOf` or `ViewModel` state patterns, `Modifier.fillMaxSize()`, and clean accessibility `contentDescription`.
+                - Include package declaration (`package com.example.generated`), necessary imports, and well-structured `@Composable` functions.
+                - Never use XML layouts or deprecated APIs.
+                - Output ONLY clean Kotlin source code ready to copy into Android Studio (no extra markdown prose outside the code).
+            """.trimIndent()
+        }
+
+        val fullPrompt = content {
+            text(
+                """
+                $systemSpec
+
+                User specification:
+                $cleanPrompt
+                """.trimIndent()
+            )
+        }
+
+        val accumulated = StringBuilder()
+
+        suspend fun streamFrom(model: GenerativeModel, timeoutMs: Long) {
+            withTimeout(timeoutMs) {
+                model.generateContentStream(fullPrompt).collect { chunk ->
+                    val delta = chunk.text.orEmpty()
+                    if (delta.isNotEmpty()) {
+                        accumulated.append(delta)
+                        onPartialUpdate(KhizrMediaDocumentHelper.stripMarkdownCodeFences(accumulated.toString()))
+                    }
+                }
+            }
+        }
+
+        var primaryFailure: Exception? = null
+        var shouldFailOver = false
+        try {
+            streamFrom(primaryBuilderModel, 45_000L)
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            if (accumulated.isNotEmpty()) {
+                return@withContext KhizrMediaDocumentHelper.stripMarkdownCodeFences(accumulated.toString())
+            }
+            primaryFailure = e
+            shouldFailOver = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (accumulated.isNotEmpty()) {
+                return@withContext KhizrMediaDocumentHelper.stripMarkdownCodeFences(accumulated.toString())
+            }
+            if (!isTransientAiFailure(e)) throw e
+            primaryFailure = e
+            shouldFailOver = true
+        }
+
+        if (shouldFailOver) {
+            try {
+                streamFrom(fallbackBuilderModel, 50_000L)
+            } catch (e: TimeoutCancellationException) {
+                throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (fallbackEx: Exception) {
+                throw primaryFailure ?: fallbackEx
+            }
+        }
+
+        KhizrMediaDocumentHelper.stripMarkdownCodeFences(accumulated.toString())
+    }
+
+    private suspend fun streamMultimodalContent(
+        payload: Content,
+        primaryTimeoutMs: Long = PRIMARY_TIMEOUT_MS,
+        fallbackTimeoutMs: Long = FALLBACK_TIMEOUT_MS,
+        onPartialUpdate: (String) -> Unit
+    ): String = withContext(Dispatchers.IO) {
+        val accumulated = StringBuilder()
+
+        suspend fun streamVision(model: GenerativeModel, timeoutMs: Long) {
+            withTimeout(timeoutMs) {
+                model.generateContentStream(payload).collect { chunk ->
+                    val delta = chunk.text.orEmpty()
+                    if (delta.isNotEmpty()) {
+                        accumulated.append(delta)
+                        onPartialUpdate(accumulated.toString())
+                    }
+                }
+            }
+        }
+
+        var primaryFailure: Exception? = null
+        var shouldFailOver = false
+        try {
+            streamVision(primaryModel, primaryTimeoutMs)
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            if (accumulated.isNotEmpty()) return@withContext accumulated.toString().trim()
+            primaryFailure = e
+            shouldFailOver = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (accumulated.isNotEmpty()) return@withContext accumulated.toString().trim()
+            if (!isTransientAiFailure(e)) throw e
+            primaryFailure = e
+            shouldFailOver = true
+        }
+
+        if (shouldFailOver) {
+            try {
+                streamVision(fastFallbackModel, fallbackTimeoutMs)
+            } catch (e: TimeoutCancellationException) {
+                throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (fallbackEx: Exception) {
+                throw primaryFailure ?: fallbackEx
+            }
+        }
+
+        accumulated.toString().trim()
+    }
+
     suspend fun transcribeAudio(
         wavBytes: ByteArray,
         languageMode: LanguageMode
@@ -525,22 +805,18 @@ class KhizrAiRepository {
     }
 
     /**
-     * Phase 5: Plans multi-step Android assistant actions via Gemini structured JSON output.
-     * Gemini produces data-only steps; KhizrAutomationEngine enforces permissions and user confirmation.
+     * Plans Play-safe Intent & device automation steps via Gemini structured JSON output.
+     * Gemini produces data-only steps; KhizrAutomationEngine launches official Intents & enforces user confirmation.
      */
     suspend fun planAutomationSteps(
         userPrompt: String,
-        installedAppNames: List<String>,
-        allowPersonalDeviceAccess: Boolean = true
+        installedAppNames: List<String>
     ): List<AutomationStep>? = withContext(Dispatchers.IO) {
         val sampleApps = installedAppNames.take(50).joinToString(", ")
-        val allowedStepNames = if (allowPersonalDeviceAccess) {
-            "OPEN_APP, SEARCH_IN_APP, SCROLL_DOWN, SCROLL_UP, CLICK_TARGET, NAVIGATE_BACK, NAVIGATE_HOME, NAVIGATE_RECENTS, READ_SCREEN, READ_NOTIFICATIONS, SET_VOLUME, SET_BRIGHTNESS, SET_DND, SET_TORCH, OPEN_WIFI_PANEL, OPEN_BLUETOOTH_SETTINGS"
-        } else {
-            "OPEN_APP, SET_VOLUME, SET_BRIGHTNESS, SET_DND, SET_TORCH, OPEN_WIFI_PANEL, OPEN_BLUETOOTH_SETTINGS"
-        }
+        val allowedStepNames =
+            "OPEN_APP, SEARCH_YOUTUBE, SEARCH_MAPS, SEARCH_WEB, SEARCH_PLAY_STORE, SEARCH_MUSIC, COMPOSE_WHATSAPP, COMPOSE_EMAIL, COMPOSE_SMS, DIAL_NUMBER_DRAFT, SET_ALARM, SET_TIMER, ADD_CALENDAR_EVENT, SAVE_NOTE, SAVE_TODO, CHECK_DEVICE_STATUS, SET_VOLUME, SET_BRIGHTNESS, SET_DND, SET_TORCH, OPEN_WIFI_PANEL, OPEN_BLUETOOTH_SETTINGS"
         val plannerPrompt = """
-            Convert the user's command (English, Roman Urdu, or Urdu) into sequential Android assistant steps ONLY if they are asking to control apps or device settings.
+            Convert the user's command (English, Roman Urdu, or Urdu) into sequential Android Intent or device-control steps ONLY if they are asking to open apps, search YouTube/Maps/Play Store/Music/Web, draft a WhatsApp/Email/SMS/dialer intent, set an alarm or timer, add a calendar event, save a local note/to-do, check battery/storage/network status, or change volume/brightness/flashlight/DND/panels.
             Installed apps: [$sampleApps]
             Allowed step types: $allowedStepNames.
             User message: "$userPrompt"
@@ -554,13 +830,10 @@ class KhizrAiRepository {
         }.getOrNull()?.trim().orEmpty()
 
         if (rawJson.isEmpty()) return@withContext null
-        parseStructuredAutomationJson(rawJson, allowPersonalDeviceAccess = allowPersonalDeviceAccess)
+        parseStructuredAutomationJson(rawJson)
     }
 
-    internal fun parseStructuredAutomationJson(
-        rawJson: String,
-        allowPersonalDeviceAccess: Boolean = true
-    ): List<AutomationStep>? {
+    internal fun parseStructuredAutomationJson(rawJson: String): List<AutomationStep>? {
         val cleaned = rawJson
             .trim()
             .removePrefix("```json")
@@ -613,17 +886,11 @@ class KhizrAiRepository {
             }
         }
 
-        val sensitiveWords = listOf("send", "pay", "delete", "confirm", "submit", "buy", "transfer")
         val parsedSteps = mutableListOf<AutomationStep>()
         for ((idx, chunk) in objectChunks.take(6).withIndex()) {
             val fields = parseFlatJsonObject(chunk) ?: continue
             val typeStr = fields["type"]?.trim()?.uppercase().orEmpty()
             val actionType = runCatching { AutomationActionType.valueOf(typeStr) }.getOrNull() ?: continue
-            if (!allowPersonalDeviceAccess &&
-                com.example.smart.KhizrAppCommandEngine.isRestrictedPersonalAccessAction(actionType)
-            ) {
-                continue
-            }
             val arg = fields["argument"]?.trim().orEmpty()
             val num = fields["numericArg"]?.trim()?.toIntOrNull()
             val boolVal = fields["boolArg"]?.trim()?.lowercase()?.let {
@@ -635,15 +902,24 @@ class KhizrAiRepository {
             }
             val desc = when (actionType) {
                 AutomationActionType.OPEN_APP -> "Open ${arg.ifBlank { "app" }}"
-                AutomationActionType.SEARCH_IN_APP -> "Search \"$arg\" in app"
-                AutomationActionType.SCROLL_DOWN -> "Scroll down"
-                AutomationActionType.SCROLL_UP -> "Scroll up"
-                AutomationActionType.CLICK_TARGET -> "Tap \"${arg.ifBlank { "item" }}\""
-                AutomationActionType.NAVIGATE_BACK -> "Navigate back"
-                AutomationActionType.NAVIGATE_HOME -> "Go Home"
-                AutomationActionType.NAVIGATE_RECENTS -> "Open Recent Apps"
-                AutomationActionType.READ_SCREEN -> "Read visible screen content"
-                AutomationActionType.READ_NOTIFICATIONS -> "Summarize selected notifications"
+                AutomationActionType.SEARCH_YOUTUBE -> "Search YouTube for \"$arg\""
+                AutomationActionType.SEARCH_MAPS -> "Search Maps for \"$arg\""
+                AutomationActionType.SEARCH_WEB -> "Search Web for \"$arg\""
+                AutomationActionType.SEARCH_PLAY_STORE -> "Search Play Store for \"$arg\""
+                AutomationActionType.SEARCH_MUSIC -> "Search Spotify / Music for \"$arg\""
+                AutomationActionType.COMPOSE_WHATSAPP -> "Prepare WhatsApp draft: \"$arg\""
+                AutomationActionType.COMPOSE_EMAIL -> "Prepare Email draft: \"$arg\""
+                AutomationActionType.COMPOSE_SMS -> "Prepare SMS draft: \"$arg\""
+                AutomationActionType.DIAL_NUMBER_DRAFT -> "Open Dialer for $arg"
+                AutomationActionType.SET_ALARM -> {
+                    val encoded = num ?: 700
+                    String.format(java.util.Locale.US, "Set alarm for %02d:%02d", (encoded / 100).coerceIn(0, 23), (encoded % 100).coerceIn(0, 59))
+                }
+                AutomationActionType.SET_TIMER -> "Start ${num ?: 300}s timer"
+                AutomationActionType.ADD_CALENDAR_EVENT -> "Add Calendar reminder: \"$arg\""
+                AutomationActionType.SAVE_NOTE -> "Save note: \"$arg\""
+                AutomationActionType.SAVE_TODO -> "Add to To-Do list: \"$arg\""
+                AutomationActionType.CHECK_DEVICE_STATUS -> "Check live battery, storage & network status"
                 AutomationActionType.SET_VOLUME -> "Set media volume to ${num ?: 50}%"
                 AutomationActionType.SET_BRIGHTNESS -> "Set brightness to ${num ?: 50}%"
                 AutomationActionType.SET_DND -> if (boolVal == true) "Enable Do Not Disturb" else "Disable Do Not Disturb"
@@ -651,8 +927,10 @@ class KhizrAiRepository {
                 AutomationActionType.OPEN_WIFI_PANEL -> "Open Wi-Fi Quick Panel"
                 AutomationActionType.OPEN_BLUETOOTH_SETTINGS -> "Open Bluetooth Settings"
             }
-            val needsConfirm = actionType == AutomationActionType.CLICK_TARGET &&
-                sensitiveWords.any { arg.lowercase().contains(it) }
+            val needsConfirm = actionType == AutomationActionType.COMPOSE_WHATSAPP ||
+                actionType == AutomationActionType.COMPOSE_EMAIL ||
+                actionType == AutomationActionType.COMPOSE_SMS ||
+                actionType == AutomationActionType.DIAL_NUMBER_DRAFT
 
             parsedSteps.add(
                 AutomationStep(
@@ -667,45 +945,6 @@ class KhizrAiRepository {
             )
         }
         return parsedSteps.takeIf { it.isNotEmpty() }
-    }
-
-    suspend fun summarizeNotifications(
-        items: List<KhizrNotificationItem>,
-        languageMode: LanguageMode
-    ): String = withContext(Dispatchers.IO) {
-        if (items.isEmpty()) return@withContext ""
-        val digest = items.take(15).joinToString("\n") { n ->
-            "- [${n.appName}] ${n.title}: ${n.text}"
-        }
-        val prompt = buildPromptWithLanguageDirective(
-            userPrompt = "Summarize these user-permitted Android notifications concisely with priority items first. Never invent notifications or actions.\n$digest",
-            languageMode = languageMode
-        )
-        runCatching {
-            withTimeout(15_000L) {
-                fastFallbackModel.generateContent(prompt).text.orEmpty().trim()
-            }
-        }.getOrElse {
-            "Active notifications (${items.size}):\n$digest"
-        }
-    }
-
-    suspend fun summarizeScreenContent(
-        screenContent: String,
-        userRequest: String,
-        languageMode: LanguageMode
-    ): String = withContext(Dispatchers.IO) {
-        val prompt = buildPromptWithLanguageDirective(
-            userPrompt = "The user explicitly asked to read or summarize their visible non-sensitive Android screen.\nUser request: \"$userRequest\"\nVisible text:\n$screenContent\nProvide a clear, concise spoken summary.",
-            languageMode = languageMode
-        )
-        runCatching {
-            withTimeout(15_000L) {
-                fastFallbackModel.generateContent(prompt).text.orEmpty().trim()
-            }
-        }.getOrElse {
-            screenContent
-        }
     }
 
     internal fun parseTranscriptionJson(rawJson: String): AudioTranscriptionResult {

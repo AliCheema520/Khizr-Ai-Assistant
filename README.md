@@ -1,16 +1,15 @@
 # KHIZR Android Assistant — Dual-Variant Build & Release Guide
 
-KHIZR uses a single Kotlin/Jetpack Compose codebase with two distinct build configurations so personal assistant capabilities stay intact for the owner while public Play Store builds follow Google Play policies.
+KHIZR uses a single Kotlin/Jetpack Compose codebase with two distinct build configurations so local owner builds retain existing ID/storage compatibility while public Play Store releases use a separate Play-signed bundle. Both variants use **Play-safe Intent-Based Smart Automation** with zero `AccessibilityService` or `NotificationListenerService` declarations so sideloaded Debug APKs and Play Store Release bundles do not trigger high-risk sensitive-service Play Protect blocks.
 
 ## 1. Build Variants
 
-| Property | Personal Full (`debug`) | Google Play Public (`release`) |
+| Property | Personal Build (`debug`) | Google Play Public (`release`) |
 | --- | --- | --- |
 | Application ID | `com.aistudio.khizr.kzrmqx` | `com.aistudio.khizr.kzrmqx.play` |
-| `BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS` | `true` | `false` |
-| Accessibility Service (`Phase 2`) | Included (`src/debug/`) | Excluded |
-| Notification Listener (`Phase 3`) | Included (`src/debug/`) | Excluded |
-| App Discovery (`Phase 1`), Device Controls (`Phase 4`), Voice, Wake Word, Gemini AI | Included | Included |
+| `AccessibilityService` & `NotificationListenerService` | Removed (Play Protect sideload-safe) | Removed (Play Store policy-safe) |
+| Intent-Based Smart Automation (YouTube, Maps, Play Store, Web, WhatsApp/Dialer drafts) | Included | Included |
+| App Discovery (`<queries>`), Device Controls (Volume, Brightness, Torch, DND, Panels), Voice, Wake Word, Gemini AI | Included | Included |
 | Location (`ACCESS_COARSE_LOCATION`) | Optional (manual Maps search works without it) | Optional (manual Maps search works without it) |
 | Firebase App Check | `DebugAppCheckProviderFactory` | `PlayIntegrityAppCheckProviderFactory` |
 | Firebase Config | `app/google-services.json` | `app/src/release/google-services.json` (from CI secret) |

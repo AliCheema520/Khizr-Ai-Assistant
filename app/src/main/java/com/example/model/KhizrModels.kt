@@ -21,8 +21,61 @@ enum class KhizrDestination(val route: String) {
     INTEGRATIONS("integrations"),
     PRIVACY_SECURITY("privacy_security"),
     ABOUT("about"),
-    HISTORY("history")
+    HISTORY("history"),
+    NOTES("notes"),
+    BUILDER_STUDIO("builder_studio")
 }
+
+enum class BuilderTargetType(
+    val code: String,
+    val displayName: String,
+    val badge: String,
+    val subtitle: String,
+    val supportsLivePreview: Boolean
+) {
+    WEBSITE(
+        code = "WEBSITE",
+        displayName = "Website",
+        badge = "HTML • CSS • JS",
+        subtitle = "Responsive single-file web app with live interactive preview",
+        supportsLivePreview = true
+    ),
+    GAME(
+        code = "GAME",
+        displayName = "HTML5 Game",
+        badge = "PLAYABLE CANVAS",
+        subtitle = "Touch-friendly browser mini-game playable right inside KHIZR",
+        supportsLivePreview = true
+    ),
+    ANDROID_APP(
+        code = "ANDROID_APP",
+        displayName = "Android App",
+        badge = "KOTLIN • COMPOSE",
+        subtitle = "Clean Kotlin + Jetpack Compose source code to copy & share",
+        supportsLivePreview = false
+    );
+
+    companion object {
+        fun fromCode(code: String?): BuilderTargetType {
+            return entries.firstOrNull { it.code == code } ?: WEBSITE
+        }
+    }
+}
+
+data class BuilderStudioState(
+    val targetType: BuilderTargetType = BuilderTargetType.WEBSITE,
+    val prompt: String = "",
+    val isGenerating: Boolean = false,
+    val generatedTitle: String = "",
+    val generatedCode: String = "",
+    val error: String? = null
+)
+
+data class BuilderStarterTemplate(
+    val targetType: BuilderTargetType,
+    val label: String,
+    val prompt: String
+)
 
 enum class ResponseStyle(
     val code: String,
@@ -326,15 +379,15 @@ object KhizrDefaults {
         ),
         SystemModuleInfo(
             id = "smart_intents",
-            title = "Android Assistant Control Suite (Phases 1–5)",
-            subtitle = "Mobile App Manager, optional Accessibility Screen Helper, selected-app Notification Summarizer, Device Controls (Volume/Brightness/Torch/DND/Panels), and multi-step Automation Engine.",
+            title = "Intent-Based Smart Automation & Device Control",
+            subtitle = "Mobile App Manager (<queries>), Alarm/Timer/Calendar Intents, YouTube/Maps/Play/Spotify/Web search, Email/SMS/WhatsApp/Dialer drafts, and Hardware/Battery/Storage controls — zero Accessibility or Notification Listener permissions.",
             state = IntegrationState.ON_DEVICE,
-            badgeLabel = "MOBILE CONTROL"
+            badgeLabel = "PLAY-SAFE"
         ),
         SystemModuleInfo(
             id = "local_history",
-            title = "Conversation Archive",
-            subtitle = "Persisted locally using Room SQLite database (non-destructive v2 migration) with instant search and session resume.",
+            title = "Conversation Archive, Notes & To-Do",
+            subtitle = "Persisted locally using Room SQLite database (non-destructive v3 migration) with instant search, session resume, and voice-saved Notes & To-Do items.",
             state = IntegrationState.ON_DEVICE,
             badgeLabel = "LOCAL DB"
         ),
@@ -344,6 +397,49 @@ object KhizrDefaults {
             subtitle = "Dedicated Video Generation/Editing and live Weather API feeds require external provider keys or backend endpoints (never simulated).",
             state = IntegrationState.READY_FOR_API,
             badgeLabel = "NEEDS API"
+        )
+    )
+
+    val builderTemplates = listOf(
+        BuilderStarterTemplate(
+            targetType = BuilderTargetType.WEBSITE,
+            label = "Portfolio Website",
+            prompt = "Build a sleek dark-navy & gold personal portfolio website for a software creator with hero section, skills grid, interactive project filter, and contact form."
+        ),
+        BuilderStarterTemplate(
+            targetType = BuilderTargetType.WEBSITE,
+            label = "To-Do Web App",
+            prompt = "Create an interactive single-page To-Do & Daily Planner web app with categories, completion toggle, progress bar, and localStorage saving."
+        ),
+        BuilderStarterTemplate(
+            targetType = BuilderTargetType.WEBSITE,
+            label = "Calculator App",
+            prompt = "Create a modern scientific & dark-glass calculator web app with history tape and clean touch buttons."
+        ),
+        BuilderStarterTemplate(
+            targetType = BuilderTargetType.GAME,
+            label = "Neon Space Dodge",
+            prompt = "Build a touch-playable HTML5 Canvas neon space dodge arcade game where you swipe/drag a ship to dodge falling meteors, collect stars, track high score, and restart cleanly."
+        ),
+        BuilderStarterTemplate(
+            targetType = BuilderTargetType.GAME,
+            label = "Tic-Tac-Toe AI",
+            prompt = "Build a neon Tic-Tac-Toe game with glowing X/O animations, smart AI opponent, score counter, and one-tap Play Again."
+        ),
+        BuilderStarterTemplate(
+            targetType = BuilderTargetType.GAME,
+            label = "Memory Match Cards",
+            prompt = "Build a colorful touch-friendly Memory Card Match HTML5 game with flip animations, move counter, timer, and victory celebration."
+        ),
+        BuilderStarterTemplate(
+            targetType = BuilderTargetType.ANDROID_APP,
+            label = "Compose Expense Tracker",
+            prompt = "Write a clean single-file Jetpack Compose Material 3 Expense Tracker screen with category chips, add expense dialog, and total balance card."
+        ),
+        BuilderStarterTemplate(
+            targetType = BuilderTargetType.ANDROID_APP,
+            label = "Compose Pomodoro Timer",
+            prompt = "Write a clean Jetpack Compose Material 3 Pomodoro Focus Timer screen with circular progress ring, Start/Pause/Reset controls, and session counter."
         )
     )
 }

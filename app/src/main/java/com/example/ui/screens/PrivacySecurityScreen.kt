@@ -294,8 +294,8 @@ fun PrivacySecurityScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val variantLabel = if (BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS) {
-                            "Personal Full (Debug)"
+                        val variantLabel = if (BuildConfig.DEBUG) {
+                            "Personal Build (Debug)"
                         } else {
                             "Google Play Public (Release)"
                         }
@@ -310,7 +310,7 @@ fun PrivacySecurityScreen(
                             color = FrostWhite
                         )
                         Text(
-                            text = "Edition: $variantLabel\nApp ID: ${BuildConfig.APPLICATION_ID}\nApp Check: $appCheckLabel\nCloud Backup: Disabled (local Room & DataStore stay on-device)",
+                            text = "Edition: $variantLabel\nApp ID: ${BuildConfig.APPLICATION_ID}\nApp Check: $appCheckLabel\nAutomation: Intent-Based (No Accessibility/Notification Access)\nCloud Backup: Disabled (local Room & DataStore stay on-device)",
                             style = MaterialTheme.typography.bodySmall,
                             color = IceCyan
                         )

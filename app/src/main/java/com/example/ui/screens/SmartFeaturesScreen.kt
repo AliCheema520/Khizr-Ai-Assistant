@@ -21,11 +21,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MovieCreation
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.WbSunny
@@ -54,7 +60,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.BuildConfig
 import com.example.R
 import com.example.model.KhizrDestination
 import com.example.smart.KhizrSmartActionsHelper
@@ -76,7 +81,7 @@ import com.example.ui.theme.SolarOrange
 import com.example.ui.theme.TelemetrySlate
 
 private enum class SmartFeatureDialog {
-    WEATHER, CALENDAR, WEB_SEARCH, LOCATION_MAPS
+    WEATHER, CALENDAR, WEB_SEARCH, LOCATION_MAPS, ALARM_TIMER, SPOTIFY_MUSIC, EMAIL_SMS_DRAFT
 }
 
 @Composable
@@ -94,6 +99,8 @@ fun SmartFeaturesScreen(
 
     var activeDialog by remember { mutableStateOf<SmartFeatureDialog?>(null) }
     var dialogInput by remember { mutableStateOf("") }
+    var draftIsEmail by remember { mutableStateOf(true) }
+    var draftIsAlarm by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
         onRefreshTelemetry()
@@ -113,6 +120,9 @@ fun SmartFeaturesScreen(
                         SmartFeatureDialog.CALENDAR -> "Calendar & Reminders"
                         SmartFeatureDialog.WEB_SEARCH -> "Web Search"
                         SmartFeatureDialog.LOCATION_MAPS -> "Location & Maps"
+                        SmartFeatureDialog.ALARM_TIMER -> "Alarms & Countdown Timers"
+                        SmartFeatureDialog.SPOTIFY_MUSIC -> "Spotify & Music Search"
+                        SmartFeatureDialog.EMAIL_SMS_DRAFT -> "Email & SMS Drafts"
                     }
                 )
             },
@@ -159,6 +169,40 @@ fun SmartFeaturesScreen(
                                 }
                             }
                         }
+                        SmartFeatureDialog.ALARM_TIMER -> {
+                            Text(
+                                text = "Sets an alarm or countdown timer via Android's Clock intent (SET_ALARM normal permission).",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { draftIsAlarm = true; dialogInput = "06:30" }) {
+                                    Text("Alarm 6:30 AM", color = if (draftIsAlarm) BrightGold else BrushedSilver)
+                                }
+                                TextButton(onClick = { draftIsAlarm = false; dialogInput = "5" }) {
+                                    Text("5 Min Timer", color = if (!draftIsAlarm) ElectricCyan else BrushedSilver)
+                                }
+                            }
+                        }
+                        SmartFeatureDialog.SPOTIFY_MUSIC -> {
+                            Text(
+                                text = "Opens Spotify or your default music player to search tracks, artists, or playlists cleanly via Intent.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        SmartFeatureDialog.EMAIL_SMS_DRAFT -> {
+                            Text(
+                                text = "Opens your Email or SMS app with a pre-filled draft (zero SMS or Contacts permissions needed; you press Send manually).",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { draftIsEmail = true }) {
+                                    Text("Email (mailto:)", color = if (draftIsEmail) ElectricCyan else BrushedSilver)
+                                }
+                                TextButton(onClick = { draftIsEmail = false }) {
+                                    Text("SMS (smsto:)", color = if (!draftIsEmail) BrightGold else BrushedSilver)
+                                }
+                            }
+                        }
                     }
 
                     OutlinedTextField(
@@ -171,10 +215,13 @@ fun SmartFeaturesScreen(
                                     SmartFeatureDialog.CALENDAR -> "Event title (e.g., Project Review)"
                                     SmartFeatureDialog.WEB_SEARCH -> "Search query…"
                                     SmartFeatureDialog.LOCATION_MAPS -> "Place or address (e.g., Faisal Mosque)"
+                                    SmartFeatureDialog.ALARM_TIMER -> if (draftIsAlarm) "Time HH:MM (e.g., 06:30)" else "Minutes (e.g., 10)"
+                                    SmartFeatureDialog.SPOTIFY_MUSIC -> "Song, artist, or playlist…"
+                                    SmartFeatureDialog.EMAIL_SMS_DRAFT -> if (draftIsEmail) "Email message body…" else "SMS message body…"
                                 }
                             )
                         },
-                        singleLine = true,
+                        singleLine = current != SmartFeatureDialog.EMAIL_SMS_DRAFT,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = ElectricCyan,
                             unfocusedBorderColor = CyanBorderSubtle,
@@ -206,6 +253,35 @@ fun SmartFeaturesScreen(
                                 context,
                                 query.ifBlank { "nearest landmarks" }
                             )
+                            SmartFeatureDialog.ALARM_TIMER -> {
+                                if (draftIsAlarm) {
+                                    val parts = query.split(":").mapNotNull { it.trim().toIntOrNull() }
+                                    val h = (parts.getOrNull(0) ?: 7).coerceIn(0, 23)
+                                    val m = (parts.getOrNull(1) ?: 0).coerceIn(0, 59)
+                                    KhizrSmartActionsHelper.setAlarm(context, h, m)
+                                } else {
+                                    val mins = query.filter { it.isDigit() }.toIntOrNull()?.coerceIn(1, 720) ?: 5
+                                    KhizrSmartActionsHelper.setTimer(context, mins * 60)
+                                }
+                            }
+                            SmartFeatureDialog.SPOTIFY_MUSIC -> KhizrSmartActionsHelper.openMusicSearch(
+                                context,
+                                query.ifBlank { "Coke Studio" }
+                            )
+                            SmartFeatureDialog.EMAIL_SMS_DRAFT -> {
+                                if (draftIsEmail) {
+                                    KhizrSmartActionsHelper.openEmailDraft(
+                                        context = context,
+                                        subject = "From KHIZR",
+                                        body = query.ifBlank { "Assalam-o-Alaikum," }
+                                    )
+                                } else {
+                                    KhizrSmartActionsHelper.openSmsDraft(
+                                        context = context,
+                                        message = query.ifBlank { "Assalam-o-Alaikum!" }
+                                    )
+                                }
+                            }
                         }
                         res.onFailure { err -> onNotify(err.localizedMessage ?: "Unable to launch Android intent.") }
                         activeDialog = null
@@ -213,7 +289,14 @@ fun SmartFeaturesScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid)
                 ) {
-                    Text(if (current == SmartFeatureDialog.CALENDAR) "Create Event" else "Launch")
+                    Text(
+                        when (current) {
+                            SmartFeatureDialog.CALENDAR -> "Create Event"
+                            SmartFeatureDialog.ALARM_TIMER -> if (draftIsAlarm) "Set Alarm" else "Start Timer"
+                            SmartFeatureDialog.EMAIL_SMS_DRAFT -> "Open Draft"
+                            else -> "Launch"
+                        }
+                    )
                 }
             },
             dismissButton = {
@@ -248,6 +331,66 @@ fun SmartFeaturesScreen(
                     .padding(horizontal = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                SmartFeatureRowCard(
+                    title = "App, Game & Website Builder",
+                    subtitle = "Generate interactive websites, playable HTML5 games & Kotlin Compose UI",
+                    icon = Icons.Rounded.Code,
+                    iconTint = BrightGold,
+                    trailingCheck = uiState.builderState.generatedCode.isNotBlank(),
+                    onClick = { onNavigate(KhizrDestination.BUILDER_STUDIO) },
+                    testTag = "smart_feature_builder_studio"
+                )
+                SmartFeatureRowCard(
+                    title = "Video, Photo & Document Analyzer",
+                    subtitle = "Pick videos (<18 MB), photos, PDFs, TXT or CSV with zero storage permissions",
+                    icon = Icons.Rounded.MovieCreation,
+                    iconTint = IceCyan,
+                    onClick = { onNavigate(KhizrDestination.AI_TOOLS) },
+                    testTag = "smart_feature_media_doc_analyzer"
+                )
+                SmartFeatureRowCard(
+                    title = "Notes & To-Do List",
+                    subtitle = "${uiState.notes.size} saved items in Room DB • Also works via voice & Share-to-KHIZR",
+                    icon = Icons.Rounded.EditNote,
+                    iconTint = ElectricCyan,
+                    trailingCheck = uiState.notes.isNotEmpty(),
+                    onClick = { onNavigate(KhizrDestination.NOTES) },
+                    testTag = "smart_feature_notes_todo"
+                )
+                SmartFeatureRowCard(
+                    title = "Alarms & Countdown Timers",
+                    subtitle = "Set Clock alarms & timers cleanly via Android AlarmClock intent",
+                    icon = Icons.Rounded.Alarm,
+                    iconTint = BrightGold,
+                    onClick = {
+                        draftIsAlarm = true
+                        dialogInput = "06:30"
+                        activeDialog = SmartFeatureDialog.ALARM_TIMER
+                    },
+                    testTag = "smart_feature_alarm_timer"
+                )
+                SmartFeatureRowCard(
+                    title = "Spotify & Music Search",
+                    subtitle = "Launch Spotify or media search directly via Intent",
+                    icon = Icons.Rounded.MusicNote,
+                    iconTint = PulseEmerald,
+                    onClick = {
+                        dialogInput = ""
+                        activeDialog = SmartFeatureDialog.SPOTIFY_MUSIC
+                    },
+                    testTag = "smart_feature_spotify_music"
+                )
+                SmartFeatureRowCard(
+                    title = "Email & SMS Drafts",
+                    subtitle = "Compose pre-filled mailto: & smsto: drafts safely without SMS permissions",
+                    icon = Icons.Rounded.Email,
+                    iconTint = IceCyan,
+                    onClick = {
+                        dialogInput = ""
+                        activeDialog = SmartFeatureDialog.EMAIL_SMS_DRAFT
+                    },
+                    testTag = "smart_feature_email_sms_draft"
+                )
                 SmartFeatureRowCard(
                     title = "Open Apps",
                     subtitle = "(With Permission • ${uiState.installedApps.size} launchable apps discovered)",
@@ -291,15 +434,14 @@ fun SmartFeaturesScreen(
                     testTag = "smart_feature_web_search"
                 )
                 SmartFeatureRowCard(
-                    title = if (BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS) {
-                        "Device Control & Assistant Access"
-                    } else {
-                        "Device Control & Settings"
-                    },
-                    subtitle = if (BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS) {
-                        "Volume, Brightness, Flashlight, DND, Screen Helper & Notification Summaries"
-                    } else {
-                        "Volume, Brightness, Flashlight, DND & System Settings Panels"
+                    title = "Device Control & Telemetry",
+                    subtitle = buildString {
+                        val tel = uiState.deviceTelemetry
+                        if (tel.batteryPercent >= 0) append("Battery ${tel.batteryPercent}% • ")
+                        if (tel.totalStorageGb > 0.0) {
+                            append(String.format(java.util.Locale.US, "%.1f GB free • ", tel.freeStorageGb))
+                        }
+                        append("Volume, Brightness, Torch, DND & Panels")
                     },
                     icon = Icons.Rounded.Settings,
                     iconTint = SilverChrome,

@@ -8,8 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [ConversationSessionEntity::class, ChatMessageEntity::class],
-    version = 2,
+    entities = [ConversationSessionEntity::class, ChatMessageEntity::class, KhizrNoteEntity::class],
+    version = 3,
     exportSchema = false
 )
 abstract class KhizrDatabase : RoomDatabase() {
@@ -25,6 +25,24 @@ abstract class KhizrDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `khizr_notes` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `isTodo` INTEGER NOT NULL,
+                        `isDone` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): KhizrDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -32,7 +50,7 @@ abstract class KhizrDatabase : RoomDatabase() {
                     KhizrDatabase::class.java,
                     "khizr_memory.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

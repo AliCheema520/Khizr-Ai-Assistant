@@ -27,9 +27,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Image
@@ -37,7 +40,6 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VideoCall
 import androidx.compose.material3.AlertDialog
@@ -107,6 +109,9 @@ fun AiToolsScreen(
     onPickPhotoUri: (Uri) -> Unit,
     onClearPickedPhoto: () -> Unit,
     onEditPickedPhoto: (String, Boolean) -> Unit,
+    onAskVisionPhoto: (String) -> Unit = {},
+    onAttachVideoAndOpenChat: (Uri) -> Unit = {},
+    onAttachDocumentAndOpenChat: (Uri) -> Unit = {},
     onSpeakText: (String) -> Unit,
     onStopSpeaking: () -> Unit,
     onNavigate: (KhizrDestination) -> Unit,
@@ -138,6 +143,22 @@ fun AiToolsScreen(
         if (uri != null) {
             onPickPhotoUri(uri)
             activeStudioTool = AiToolId.PHOTO_EDITING
+        }
+    }
+
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onAttachVideoAndOpenChat(uri)
+        }
+    }
+
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onAttachDocumentAndOpenChat(uri)
         }
     }
 
@@ -304,12 +325,12 @@ fun AiToolsScreen(
 
                             AiToolId.PHOTO_EDITING -> {
                                 Text(
-                                    text = "AI Photo Editing • Photo Picker + Gemini",
+                                    text = "Photo Vision Q&A & AI Editing • Gemini",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = IceCyan
                                 )
                                 Text(
-                                    text = "Select a photo privately using Android Photo Picker (no storage permissions requested) and instruct Gemini how to transform it.",
+                                    text = "Select a photo or document privately via Android Photo Picker (no storage permissions requested) to ask Gemini Vision questions or transform the image.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = BrushedSilver
                                 )
@@ -352,7 +373,7 @@ fun AiToolsScreen(
                                 OutlinedTextField(
                                     value = photoEditInstruction,
                                     onValueChange = { photoEditInstruction = it },
-                                    placeholder = { Text("e.g., Cinematic golden hour lighting with midnight cyber haze") },
+                                    placeholder = { Text("Ask a question OR enter edit prompt (e.g., Translate this receipt / Golden hour lighting)") },
                                     maxLines = 3,
                                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = FrostWhite),
                                     colors = OutlinedTextFieldDefaults.colors(
@@ -374,6 +395,21 @@ fun AiToolsScreen(
                                         .testTag("tools_apply_photo_edit_button")
                                 ) {
                                     Text("Apply Gemini Photo Edit")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val q = photoEditInstruction.trim().ifBlank {
+                                            "Analyze this image or document and explain its key details clearly."
+                                        }
+                                        onAskVisionPhoto(q)
+                                    },
+                                    enabled = uiState.selectedSourceBitmap != null && !uiState.isGenerating,
+                                    border = BorderStroke(1.dp, GoldBorderBright),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("tools_ask_vision_button")
+                                ) {
+                                    Text("Ask KHIZR About Photo (Vision Q&A)", color = BrightGold)
                                 }
                             }
 
@@ -475,6 +511,114 @@ fun AiToolsScreen(
                             }
                             KhizrImageState.Idle -> Unit
                         }
+                    }
+                }
+
+                // Video & Document AI Analyzer Card (Zero-Permission Pickers)
+                KhizrGlassCard(
+                    highlighted = true,
+                    cornerRadius = 18.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Video & Document AI Analyzer",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = IceCyan
+                        )
+                        Text(
+                            text = "Upload any video clip (< 18 MB) or PDF / TXT / CSV / JSON document via Play-safe Android pickers and ask KHIZR questions in Chat.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BrushedSilver
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    videoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                    )
+                                },
+                                border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tools_upload_video_button")
+                            ) {
+                                Icon(Icons.Rounded.MovieCreation, contentDescription = null, tint = BrightGold, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Analyze Video", color = BrightGold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    documentPickerLauncher.launch(
+                                        arrayOf("application/pdf", "text/*", "application/json", "application/xml")
+                                    )
+                                },
+                                border = BorderStroke(1.dp, PulseEmerald.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tools_upload_document_button")
+                            ) {
+                                Icon(Icons.Rounded.Description, contentDescription = null, tint = PulseEmerald, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Analyze Doc", color = PulseEmerald, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+
+                // App, Game & Website Builder Studio Banner
+                KhizrGlassCard(
+                    highlighted = true,
+                    accentGold = true,
+                    cornerRadius = 20.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onNavigate(KhizrDestination.BUILDER_STUDIO) }
+                        .testTag("tools_open_builder_studio")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(DeepNavy, ArcBlue.copy(alpha = 0.25f), BrightGold.copy(alpha = 0.16f))
+                                )
+                            )
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(BrightGold.copy(alpha = 0.16f))
+                                .border(1.dp, GoldBorderBright, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Code, contentDescription = null, tint = BrightGold, modifier = Modifier.size(22.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "App, Game & Website Builder",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = FrostWhite
+                            )
+                            Text(
+                                text = "Build websites, playable HTML5 games & Kotlin Compose screens",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = IceCyan
+                            )
+                        }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = BrightGold)
                     }
                 }
 

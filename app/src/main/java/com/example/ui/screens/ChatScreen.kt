@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -40,14 +42,22 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,6 +96,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ai.KhizrImageState
+import com.example.data.ai.KhizrMediaDocumentHelper
+import com.example.data.ai.KhizrPendingAttachment
 import com.example.data.local.ChatMessageEntity
 import com.example.model.KhizrDefaults
 import com.example.model.LanguageMode
@@ -125,6 +137,16 @@ fun ChatScreen(
     onGenerateImageInChat: (String) -> Unit,
     onPickPhotoUri: (Uri) -> Unit,
     onEditPhotoInChat: (String) -> Unit,
+    onAttachVisionPhotoUri: (Uri) -> Unit = onPickPhotoUri,
+    onAttachVideoUri: (Uri) -> Unit = {},
+    onAttachDocumentUri: (Uri) -> Unit = {},
+    onClearAttachment: () -> Unit = {},
+    onClearVisionPhoto: () -> Unit = onClearAttachment,
+    onAskAboutAttachedPhoto: (String) -> Unit = {},
+    onAnalyzeAttachment: (String) -> Unit = onAskAboutAttachedPhoto,
+    onRunSharedTextAction: (String) -> Unit = {},
+    onSaveSharedTextAsNote: () -> Unit = {},
+    onDismissSharedText: () -> Unit = {},
     onOpenVoiceAssistant: () -> Unit,
     onSelectDisambiguationApp: (com.example.smart.InstalledAppInfo) -> Unit = {},
     onStopAutomation: () -> Unit = {},
@@ -146,8 +168,26 @@ fun ChatScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            onPickPhotoUri(uri)
+            onAttachVisionPhotoUri(uri)
             showMediaSheet = true
+        }
+    }
+
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onAttachVideoUri(uri)
+            showMediaSheet = false
+        }
+    }
+
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onAttachDocumentUri(uri)
+            showMediaSheet = false
         }
     }
 
@@ -167,46 +207,12 @@ fun ChatScreen(
             containerColor = DeepNavy,
             titleContentColor = SilverChrome,
             textContentColor = BrushedSilver,
-            title = { Text("KHIZR Image Studio (Gemini)") },
+            title = { Text("KHIZR Media & Document Picker") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = if (uiState.selectedSourceBitmap != null) {
-                            "Selected photo loaded via Android Photo Picker. Enter an edit prompt or generate a new image."
-                        } else {
-                            "Generate a new image with Gemini Nano Banana 2.1, or pick a photo to edit inside this conversation."
-                        },
+                        text = "Upload a Photo, Video, or Document (PDF/TXT/CSV/JSON) privately with zero storage permissions to analyze with Gemini — or generate/edit images below.",
                         style = MaterialTheme.typography.bodySmall
-                    )
-                    if (uiState.selectedSourceBitmap != null) {
-                        Image(
-                            bitmap = uiState.selectedSourceBitmap.asImageBitmap(),
-                            contentDescription = "Selected photo preview",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(130.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                        )
-                    }
-                    OutlinedTextField(
-                        value = imagePromptDraft,
-                        onValueChange = { imagePromptDraft = it },
-                        placeholder = {
-                            Text(
-                                if (uiState.selectedSourceBitmap != null) "Describe how to edit this photo…"
-                                else "Describe an image (e.g., Mars base sunset)…"
-                            )
-                        },
-                        singleLine = false,
-                        maxLines = 3,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ElectricCyan,
-                            unfocusedBorderColor = CyanBorderSubtle,
-                            focusedTextColor = FrostWhite,
-                            unfocusedTextColor = FrostWhite
-                        ),
-                        modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedButton(
                         onClick = {
@@ -215,11 +221,99 @@ fun ChatScreen(
                             )
                         },
                         border = BorderStroke(1.dp, CyanBorderSubtle),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("picker_pick_photo_button")
                     ) {
                         Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = ElectricCyan)
                         Spacer(Modifier.width(8.dp))
-                        Text("Pick Photo (Photo Picker)", color = IceCyan)
+                        Text("Pick Photo (Vision / Edit)", color = IceCyan)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            videoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                            )
+                        },
+                        border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("picker_pick_video_button")
+                    ) {
+                        Icon(Icons.Rounded.MovieCreation, contentDescription = null, tint = BrightGold)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Upload Video (Analyze • max 18 MB)", color = BrightGold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            documentPickerLauncher.launch(
+                                arrayOf(
+                                    "application/pdf",
+                                    "text/*",
+                                    "application/json",
+                                    "application/xml"
+                                )
+                            )
+                        },
+                        border = BorderStroke(1.dp, PulseEmerald.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("picker_pick_document_button")
+                    ) {
+                        Icon(Icons.Rounded.Description, contentDescription = null, tint = PulseEmerald)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Upload Document (PDF / TXT / CSV)", color = PulseEmerald)
+                    }
+                    if (uiState.selectedSourceBitmap != null) {
+                        Image(
+                            bitmap = uiState.selectedSourceBitmap.asImageBitmap(),
+                            contentDescription = "Selected photo preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(110.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                    }
+                    OutlinedTextField(
+                        value = imagePromptDraft,
+                        onValueChange = { imagePromptDraft = it },
+                        placeholder = {
+                            Text(
+                                if (uiState.selectedSourceBitmap != null) "Question about photo, or edit instruction…"
+                                else "Or describe an image to generate…"
+                            )
+                        },
+                        singleLine = false,
+                        maxLines = 2,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = ElectricCyan,
+                            unfocusedBorderColor = CyanBorderSubtle,
+                            focusedTextColor = FrostWhite,
+                            unfocusedTextColor = FrostWhite
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (uiState.selectedSourceBitmap != null) {
+                        Button(
+                            onClick = {
+                                val question = imagePromptDraft.trim()
+                                imagePromptDraft = ""
+                                showMediaSheet = false
+                                onAskAboutAttachedPhoto(question)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = BrightGold, contentColor = ObsidianVoid),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("chat_vision_qa_button")
+                        ) {
+                            Icon(Icons.Rounded.ImageSearch, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (imagePromptDraft.isBlank()) "Analyze Photo in Chat"
+                                else "Ask KHIZR About Photo"
+                            )
+                        }
                     }
                 }
             },
@@ -240,7 +334,7 @@ fun ChatScreen(
                     enabled = imagePromptDraft.isNotBlank() && uiState.imageState !is KhizrImageState.Loading,
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid)
                 ) {
-                    Text(if (uiState.selectedSourceBitmap != null) "Edit & Send" else "Generate")
+                    Text(if (uiState.selectedSourceBitmap != null) "Edit & Send" else "Generate Image")
                 }
             },
             dismissButton = {
@@ -364,6 +458,89 @@ fun ChatScreen(
                     selectedMode = uiState.preferences.languageMode,
                     onSelectMode = onSelectLanguage
                 )
+            }
+
+            uiState.sharedIncomingText?.let { sharedText ->
+                Surface(
+                    color = DeepNavy.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, GoldBorderBright),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("chat_shared_text_banner")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Shared to KHIZR",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = BrightGold
+                            )
+                            IconButton(
+                                onClick = onDismissSharedText,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Dismiss shared text", tint = BrushedSilver)
+                            }
+                        }
+                        Text(
+                            text = sharedText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FrostWhite,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AssistChip(
+                                onClick = { onRunSharedTextAction("Summarize the following shared text clearly:") },
+                                label = { Text("Summarize", color = IceCyan) },
+                                border = BorderStroke(1.dp, CyanBorderSubtle),
+                                colors = AssistChipDefaults.assistChipColors(containerColor = TacticalNavy)
+                            )
+                            AssistChip(
+                                onClick = { onRunSharedTextAction("Translate and explain this shared text in natural Urdu script (اردو):") },
+                                label = { Text("Urdu", color = IceCyan) },
+                                border = BorderStroke(1.dp, CyanBorderSubtle),
+                                colors = AssistChipDefaults.assistChipColors(containerColor = TacticalNavy)
+                            )
+                            AssistChip(
+                                onClick = { onRunSharedTextAction("Translate and explain this shared text in clear English:") },
+                                label = { Text("English", color = IceCyan) },
+                                border = BorderStroke(1.dp, CyanBorderSubtle),
+                                colors = AssistChipDefaults.assistChipColors(containerColor = TacticalNavy)
+                            )
+                            AssistChip(
+                                onClick = onSaveSharedTextAsNote,
+                                leadingIcon = { Icon(Icons.Rounded.EditNote, contentDescription = null, tint = BrightGold, modifier = Modifier.size(16.dp)) },
+                                label = { Text("Save Note", color = BrightGold) },
+                                border = BorderStroke(1.dp, GoldBorderBright.copy(alpha = 0.6f)),
+                                colors = AssistChipDefaults.assistChipColors(containerColor = TacticalNavy)
+                            )
+                            AssistChip(
+                                onClick = { onSpeakMessage(sharedText) },
+                                leadingIcon = { Icon(Icons.Rounded.VolumeUp, contentDescription = null, tint = PulseEmerald, modifier = Modifier.size(16.dp)) },
+                                label = { Text("Speak", color = PulseEmerald) },
+                                border = BorderStroke(1.dp, PulseEmerald.copy(alpha = 0.5f)),
+                                colors = AssistChipDefaults.assistChipColors(containerColor = TacticalNavy)
+                            )
+                        }
+                    }
+                }
             }
 
             if (uiState.imageState is KhizrImageState.Loading) {
@@ -578,6 +755,129 @@ fun ChatScreen(
                 }
             }
 
+            uiState.pendingAttachment?.let { attachment ->
+                Surface(
+                    color = DeepNavy.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, CyanBorderBright),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("chat_vision_attachment_bar")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        when (attachment) {
+                            is KhizrPendingAttachment.Photo -> {
+                                Image(
+                                    bitmap = attachment.bitmap.asImageBitmap(),
+                                    contentDescription = "Attached photo for Vision Q&A",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .border(1.dp, GoldBorderBright, RoundedCornerShape(8.dp))
+                                )
+                            }
+                            is KhizrPendingAttachment.Video -> {
+                                if (attachment.thumbnail != null) {
+                                    Image(
+                                        bitmap = attachment.thumbnail.asImageBitmap(),
+                                        contentDescription = "Attached video thumbnail",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .border(1.dp, GoldBorderBright, RoundedCornerShape(8.dp))
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(BrightGold.copy(alpha = 0.16f))
+                                            .border(1.dp, GoldBorderBright, RoundedCornerShape(8.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Rounded.MovieCreation, contentDescription = null, tint = BrightGold)
+                                    }
+                                }
+                            }
+                            is KhizrPendingAttachment.Document -> {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(PulseEmerald.copy(alpha = 0.16f))
+                                        .border(1.dp, PulseEmerald.copy(alpha = 0.6f), RoundedCornerShape(8.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (attachment.isPdf) Icons.Rounded.PictureAsPdf else Icons.Rounded.Description,
+                                        contentDescription = null,
+                                        tint = PulseEmerald
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            val titleText = when (attachment) {
+                                is KhizrPendingAttachment.Photo -> "Photo attached for Vision Q&A"
+                                is KhizrPendingAttachment.Video -> "Video: ${attachment.fileName}"
+                                is KhizrPendingAttachment.Document -> "Document: ${attachment.fileName}"
+                            }
+                            val subtitleText = when (attachment) {
+                                is KhizrPendingAttachment.Photo -> "Type a question or tap Send to analyze"
+                                is KhizrPendingAttachment.Video -> {
+                                    val dur = KhizrMediaDocumentHelper.formatDurationMs(attachment.durationMs)
+                                    val size = KhizrMediaDocumentHelper.formatFileSize(attachment.sizeBytes)
+                                    listOf(dur, size, "Ready to analyze").filter { it.isNotBlank() }.joinToString(" • ")
+                                }
+                                is KhizrPendingAttachment.Document -> {
+                                    val size = KhizrMediaDocumentHelper.formatFileSize(attachment.sizeBytes)
+                                    val kind = if (attachment.isPdf) "PDF" else "Text"
+                                    "$kind • $size • Ready to analyze"
+                                }
+                            }
+                            Text(
+                                text = titleText,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = IceCyan,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = subtitleText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrushedSilver,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (attachment !is KhizrPendingAttachment.Photo && !uiState.isGenerating) {
+                            TextButton(
+                                onClick = {
+                                    val q = draft.trim()
+                                    draft = ""
+                                    onAnalyzeAttachment(q)
+                                }
+                            ) {
+                                Text("Analyze", color = ElectricCyan)
+                            }
+                        }
+                        TextButton(onClick = onClearAttachment) {
+                            Text("Clear", color = BrightGold)
+                        }
+                    }
+                }
+            }
+
             // Bottom Composer Dock matching Reference Image 1 AI Chat
             Surface(
                 color = DeepNavy.copy(alpha = 0.95f),
@@ -613,7 +913,12 @@ fun ChatScreen(
                         onValueChange = { draft = it },
                         placeholder = {
                             Text(
-                                text = stringResource(R.string.chat_input_placeholder),
+                                text = when (uiState.pendingAttachment) {
+                                    is KhizrPendingAttachment.Video -> "Ask anything about this video…"
+                                    is KhizrPendingAttachment.Document -> "Ask anything about this document…"
+                                    is KhizrPendingAttachment.Photo -> "Ask anything about this photo…"
+                                    null -> stringResource(R.string.chat_input_placeholder)
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = TelemetrySlate
                             )
@@ -626,7 +931,7 @@ fun ChatScreen(
                         ),
                         keyboardActions = KeyboardActions(
                             onSend = {
-                                if (draft.isNotBlank() && !uiState.isGenerating) {
+                                if ((draft.isNotBlank() || uiState.pendingAttachment != null) && !uiState.isGenerating) {
                                     val toSend = draft
                                     draft = ""
                                     onSendMessage(toSend)
@@ -665,7 +970,7 @@ fun ChatScreen(
                         )
                     }
 
-                    val canSend = draft.isNotBlank() && !uiState.isGenerating
+                    val canSend = (draft.isNotBlank() || uiState.pendingAttachment != null) && !uiState.isGenerating
                     IconButton(
                         onClick = {
                             if (canSend) {

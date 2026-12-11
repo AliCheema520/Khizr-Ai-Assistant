@@ -52,4 +52,19 @@ interface KhizrDao {
 
     @Query("SELECT COUNT(*) FROM chat_messages WHERE sessionId = :sessionId")
     suspend fun getMessageCount(sessionId: Long): Int
+
+    @Query("SELECT * FROM khizr_notes ORDER BY isDone ASC, updatedAt DESC")
+    fun observeAllNotes(): Flow<List<KhizrNoteEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertNote(note: KhizrNoteEntity): Long
+
+    @Query("UPDATE khizr_notes SET isDone = :isDone, updatedAt = :updatedAt WHERE id = :noteId")
+    suspend fun updateNoteDone(noteId: Long, isDone: Boolean, updatedAt: Long)
+
+    @Query("DELETE FROM khizr_notes WHERE id = :noteId")
+    suspend fun deleteNote(noteId: Long)
+
+    @Query("DELETE FROM khizr_notes WHERE isTodo = 1 AND isDone = 1")
+    suspend fun deleteCompletedTodos()
 }

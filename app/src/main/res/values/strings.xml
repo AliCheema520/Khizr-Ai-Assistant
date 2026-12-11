@@ -105,8 +105,9 @@
     <string name="wake_notification_body">Tap to open KHIZR or press Stop to disable microphone listening.</string>
     <string name="wake_notification_stop">Stop</string>
 
-    <!-- Phase 2 & 3 Optional Assistant Services -->
-    <string name="accessibility_service_label">KHIZR Screen Assistant</string>
-    <string name="accessibility_service_description">Optional permission-based helper allowing KHIZR to scroll, tap buttons, navigate back, or read visible non-sensitive screen text ONLY when you explicitly ask. Password fields, protected windows, and banking/credential screens are automatically excluded.</string>
-    <string name="notification_listener_label">KHIZR Notification Summarizer</string>
+    <!-- Notes, To-Do, Builder & Quick Widget -->
+    <string name="nav_notes_todo">Notes &amp; To-Do</string>
+    <string name="nav_builder_studio">App &amp; Web Builder</string>
+    <string name="widget_name">KHIZR Quick Assistant</string>
+    <string name="widget_description">Quick launch Voice, Chat, Smart Actions, and Notes for KHIZR.</string>
 </resources>

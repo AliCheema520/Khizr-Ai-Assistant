@@ -1,20 +1,28 @@
 package com.example.smart
 
 import android.Manifest
+import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import android.provider.AlarmClock
 import android.provider.CalendarContract
+import android.provider.MediaStore
 import android.provider.Settings
+import android.content.IntentFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
-import com.example.BuildConfig
 import java.net.URLEncoder
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -37,13 +45,18 @@ data class DeviceTelemetryState(
     val hasFlashlight: Boolean = false,
     val isWifiEnabled: Boolean = false,
     val isBluetoothEnabled: Boolean = false,
-    val isAccessibilityEnabled: Boolean = false,
-    val isNotificationListenerEnabled: Boolean = false
+    val batteryPercent: Int = -1,
+    val isBatteryCharging: Boolean = false,
+    val batteryTempCelsius: Float? = null,
+    val freeStorageGb: Double = 0.0,
+    val totalStorageGb: Double = 0.0,
+    val networkStatusLabel: String = "Checking…"
 )
 
 /**
  * Permission-safe Android Intent & System API executor for Smart Features and Smart Actions.
- * Never fabricates sensor values or uses hidden APIs; delegates strictly to supported Android APIs & settings panels.
+ * Uses official Android Intents, deep links, and standard system settings APIs with zero
+ * AccessibilityService or NotificationListenerService access.
  */
 object KhizrSmartActionsHelper {
 
@@ -91,6 +104,85 @@ object KhizrSmartActionsHelper {
             ?: return Result.failure(IllegalStateException("App ($packageName) is not launchable on this device."))
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching { context.startActivity(launchIntent) }
+    }
+
+    fun openYouTubeSearch(context: Context, query: String): Result<Unit> {
+        val clean = query.trim().ifBlank { "trending videos" }
+        val ytSearchIntent = Intent(Intent.ACTION_SEARCH).apply {
+            setPackage("com.google.android.youtube")
+            putExtra(SearchManager.QUERY, clean)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (ytSearchIntent.resolveActivity(context.packageManager) != null) {
+            return runCatching { context.startActivity(ytSearchIntent) }
+        }
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+        val webYtIntent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://www.youtube.com/results?search_query=$encoded")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching { context.startActivity(webYtIntent) }
+    }
+
+    fun openPlayStoreSearch(context: Context, query: String): Result<Unit> {
+        val clean = query.trim().ifBlank { "apps" }
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+        val marketIntent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("market://search?q=$encoded")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (marketIntent.resolveActivity(context.packageManager) != null) {
+            return runCatching { context.startActivity(marketIntent) }
+        }
+        val webPlayIntent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://play.google.com/store/search?q=$encoded&c=apps")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching { context.startActivity(webPlayIntent) }
+    }
+
+    fun openWhatsAppDraft(context: Context, message: String): Result<Unit> {
+        val clean = message.trim()
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+        val waUri = if (clean.isNotEmpty()) {
+            "https://wa.me/?text=$encoded"
+        } else {
+            "https://wa.me/"
+        }
+        val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse(waUri)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (waIntent.resolveActivity(context.packageManager) != null) {
+            return runCatching { context.startActivity(waIntent) }
+        }
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, clean)
+        }
+        val chooser = Intent.createChooser(shareIntent, "Send draft message").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching { context.startActivity(chooser) }
+    }
+
+    fun openDialerDraft(context: Context, phoneNumber: String): Result<Unit> {
+        val sanitized = phoneNumber.trim().filter { it.isDigit() || it in setOf('+', '*', '#', '-', ' ') }.trim()
+        if (sanitized.isBlank()) {
+            return Result.failure(IllegalArgumentException("No valid phone number provided to dial."))
+        }
+        val dialIntent = Intent(
+            Intent.ACTION_DIAL,
+            Uri.parse("tel:${Uri.encode(sanitized)}")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching { context.startActivity(dialIntent) }
     }
 
     fun openWebSearch(context: Context, query: String): Result<Unit> {
@@ -146,6 +238,121 @@ object KhizrSmartActionsHelper {
         return runCatching { context.startActivity(webMaps) }
     }
 
+    fun setAlarm(
+        context: Context,
+        hour: Int,
+        minute: Int,
+        message: String = "KHIZR Alarm"
+    ): Result<Unit> {
+        val safeHour = hour.coerceIn(0, 23)
+        val safeMinute = minute.coerceIn(0, 59)
+        val alarmIntent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+            putExtra(AlarmClock.EXTRA_HOUR, safeHour)
+            putExtra(AlarmClock.EXTRA_MINUTES, safeMinute)
+            putExtra(AlarmClock.EXTRA_MESSAGE, message.trim().ifBlank { "KHIZR Alarm" })
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching { context.startActivity(alarmIntent) }
+    }
+
+    fun setTimer(
+        context: Context,
+        seconds: Int,
+        message: String = "KHIZR Timer"
+    ): Result<Unit> {
+        val safeSeconds = seconds.coerceIn(1, 86_400)
+        val timerIntent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+            putExtra(AlarmClock.EXTRA_LENGTH, safeSeconds)
+            putExtra(AlarmClock.EXTRA_MESSAGE, message.trim().ifBlank { "KHIZR Timer" })
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching { context.startActivity(timerIntent) }
+    }
+
+    fun openEmailDraft(
+        context: Context,
+        recipient: String = "",
+        subject: String = "",
+        body: String = ""
+    ): Result<Unit> {
+        val cleanRecipient = recipient.trim()
+        val emailIntent = Intent(Intent.ACTION_SENDTO).apply {
+            data = Uri.parse("mailto:${Uri.encode(cleanRecipient)}")
+            if (subject.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, subject.trim())
+            if (body.isNotBlank()) putExtra(Intent.EXTRA_TEXT, body.trim())
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching { context.startActivity(emailIntent) }
+    }
+
+    fun openSmsDraft(
+        context: Context,
+        phoneNumber: String = "",
+        message: String = ""
+    ): Result<Unit> {
+        val cleanPhone = phoneNumber.trim().filter { it.isDigit() || it in setOf('+', '*', '#', '-') }
+        val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(cleanPhone)}")).apply {
+            if (message.isNotBlank()) putExtra("sms_body", message.trim())
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching { context.startActivity(smsIntent) }
+    }
+
+    fun openMusicSearch(context: Context, query: String): Result<Unit> {
+        val clean = query.trim().ifBlank { "trending songs" }
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+
+        val spotifyUriIntent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("spotify:search:$encoded")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (spotifyUriIntent.resolveActivity(context.packageManager) != null) {
+            return runCatching { context.startActivity(spotifyUriIntent) }
+        }
+
+        val mediaSearchIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+            putExtra(SearchManager.QUERY, clean)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (mediaSearchIntent.resolveActivity(context.packageManager) != null) {
+            return runCatching { context.startActivity(mediaSearchIntent) }
+        }
+
+        val webSpotifyIntent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://open.spotify.com/search/$encoded")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching { context.startActivity(webSpotifyIntent) }
+    }
+
+    fun formatSystemHealthSummary(telemetry: DeviceTelemetryState): String {
+        val batteryPart = if (telemetry.batteryPercent >= 0) {
+            val chargeText = if (telemetry.isBatteryCharging) "Charging" else "On battery"
+            val tempText = telemetry.batteryTempCelsius?.let { String.format(Locale.US, " (%.1f°C)", it) }.orEmpty()
+            "Battery: ${telemetry.batteryPercent}% • $chargeText$tempText"
+        } else {
+            "Battery: Unavailable"
+        }
+        val storagePart = if (telemetry.totalStorageGb > 0.0) {
+            String.format(
+                Locale.US,
+                "Storage: %.1f GB free of %.1f GB",
+                telemetry.freeStorageGb,
+                telemetry.totalStorageGb
+            )
+        } else {
+            "Storage: Unavailable"
+        }
+        val networkPart = "Network: ${telemetry.networkStatusLabel}"
+        return "$batteryPart\n$storagePart\n$networkPart"
+    }
+
     fun readDeviceTelemetry(context: Context): DeviceTelemetryState {
         val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val mediaMax = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
@@ -182,16 +389,32 @@ object KhizrSmartActionsHelper {
             Settings.Global.getInt(context.contentResolver, Settings.Global.BLUETOOTH_ON, 0) != 0
         }.getOrDefault(false)
 
-        val isA11yEnabled = BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS && (
-            isAccessibilityServiceEnabledInSettings(context) ||
-                KhizrAccessibilityBridge.state.value.isServiceConnected
-            )
-        val isNotifEnabled = BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS && (
-            androidx.core.app.NotificationManagerCompat
-                .getEnabledListenerPackages(context)
-                .contains(context.packageName) ||
-                KhizrNotificationBridge.isServiceConnected.value
-            )
+        val batteryIntent = runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+        val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val batteryPct = if (level >= 0 && scale > 0) {
+            ((level.toFloat() / scale.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
+        } else {
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } ?: -1
+        }
+        val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        val rawTemp = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+        val tempC = if (rawTemp != null && rawTemp > Int.MIN_VALUE && rawTemp > 0) rawTemp / 10f else null
+
+        val (freeGb, totalGb) = runCatching {
+            val stat = StatFs(Environment.getDataDirectory().path)
+            val bytesPerGb = 1024.0 * 1024.0 * 1024.0
+            val total = stat.totalBytes.toDouble() / bytesPerGb
+            val free = stat.availableBytes.toDouble() / bytesPerGb
+            free to total
+        }.getOrDefault(0.0 to 0.0)
+
+        val networkLabel = readNetworkLabel(context)
 
         return DeviceTelemetryState(
             mediaVolumePercent = ((mediaCur.toFloat() / mediaMax) * 100f).roundToInt().coerceIn(0, 100),
@@ -205,23 +428,28 @@ object KhizrSmartActionsHelper {
             hasFlashlight = hasFlash,
             isWifiEnabled = wifiOn,
             isBluetoothEnabled = btOn,
-            isAccessibilityEnabled = isA11yEnabled,
-            isNotificationListenerEnabled = isNotifEnabled
+            batteryPercent = batteryPct,
+            isBatteryCharging = isCharging,
+            batteryTempCelsius = tempC,
+            freeStorageGb = freeGb,
+            totalStorageGb = totalGb,
+            networkStatusLabel = networkLabel
         )
     }
 
-    fun isAccessibilityServiceEnabledInSettings(context: Context): Boolean {
-        if (!BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS) return false
-        val enabledServices = runCatching {
-            Settings.Secure.getString(
-                context.contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            )
-        }.getOrNull().orEmpty()
-        val expectedComponent = "${context.packageName}/com.example.smart.KhizrAccessibilityService"
-        val shortComponent = "${context.packageName}/.smart.KhizrAccessibilityService"
-        return enabledServices.contains(expectedComponent, ignoreCase = true) ||
-            enabledServices.contains(shortComponent, ignoreCase = true)
+    private fun readNetworkLabel(context: Context): String {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return "Unknown"
+        val network = cm.activeNetwork ?: return "Offline"
+        val caps = cm.getNetworkCapabilities(network) ?: return "Offline"
+        val transport = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile Data"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+            else -> "Connected"
+        }
+        val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return if (validated) "$transport (Online)" else "$transport (Limited)"
     }
 
     fun setMediaVolumePercent(context: Context, percent: Int): DeviceTelemetryState {
@@ -357,24 +585,6 @@ object KhizrSmartActionsHelper {
     fun openAirplaneModeSettings(context: Context): Result<Unit> = runCatching {
         context.startActivity(
             Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-    }
-
-    fun openAccessibilitySettings(context: Context): Result<Unit> = runCatching {
-        check(BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS) {
-            "Accessibility service is excluded from the public Google Play release."
-        }
-        context.startActivity(
-            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-    }
-
-    fun openNotificationListenerSettings(context: Context): Result<Unit> = runCatching {
-        check(BuildConfig.ENABLE_PERSONAL_DEVICE_ACCESS) {
-            "Notification listener is excluded from the public Google Play release."
-        }
-        context.startActivity(
-            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }
 
