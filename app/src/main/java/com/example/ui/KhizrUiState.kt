@@ -14,6 +14,7 @@ import com.example.model.KhizrUserPreferences
 import com.example.smart.AutomationExecutionState
 import com.example.smart.DeviceTelemetryState
 import com.example.smart.InstalledAppInfo
+import com.example.voice.AlwaysActivePhase
 import com.example.voice.KhizrTtsEngine
 
 data class KhizrUiState(
@@ -45,6 +46,11 @@ data class KhizrUiState(
     val isWakeServiceRunning: Boolean = false,
     val wakeStatusNote: String = "Manual microphone mode active (Wake service off).",
     val wakeLastHeard: String = "",
+    val isOnline: Boolean = true,
+    val networkLabel: String = "Checking…",
+    val isGeminiConnected: Boolean = false,
+    val alwaysActivePhase: AlwaysActivePhase = AlwaysActivePhase.STOPPED,
+    val isAlwaysActivePaused: Boolean = false,
     val imageState: KhizrImageState = KhizrImageState.Idle,
     val selectedSourceBitmap: Bitmap? = null,
     val pendingAttachment: KhizrPendingAttachment? = null,

@@ -27,6 +27,8 @@ class KhizrPreferencesRepository(private val context: Context) {
         val VOICE_PITCH = floatPreferencesKey("voice_pitch")
         val VOICE_RATE = floatPreferencesKey("voice_rate")
         val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
+        val ALWAYS_ACTIVE_ENABLED = booleanPreferencesKey("always_active_enabled")
+        val ALWAYS_ACTIVE_GREETING_ENABLED = booleanPreferencesKey("always_active_greeting_enabled")
         val ALLOWED_NOTIFICATION_PACKAGES = stringSetPreferencesKey("allowed_notification_packages")
     }
 
@@ -40,6 +42,8 @@ class KhizrPreferencesRepository(private val context: Context) {
             voicePitch = (prefs[Keys.VOICE_PITCH] ?: 0.72f).coerceIn(0.55f, 1.20f),
             voiceRate = (prefs[Keys.VOICE_RATE] ?: 0.94f).coerceIn(0.70f, 1.30f),
             wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false,
+            alwaysActiveEnabled = prefs[Keys.ALWAYS_ACTIVE_ENABLED] ?: false,
+            alwaysActiveGreetingEnabled = prefs[Keys.ALWAYS_ACTIVE_GREETING_ENABLED] ?: true,
             allowedNotificationPackages = prefs[Keys.ALLOWED_NOTIFICATION_PACKAGES] ?: emptySet()
         )
     }
@@ -77,6 +81,19 @@ class KhizrPreferencesRepository(private val context: Context) {
 
     suspend fun setWakeWordEnabled(enabled: Boolean) {
         context.khizrDataStore.edit { it[Keys.WAKE_WORD_ENABLED] = enabled }
+    }
+
+    suspend fun setAlwaysActiveEnabled(enabled: Boolean) {
+        context.khizrDataStore.edit {
+            it[Keys.ALWAYS_ACTIVE_ENABLED] = enabled
+            if (enabled) {
+                it[Keys.WAKE_WORD_ENABLED] = true
+            }
+        }
+    }
+
+    suspend fun setAlwaysActiveGreetingEnabled(enabled: Boolean) {
+        context.khizrDataStore.edit { it[Keys.ALWAYS_ACTIVE_GREETING_ENABLED] = enabled }
     }
 
     suspend fun toggleAllowedNotificationPackage(packageName: String, allowed: Boolean) {

@@ -274,13 +274,14 @@ class KhizrAiRepository {
      * Pre-initializes lazy Firebase AI GenerativeModel instances off the main thread
      * so the user's first query pays zero SDK instantiation overhead.
      */
-    suspend fun warmUp() = withContext(Dispatchers.IO) {
+    suspend fun warmUp(): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             primaryModel
             fastFallbackModel
+            true
         }.onFailure { err ->
             Log.d(TAG, "AI warmUp deferred until App Check/Firebase init: ${err.message}")
-        }
+        }.getOrDefault(false)
     }
 
     fun resetChatSession() {

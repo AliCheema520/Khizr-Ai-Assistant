@@ -59,7 +59,7 @@ class KhizrTtsEngine(
 
     companion object {
         const val LABEL_GEMINI_ALGENIB = "Gemini Algenib"
-        private const val FALLBACK_WAIT_TIMEOUT_MS = 1_500L
+        private const val FALLBACK_WAIT_TIMEOUT_MS = 3_000L
         private const val NATIVE_START_WATCHDOG_MS = 2_000L
     }
 

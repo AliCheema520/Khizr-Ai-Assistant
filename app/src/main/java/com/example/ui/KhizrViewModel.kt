@@ -10,21 +10,15 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.core.KhizrLatencyTracker
-import com.example.core.LatencyStage
+import com.example.core.KhizrAssistantRuntime
+import com.example.core.KhizrConnectivitySnapshot
 import com.example.data.ai.AttachmentLoadResult
-import com.example.data.ai.KhizrAiRepository
-import com.example.data.ai.KhizrImageRepository
 import com.example.data.ai.KhizrImageState
 import com.example.data.ai.KhizrMediaDocumentHelper
 import com.example.data.ai.KhizrPendingAttachment
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.ConversationSessionEntity
-import com.example.data.local.KhizrDatabase
-import com.example.data.local.KhizrHistoryRepository
 import com.example.data.local.KhizrNoteEntity
-import com.example.data.local.KhizrNotesRepository
-import com.example.data.local.KhizrPreferencesRepository
 import com.example.model.AssistantStatus
 import com.example.model.BuilderStudioState
 import com.example.model.BuilderTargetType
@@ -34,27 +28,17 @@ import com.example.model.KhizrUserPreferences
 import com.example.model.LanguageMode
 import com.example.model.ResponseStyle
 import com.example.model.VoiceInputEngine
-import com.example.smart.AppMatchResolution
 import com.example.smart.AutomationExecutionState
-import com.example.smart.AutomationRunSummary
 import com.example.smart.DeviceTelemetryState
 import com.example.smart.InstalledAppInfo
-import com.example.smart.KhizrAppCommandEngine
-import com.example.smart.KhizrAutomationEngine
 import com.example.smart.KhizrSmartActionsHelper
-import com.example.voice.AudioCaptureResult
-import com.example.voice.KhizrAudioRecorder
-import com.example.voice.KhizrSpeechRecognizer
-import com.example.voice.KhizrTtsEngine
+import com.example.voice.AlwaysActivePhase
 import com.example.voice.KhizrWakeWordService
 import com.example.voice.SpeechRecognitionPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -71,68 +55,58 @@ private const val TAG = "KhizrViewModel"
 @OptIn(ExperimentalCoroutinesApi::class)
 class KhizrViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val database = KhizrDatabase.getInstance(application)
-    private val historyRepo = KhizrHistoryRepository(database.khizrDao())
-    private val notesRepo = KhizrNotesRepository(database.khizrDao())
-    private val prefsRepo = KhizrPreferencesRepository(application)
-    private val aiRepo = KhizrAiRepository()
-    private val imageRepo = KhizrImageRepository()
-    private val audioRecorder = KhizrAudioRecorder()
-    private val speechRecognizer = KhizrSpeechRecognizer(application)
-    private val errorMessage = MutableStateFlow<String?>(null)
-    private val ttsEngine = KhizrTtsEngine(
-        context = application,
-        scope = viewModelScope,
-        onError = { message -> errorMessage.value = message },
-        onPlaybackFinished = { resumeWakeServiceIfEnabled() }
-    )
+    private val runtime = KhizrAssistantRuntime.getInstance(application)
 
+    private val historyRepo = runtime.historyRepo
+    private val notesRepo = runtime.notesRepo
+    private val prefsRepo = runtime.prefsRepo
+    private val aiRepo = runtime.aiRepo
+    private val imageRepo = runtime.imageRepo
+    private val audioRecorder = runtime.audioRecorder
+    private val speechRecognizer = runtime.speechRecognizer
+    private val ttsEngine = runtime.ttsEngine
+    private val automationEngine = runtime.automationEngine
+
+    private val errorMessage = runtime.errorMessage
     private val currentDestination = MutableStateFlow(KhizrDestination.SPLASH)
     private val backStack = mutableListOf<KhizrDestination>()
     private val returnDestinationAfterListening = MutableStateFlow<KhizrDestination?>(null)
 
-    private val activeSessionId = MutableStateFlow<Long?>(null)
-    private val streamingReply = MutableStateFlow("")
-    private val lastUserUtterance = MutableStateFlow("")
-    private val isGenerating = MutableStateFlow(false)
-    private val isTranscribing = MutableStateFlow(false)
-    private val hasMicPermission = MutableStateFlow(false)
-    private val imageState = MutableStateFlow<KhizrImageState>(KhizrImageState.Idle)
-    private val selectedSourceBitmap = MutableStateFlow<Bitmap?>(null)
-    private val pendingAttachment = MutableStateFlow<KhizrPendingAttachment?>(null)
-    private val builderState = MutableStateFlow(BuilderStudioState())
-    private val sharedIncomingText = MutableStateFlow<String?>(null)
-    private val installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
-    private val deviceTelemetry = MutableStateFlow(DeviceTelemetryState())
-    private val activeControlTask = MutableStateFlow<String?>(null)
-    private val pendingAppDisambiguation = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
-    private val isTorchOn = MutableStateFlow(false)
-    private val automationEngine = KhizrAutomationEngine(application)
-
-    private var activeGenerationJob: Job? = null
-    private var activeTranscriptionJob: Job? = null
-    private var activeImageJob: Job? = null
-    private var activeBuilderJob: Job? = null
-    private var voiceStartJob: Job? = null
-
-    private var inMemorySessionId: Long? = null
-    private val inMemoryMessages = mutableListOf<ChatMessageEntity>()
-    private var lastSubmittedPrompt: String = ""
-    private var lastSubmittedAtNs: Long = 0L
+    private val activeSessionId = runtime.activeSessionId
+    private val streamingReply = runtime.streamingReply
+    private val lastUserUtterance = runtime.lastUserUtterance
+    private val isGenerating = runtime.isGenerating
+    private val isTranscribing = runtime.isTranscribing
+    private val hasMicPermission = runtime.hasMicPermission
+    private val imageState = runtime.imageState
+    private val selectedSourceBitmap = runtime.selectedSourceBitmap
+    private val pendingAttachment = runtime.pendingAttachment
+    private val builderState = runtime.builderState
+    private val sharedIncomingText = runtime.sharedIncomingText
+    private val installedApps = runtime.installedApps
+    private val deviceTelemetry = runtime.deviceTelemetry
+    private val activeControlTask = runtime.activeControlTask
+    private val pendingAppDisambiguation = runtime.pendingAppDisambiguation
+    private val isTorchOn = runtime.isTorchOn
 
     init {
-        viewModelScope.launch { aiRepo.warmUp() }
-        ttsEngine.warmUp()
-        speechRecognizer.warmUp()
-        viewModelScope.launch(Dispatchers.IO) {
-            val fastList = KhizrSmartActionsHelper.queryLaunchableApps(getApplication(), includeIcons = false)
-            installedApps.value = fastList
-            installedApps.value = KhizrSmartActionsHelper.queryLaunchableApps(getApplication(), includeIcons = true)
+        viewModelScope.launch {
+            runtime.listeningScreenRequested.collect {
+                if (currentDestination.value != KhizrDestination.LISTENING &&
+                    currentDestination.value != KhizrDestination.SPLASH
+                ) {
+                    returnDestinationAfterListening.value = currentDestination.value
+                    currentDestination.value = KhizrDestination.LISTENING
+                }
+            }
         }
         viewModelScope.launch {
-            KhizrWakeWordService.wakeEvents.collect { event ->
-                handleWakeWordTriggered(event.commandText)
-            }
+            combine(speechRecognizer.isListening, audioRecorder.isRecording) { sr, rec -> sr || rec }
+                .collect { active ->
+                    if (!active && currentDestination.value == KhizrDestination.LISTENING) {
+                        restoreFromListeningIfNeeded()
+                    }
+                }
         }
     }
 
@@ -156,11 +130,7 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = emptyList()
     )
 
-    private val preferences = prefsRepo.preferencesFlow.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = KhizrUserPreferences()
-    )
+    private val preferences = runtime.preferences
 
     private data class CoreSlice(
         val destination: KhizrDestination,
@@ -192,12 +162,20 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
         val activeVoiceName: String
     )
 
+    private data class AlwaysActiveSlice(
+        val connectivity: KhizrConnectivitySnapshot,
+        val geminiConnected: Boolean,
+        val phase: AlwaysActivePhase,
+        val isPaused: Boolean
+    )
+
     private data class WakeAndMediaSlice(
         val isWakeRunning: Boolean,
         val wakeNote: String,
         val wakeHeard: String,
         val imgState: KhizrImageState,
-        val sourceBitmap: Bitmap?
+        val sourceBitmap: Bitmap?,
+        val alwaysActive: AlwaysActiveSlice
     )
 
     private data class DeviceSlice(
@@ -262,14 +240,37 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
         ::TtsSlice
     )
 
-    private val wakeAndMediaSlice = combine(
+    private val alwaysActiveSlice = combine(
+        runtime.networkMonitor.snapshot,
+        runtime.geminiConnectionReady,
+        runtime.alwaysActivePhase,
+        runtime.isPausedByUser,
+        ::AlwaysActiveSlice
+    )
+
+    private val wakeBaseSlice = combine(
         KhizrWakeWordService.isServiceRunning,
         KhizrWakeWordService.lastStatusNote,
         KhizrWakeWordService.lastHeardSnippet,
         imageState,
-        selectedSourceBitmap,
-        ::WakeAndMediaSlice
-    )
+        selectedSourceBitmap
+    ) { running, note, heard, img, bmp ->
+        listOf<Any?>(running, note, heard, img, bmp)
+    }
+
+    private val wakeAndMediaSlice = combine(
+        wakeBaseSlice,
+        alwaysActiveSlice
+    ) { base, aa ->
+        WakeAndMediaSlice(
+            isWakeRunning = base[0] as Boolean,
+            wakeNote = base[1] as String,
+            wakeHeard = base[2] as String,
+            imgState = base[3] as KhizrImageState,
+            sourceBitmap = base[4] as Bitmap?,
+            alwaysActive = aa
+        )
+    }
 
     private val hardwareControlSlice = combine(
         automationEngine.state,
@@ -380,6 +381,7 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
             else -> KhizrTab.VOICE
         }
 
+        val aa = inf.wakeAndMedia.alwaysActive
         KhizrUiState(
             currentDestination = core.destination,
             selectedTab = mappedTab,
@@ -409,6 +411,11 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
             isWakeServiceRunning = inf.wakeAndMedia.isWakeRunning,
             wakeStatusNote = inf.wakeAndMedia.wakeNote,
             wakeLastHeard = inf.wakeAndMedia.wakeHeard,
+            isOnline = aa.connectivity.isOnline,
+            networkLabel = aa.connectivity.networkLabel,
+            isGeminiConnected = aa.geminiConnected,
+            alwaysActivePhase = aa.phase,
+            isAlwaysActivePaused = aa.isPaused,
             imageState = inf.wakeAndMedia.imgState,
             selectedSourceBitmap = inf.wakeAndMedia.sourceBitmap,
             pendingAttachment = inf.workspace.pendingAttachment,
@@ -477,33 +484,31 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateMicPermission(granted: Boolean) {
-        hasMicPermission.value = granted
-        if (granted) errorMessage.value = null
+        runtime.updateMicPermission(granted)
     }
 
     fun clearError() {
         errorMessage.value = null
     }
 
-    fun onAppBackgrounded() {
-        voiceStartJob?.cancel()
-        activeTranscriptionJob?.cancel()
-        isTranscribing.value = false
-        audioRecorder.cancel()
-        speechRecognizer.cancel()
-        ttsEngine.stop()
-        resumeWakeServiceIfEnabled()
+    fun onAppResumed(context: Context) {
+        runtime.onAppResumed()
+        refreshSmartTelemetry(context)
     }
 
-    private fun resumeWakeServiceIfEnabled() {
-        if (preferences.value.wakeWordEnabled &&
-            hasMicPermission.value &&
-            !audioRecorder.isRecording.value &&
-            !speechRecognizer.isListening.value &&
-            !ttsEngine.isSpeaking.value &&
-            !ttsEngine.isPreparingSpeech.value
-        ) {
-            KhizrWakeWordService.resumeAfterActiveCapture()
+    fun onAppBackgrounded() {
+        runtime.setForegroundUiVisible(false)
+        // Preserve Always Active background voice cycles / TTS if user opted into Always Active!
+        val alwaysActiveOn = preferences.value.alwaysActiveEnabled || preferences.value.wakeWordEnabled
+        if (!alwaysActiveOn) {
+            runtime.voiceStartJob?.cancel()
+            runtime.activeTranscriptionJob?.cancel()
+            isTranscribing.value = false
+            audioRecorder.cancel()
+            speechRecognizer.cancel()
+            ttsEngine.stop()
+        } else {
+            runtime.resumeWakeServiceIfEnabled()
         }
     }
 
@@ -512,9 +517,10 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
 
         if (ttsEngine.isSpeaking.value || ttsEngine.isPreparingSpeech.value) {
             ttsEngine.stop()
+            runtime.resumeWakeServiceIfEnabled()
             return
         }
-        if (voiceStartJob?.isActive == true) {
+        if (runtime.voiceStartJob?.isActive == true) {
             cancelVoiceInteraction()
             return
         }
@@ -527,12 +533,12 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (isTranscribing.value) {
-            activeTranscriptionJob?.cancel()
+            runtime.activeTranscriptionJob?.cancel()
             isTranscribing.value = false
             return
         }
         if (isGenerating.value) {
-            activeGenerationJob?.cancel()
+            runtime.activeGenerationJob?.cancel()
             isGenerating.value = false
             streamingReply.value = ""
             return
@@ -541,17 +547,13 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelVoiceInteraction() {
-        voiceStartJob?.cancel()
-        activeTranscriptionJob?.cancel()
+        runtime.voiceStartJob?.cancel()
+        runtime.activeTranscriptionJob?.cancel()
         isTranscribing.value = false
         audioRecorder.cancel()
         speechRecognizer.cancel()
-        if (currentDestination.value == KhizrDestination.LISTENING) {
-            val returnTarget = returnDestinationAfterListening.value ?: KhizrDestination.DASHBOARD
-            returnDestinationAfterListening.value = null
-            currentDestination.value = returnTarget
-        }
-        resumeWakeServiceIfEnabled()
+        restoreFromListeningIfNeeded()
+        runtime.resumeWakeServiceIfEnabled()
     }
 
     fun startVoiceListening(openListeningScreen: Boolean = false) {
@@ -559,7 +561,7 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
             errorMessage.value = "Microphone permission is required for voice commands."
             return
         }
-        if (voiceStartJob?.isActive == true ||
+        if (runtime.voiceStartJob?.isActive == true ||
             audioRecorder.isRecording.value ||
             speechRecognizer.isListening.value ||
             isTranscribing.value ||
@@ -574,54 +576,10 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
             currentDestination.value = KhizrDestination.LISTENING
         }
 
-        val wasSpeaking = ttsEngine.isSpeaking.value
-        val wakeWasRunning = KhizrWakeWordService.isServiceRunning.value
-        if (wakeWasRunning) {
-            KhizrWakeWordService.pauseForActiveCapture()
-        }
-        ttsEngine.stop()
-        errorMessage.value = null
-
-        val preferredEngine = preferences.value.voiceInputEngine
-        val useGeminiAudio = preferredEngine == VoiceInputEngine.GEMINI_AUDIO || !speechRecognizer.isAvailable()
-
-        voiceStartJob = viewModelScope.launch {
-            if (wasSpeaking || wakeWasRunning) delay(120L)
-
-            if (useGeminiAudio) {
-                audioRecorder.startRecording(
-                    scope = viewModelScope,
-                    onComplete = { capture -> handleCapturedAudio(capture) },
-                    onError = { message ->
-                        errorMessage.value = message
-                        restoreFromListeningIfNeeded()
-                        resumeWakeServiceIfEnabled()
-                    }
-                )
-            } else {
-                speechRecognizer.startListening(
-                    languageMode = preferences.value.languageMode,
-                    onPartial = { partial -> lastUserUtterance.value = partial },
-                    onFinalResult = { transcript ->
-                        val cleaned = transcript.trim()
-                        if (cleaned.isEmpty()) {
-                            errorMessage.value = "Speech recognition returned an empty transcript."
-                            restoreFromListeningIfNeeded()
-                            resumeWakeServiceIfEnabled()
-                            return@startListening
-                        }
-                        lastUserUtterance.value = cleaned
-                        restoreFromListeningIfNeeded()
-                        sendMessage(cleaned, fromVoice = true)
-                    },
-                    onError = { message ->
-                        errorMessage.value = message
-                        restoreFromListeningIfNeeded()
-                        resumeWakeServiceIfEnabled()
-                    }
-                )
-            }
-        }
+        runtime.startCompleteCommandListening(
+            fromHandsFreeWake = false,
+            onBeforeErrorOrFinish = { restoreFromListeningIfNeeded() }
+        )
     }
 
     private fun restoreFromListeningIfNeeded() {
@@ -632,460 +590,26 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun handleWakeWordTriggered(commandText: String) {
-        if (commandText.isNotBlank()) {
-            lastUserUtterance.value = commandText
-            sendMessage(commandText, fromVoice = true)
-        } else {
-            startVoiceListening(openListeningScreen = true)
-        }
-    }
-
-    private fun handleCapturedAudio(capture: AudioCaptureResult) {
-        val durationSec = String.format(Locale.US, "%.1f", capture.durationMs / 1000f)
-        if (capture.peakRms < 0.0002f) {
-            errorMessage.value =
-                "Audio capture error: Microphone returned digital silence (${durationSec}s, peak ${capture.peakDbfs} dBFS)."
-            restoreFromListeningIfNeeded()
-            return
-        }
-        if (isTranscribing.value || isGenerating.value) return
-
-        ttsEngine.stop()
-        errorMessage.value = null
-        activeTranscriptionJob?.cancel()
-        activeTranscriptionJob = viewModelScope.launch {
-            isTranscribing.value = true
-            KhizrLatencyTracker.markStart(LatencyStage.SPEECH_RECOGNITION)
-            val currentLang = preferences.value.languageMode
-            try {
-                val sttResult = aiRepo.transcribeAudio(capture.wavBytes, currentLang)
-                val recognizedTranscript = sttResult.transcript.trim()
-                if (recognizedTranscript.isEmpty()) {
-                    val reason = sttResult.diagnosticReason.ifBlank {
-                        "No intelligible words were recognized in the audio clip."
-                    }
-                    errorMessage.value = "Transcription error (${durationSec}s): $reason"
-                    restoreFromListeningIfNeeded()
-                    resumeWakeServiceIfEnabled()
-                    return@launch
-                }
-                KhizrLatencyTracker.markEnd(LatencyStage.SPEECH_RECOGNITION)
-                isTranscribing.value = false
-                lastUserUtterance.value = recognizedTranscript
-                restoreFromListeningIfNeeded()
-                sendMessage(recognizedTranscript, fromVoice = true)
-            } catch (e: TimeoutCancellationException) {
-                errorMessage.value = "Audio transcription timed out after ${durationSec}s."
-                restoreFromListeningIfNeeded()
-                resumeWakeServiceIfEnabled()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                errorMessage.value = "Transcription error: ${e.localizedMessage ?: e.javaClass.simpleName}"
-                restoreFromListeningIfNeeded()
-                resumeWakeServiceIfEnabled()
-            } finally {
-                isTranscribing.value = false
-            }
-        }
-    }
-
     fun sendMessage(rawText: String, fromVoice: Boolean = false) {
-        submitMessageInternal(rawPrompt = rawText, fromVoice = fromVoice, explicitAppChoice = null)
-    }
-
-    private fun submitMessageInternal(
-        rawPrompt: String,
-        fromVoice: Boolean,
-        explicitAppChoice: InstalledAppInfo?
-    ) {
-        val prompt = rawPrompt.trim()
         val currentAttachment = pendingAttachment.value
-        if ((prompt.isEmpty() && currentAttachment == null) || isGenerating.value) return
-
-        if (currentAttachment != null && explicitAppChoice == null) {
-            analyzePendingAttachment(question = prompt, attachmentOverride = currentAttachment)
+        if (currentAttachment != null) {
+            analyzePendingAttachment(question = rawText.trim(), attachmentOverride = currentAttachment)
             return
         }
-
-        val nowNs = System.nanoTime()
-        if (prompt == lastSubmittedPrompt && (nowNs - lastSubmittedAtNs) < 1_200_000_000L) {
-            Log.d(TAG, "Ignoring duplicate rapid submission.")
-            return
-        }
-        lastSubmittedPrompt = prompt
-        lastSubmittedAtNs = nowNs
-
-        KhizrLatencyTracker.markStart(LatencyStage.COMMAND_SUBMISSION)
-
-        voiceStartJob?.cancel()
-        if (!fromVoice) {
-            activeTranscriptionJob?.cancel()
-            isTranscribing.value = false
-            audioRecorder.cancel()
-            speechRecognizer.cancel()
-        }
-        ttsEngine.stop()
-        errorMessage.value = null
-        lastUserUtterance.value = prompt
-        isGenerating.value = true
-        streamingReply.value = ""
-
-        val existingSessionId = activeSessionId.value
-        val currentPrefs = preferences.value
-        val currentLang = currentPrefs.languageMode
-
-        val fastMemoryHistory: List<ChatMessageEntity>? = when {
-            existingSessionId == null -> emptyList()
-            inMemorySessionId == existingSessionId -> inMemoryMessages.toList()
-            activeMessages.value.firstOrNull()?.sessionId == existingSessionId -> activeMessages.value
-            else -> null
-        }
-
-        activeGenerationJob?.cancel()
-        activeGenerationJob = viewModelScope.launch {
-            try {
-                val priorHistory = fastMemoryHistory ?: withContext(Dispatchers.IO) {
-                    historyRepo.getMessagesOnce(existingSessionId!!)
-                }
-
-                // Persist Room session + user message asynchronously on Dispatchers.IO so Gemini starts immediately
-                val sessionPersistDeferred = async(Dispatchers.IO) {
-                    val resolvedId = existingSessionId ?: historyRepo.createSession(
-                        firstUserMessage = prompt,
-                        languageMode = currentLang
-                    )
-                    historyRepo.appendMessage(
-                        sessionId = resolvedId,
-                        role = ChatMessageEntity.ROLE_USER,
-                        content = prompt,
-                        languageTag = currentLang.code
-                    )
-                    resolvedId
-                }
-
-                KhizrLatencyTracker.markEnd(LatencyStage.COMMAND_SUBMISSION)
-
-                // Phase 1 Mobile App Manager: handle disambiguation selection or natural-language app launch
-                val pendingCandidates = pendingAppDisambiguation.value
-                val clarifiedApp = explicitAppChoice ?: if (pendingCandidates.isNotEmpty()) {
-                    KhizrAppCommandEngine.parseClarificationSelection(prompt, pendingCandidates)
-                } else {
-                    null
-                }
-                if (pendingCandidates.isNotEmpty() || explicitAppChoice != null) {
-                    pendingAppDisambiguation.value = emptyList()
-                }
-
-                val handledLocally = if (clarifiedApp != null) {
-                    executeResolvedAppLaunch(
-                        app = clarifiedApp,
-                        prompt = prompt,
-                        priorHistory = priorHistory,
-                        existingSessionId = existingSessionId,
-                        sessionPersistDeferred = sessionPersistDeferred,
-                        currentPrefs = currentPrefs,
-                        fromVoice = fromVoice
-                    )
-                    true
-                } else {
-                    val directQuery = KhizrAppCommandEngine.parseAppOpenCommand(prompt)?.rawQuery
-                    val candidateQuery = directQuery ?: if (KhizrAppCommandEngine.hasIndirectAppOpenCue(prompt)) {
-                        activeControlTask.value = "Analyzing app launch intent via Gemini…"
-                        val appsNow = ensureInstalledAppsLoaded()
-                        aiRepo.classifyAppLaunchIntent(prompt, appsNow.map { it.label })?.appQuery
-                    } else {
-                        null
-                    }
-
-                    if (!candidateQuery.isNullOrBlank()) {
-                        activeControlTask.value = "Locating \"$candidateQuery\" on device…"
-                        val appsNow = ensureInstalledAppsLoaded()
-                        when (val resolution = KhizrAppCommandEngine.resolveAppMatch(candidateQuery, appsNow)) {
-                            is AppMatchResolution.ExactMatch -> executeResolvedAppLaunch(
-                                app = resolution.app,
-                                prompt = prompt,
-                                priorHistory = priorHistory,
-                                existingSessionId = existingSessionId,
-                                sessionPersistDeferred = sessionPersistDeferred,
-                                currentPrefs = currentPrefs,
-                                fromVoice = fromVoice
-                            )
-                            is AppMatchResolution.Ambiguous -> {
-                                pendingAppDisambiguation.value = resolution.candidates
-                                val clarifyText = KhizrAppCommandEngine.formatClarificationPrompt(
-                                    resolution = resolution,
-                                    languageMode = currentLang
-                                )
-                                commitLocalAssistantTurn(
-                                    prompt = prompt,
-                                    assistantReply = clarifyText,
-                                    priorHistory = priorHistory,
-                                    existingSessionId = existingSessionId,
-                                    sessionPersistDeferred = sessionPersistDeferred,
-                                    currentPrefs = currentPrefs,
-                                    fromVoice = fromVoice
-                                )
-                            }
-                            is AppMatchResolution.NotFound -> {
-                                val notFoundText = KhizrAppCommandEngine.formatNotFoundMessage(
-                                    query = resolution.query,
-                                    languageMode = currentLang,
-                                    userText = prompt
-                                )
-                                commitLocalAssistantTurn(
-                                    prompt = prompt,
-                                    assistantReply = notFoundText,
-                                    priorHistory = priorHistory,
-                                    existingSessionId = existingSessionId,
-                                    sessionPersistDeferred = sessionPersistDeferred,
-                                    currentPrefs = currentPrefs,
-                                    fromVoice = fromVoice
-                                )
-                            }
-                        }
-                        true
-                    } else {
-                        // Intent-Based Smart Automation & Device Controls (Option 3 — Play-safe across all builds)
-                        val deterministicPlan = KhizrAppCommandEngine.parseAutomationPlan(prompt)
-                        val automationPlan = deterministicPlan ?: if (
-                            KhizrAppCommandEngine.hasIndirectAutomationCue(prompt)
-                        ) {
-                            activeControlTask.value = "Planning smart actions via Gemini…"
-                            val appsNow = ensureInstalledAppsLoaded()
-                            aiRepo.planAutomationSteps(prompt, appsNow.map { it.label })
-                        } else {
-                            null
-                        }
-
-                        if (!automationPlan.isNullOrEmpty()) {
-                            val appsNow = ensureInstalledAppsLoaded()
-                            val summary = automationEngine.executePlan(
-                                goal = prompt,
-                                initialSteps = automationPlan,
-                                installedApps = appsNow,
-                                onTorchStateChanged = { isTorchOn.value = it },
-                                onSaveNote = { title, content, isTodo ->
-                                    notesRepo.addNote(title, content, isTodo)
-                                }
-                            )
-                            deviceTelemetry.value = KhizrSmartActionsHelper.readDeviceTelemetry(getApplication())
-                            val replyText = formatAutomationReply(summary)
-                            commitLocalAssistantTurn(
-                                prompt = prompt,
-                                assistantReply = replyText,
-                                priorHistory = priorHistory,
-                                existingSessionId = existingSessionId,
-                                sessionPersistDeferred = sessionPersistDeferred,
-                                currentPrefs = currentPrefs,
-                                fromVoice = fromVoice
-                            )
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                }
-
-                if (handledLocally) {
-                    return@launch
-                }
-
-                val finalResponse = aiRepo.generateReply(
-                    sessionId = existingSessionId,
-                    history = priorHistory,
-                    userPrompt = prompt,
-                    languageMode = currentLang,
-                    responseStyle = currentPrefs.responseStyle,
-                    onPartialUpdate = { accumulated -> streamingReply.value = accumulated }
-                )
-
-                val resolvedSessionId = sessionPersistDeferred.await()
-                if (activeSessionId.value == null) {
-                    activeSessionId.value = resolvedSessionId
-                }
-                if (existingSessionId == null) {
-                    aiRepo.adoptLastChatSession(resolvedSessionId, turnMessageCount = 2)
-                }
-
-                if (finalResponse.isBlank()) {
-                    errorMessage.value = "KHIZR received an empty response. Please try again."
-                    if (fromVoice) resumeWakeServiceIfEnabled()
-                } else {
-                    if (inMemorySessionId != resolvedSessionId) {
-                        inMemorySessionId = resolvedSessionId
-                        inMemoryMessages.clear()
-                        inMemoryMessages.addAll(priorHistory)
-                    }
-                    inMemoryMessages.add(
-                        ChatMessageEntity(
-                            sessionId = resolvedSessionId,
-                            role = ChatMessageEntity.ROLE_USER,
-                            content = prompt,
-                            languageTag = currentLang.code
-                        )
-                    )
-                    inMemoryMessages.add(
-                        ChatMessageEntity(
-                            sessionId = resolvedSessionId,
-                            role = ChatMessageEntity.ROLE_MODEL,
-                            content = finalResponse,
-                            languageTag = currentLang.code
-                        )
-                    )
-
-                    // Save assistant response to Room concurrently while TTS prepares immediately
-                    launch(Dispatchers.IO) {
-                        historyRepo.appendMessage(
-                            sessionId = resolvedSessionId,
-                            role = ChatMessageEntity.ROLE_MODEL,
-                            content = finalResponse,
-                            languageTag = currentLang.code
-                        )
-                    }
-
-                    if (currentPrefs.autoSpeak) {
-                        KhizrWakeWordService.pauseForActiveCapture()
-                        ttsEngine.speak(
-                            text = finalResponse,
-                            languageMode = currentLang,
-                            pitch = currentPrefs.voicePitch,
-                            rate = currentPrefs.voiceRate
-                        )
-                    } else if (fromVoice) {
-                        resumeWakeServiceIfEnabled()
-                    }
-                }
-            } catch (e: TimeoutCancellationException) {
-                errorMessage.value = "Connection timed out. Please try again."
-                if (fromVoice) resumeWakeServiceIfEnabled()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "KHIZR AI inference failed", e)
-                errorMessage.value = e.localizedMessage
-                    ?: "Unable to reach KHIZR Neural Core. Check network and retry."
-                if (fromVoice) resumeWakeServiceIfEnabled()
-            } finally {
-                activeControlTask.value = null
-                streamingReply.value = ""
-                isGenerating.value = false
-            }
-        }
-    }
-
-    private suspend fun ensureInstalledAppsLoaded(): List<InstalledAppInfo> {
-        val existing = installedApps.value
-        if (existing.isNotEmpty()) return existing
-        val loaded = withContext(Dispatchers.IO) {
-            KhizrSmartActionsHelper.queryLaunchableApps(getApplication(), includeIcons = false)
-        }
-        installedApps.value = loaded
-        viewModelScope.launch(Dispatchers.IO) {
-            installedApps.value = KhizrSmartActionsHelper.queryLaunchableApps(getApplication(), includeIcons = true)
-        }
-        return loaded
-    }
-
-    private suspend fun executeResolvedAppLaunch(
-        app: InstalledAppInfo,
-        prompt: String,
-        priorHistory: List<ChatMessageEntity>,
-        existingSessionId: Long?,
-        sessionPersistDeferred: kotlinx.coroutines.Deferred<Long>,
-        currentPrefs: KhizrUserPreferences,
-        fromVoice: Boolean
-    ) {
-        activeControlTask.value = "Opening ${app.label}…"
-        val launchRes = KhizrSmartActionsHelper.launchApp(getApplication(), app.packageName)
-        val replyText = launchRes.fold(
-            onSuccess = {
-                KhizrAppCommandEngine.formatLaunchConfirmation(
-                    app = app,
-                    languageMode = currentPrefs.languageMode,
-                    userText = prompt
-                )
-            },
-            onFailure = { err ->
-                "Unable to open ${app.label}: ${err.localizedMessage ?: "Android rejected the launch intent."}"
-            }
+        runtime.submitMessageInternal(
+            rawPrompt = rawText,
+            fromVoice = fromVoice,
+            fromHandsFreeWake = false,
+            explicitAppChoice = null
         )
-        commitLocalAssistantTurn(
-            prompt = prompt,
-            assistantReply = replyText,
-            priorHistory = priorHistory,
-            existingSessionId = existingSessionId,
-            sessionPersistDeferred = sessionPersistDeferred,
-            currentPrefs = currentPrefs,
-            fromVoice = fromVoice
-        )
-    }
-
-    private suspend fun commitLocalAssistantTurn(
-        prompt: String,
-        assistantReply: String,
-        priorHistory: List<ChatMessageEntity>,
-        existingSessionId: Long?,
-        sessionPersistDeferred: kotlinx.coroutines.Deferred<Long>,
-        currentPrefs: KhizrUserPreferences,
-        fromVoice: Boolean
-    ) {
-        val currentLang = currentPrefs.languageMode
-        val resolvedSessionId = sessionPersistDeferred.await()
-        if (activeSessionId.value == null) {
-            activeSessionId.value = resolvedSessionId
-        }
-        if (existingSessionId == null) {
-            aiRepo.adoptLastChatSession(resolvedSessionId, turnMessageCount = 2)
-        }
-        if (inMemorySessionId != resolvedSessionId) {
-            inMemorySessionId = resolvedSessionId
-            inMemoryMessages.clear()
-            inMemoryMessages.addAll(priorHistory)
-        }
-        inMemoryMessages.add(
-            ChatMessageEntity(
-                sessionId = resolvedSessionId,
-                role = ChatMessageEntity.ROLE_USER,
-                content = prompt,
-                languageTag = currentLang.code
-            )
-        )
-        inMemoryMessages.add(
-            ChatMessageEntity(
-                sessionId = resolvedSessionId,
-                role = ChatMessageEntity.ROLE_MODEL,
-                content = assistantReply,
-                languageTag = currentLang.code
-            )
-        )
-        viewModelScope.launch(Dispatchers.IO) {
-            historyRepo.appendMessage(
-                sessionId = resolvedSessionId,
-                role = ChatMessageEntity.ROLE_MODEL,
-                content = assistantReply,
-                languageTag = currentLang.code
-            )
-        }
-        if (currentPrefs.autoSpeak) {
-            KhizrWakeWordService.pauseForActiveCapture()
-            ttsEngine.speak(
-                text = assistantReply,
-                languageMode = currentLang,
-                pitch = currentPrefs.voicePitch,
-                rate = currentPrefs.voiceRate
-            )
-        } else if (fromVoice) {
-            resumeWakeServiceIfEnabled()
-        }
     }
 
     fun selectDisambiguationApp(app: InstalledAppInfo) {
         pendingAppDisambiguation.value = emptyList()
-        submitMessageInternal(
+        runtime.submitMessageInternal(
             rawPrompt = "Open ${app.label}",
             fromVoice = false,
+            fromHandsFreeWake = false,
             explicitAppChoice = app
         )
     }
@@ -1109,8 +633,8 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
             imageState.value = KhizrImageState.Error("Please enter an image prompt first.")
             return
         }
-        activeImageJob?.cancel()
-        activeImageJob = viewModelScope.launch {
+        runtime.activeImageJob?.cancel()
+        runtime.activeImageJob = viewModelScope.launch {
             imageState.value = KhizrImageState.Loading
             try {
                 val bitmap = imageRepo.generateImage(clean)
@@ -1160,8 +684,8 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
             imageState.value = KhizrImageState.Error("Enter photo editing instructions first.")
             return
         }
-        activeImageJob?.cancel()
-        activeImageJob = viewModelScope.launch {
+        runtime.activeImageJob?.cancel()
+        runtime.activeImageJob = viewModelScope.launch {
             imageState.value = KhizrImageState.Loading
             try {
                 val edited = imageRepo.editImage(source, clean)
@@ -1295,8 +819,8 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
         val currentPrefs = preferences.value
         val currentLang = currentPrefs.languageMode
 
-        activeGenerationJob?.cancel()
-        activeGenerationJob = viewModelScope.launch {
+        runtime.activeGenerationJob?.cancel()
+        runtime.activeGenerationJob = viewModelScope.launch {
             try {
                 val savedImagePath = withContext(Dispatchers.IO) {
                     when (attachment) {
@@ -1383,12 +907,12 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
                 if (analysisReply.isBlank()) {
                     errorMessage.value = "KHIZR returned an empty analysis. Please try again."
                 } else {
-                    if (inMemorySessionId != resolvedSessionId) {
-                        inMemorySessionId = resolvedSessionId
-                        inMemoryMessages.clear()
-                        inMemoryMessages.addAll(priorHistory)
+                    if (runtime.inMemorySessionId != resolvedSessionId) {
+                        runtime.inMemorySessionId = resolvedSessionId
+                        runtime.inMemoryMessages.clear()
+                        runtime.inMemoryMessages.addAll(priorHistory)
                     }
-                    inMemoryMessages.add(
+                    runtime.inMemoryMessages.add(
                         ChatMessageEntity(
                             sessionId = resolvedSessionId,
                             role = ChatMessageEntity.ROLE_USER,
@@ -1397,7 +921,7 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
                             imagePath = savedImagePath
                         )
                     )
-                    inMemoryMessages.add(
+                    runtime.inMemoryMessages.add(
                         ChatMessageEntity(
                             sessionId = resolvedSessionId,
                             role = ChatMessageEntity.ROLE_MODEL,
@@ -1463,7 +987,7 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
             )
             return
         }
-        activeBuilderJob?.cancel()
+        runtime.activeBuilderJob?.cancel()
         val cleanTitle = cleanPrompt.lineSequence().firstOrNull()?.take(42).orEmpty().ifBlank {
             targetType.displayName
         }
@@ -1476,7 +1000,7 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
             error = null
         )
         val currentLang = preferences.value.languageMode
-        activeBuilderJob = viewModelScope.launch {
+        runtime.activeBuilderJob = viewModelScope.launch {
             try {
                 val finalCode = aiRepo.generateBuilderProject(
                     targetType = targetType,
@@ -1517,12 +1041,12 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopBuilderGeneration() {
-        activeBuilderJob?.cancel()
+        runtime.activeBuilderJob?.cancel()
         builderState.value = builderState.value.copy(isGenerating = false)
     }
 
     fun clearBuilderProject() {
-        activeBuilderJob?.cancel()
+        runtime.activeBuilderJob?.cancel()
         builderState.value = BuilderStudioState(targetType = builderState.value.targetType)
     }
 
@@ -1645,15 +1169,15 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startNewSession() {
-        activeGenerationJob?.cancel()
-        activeTranscriptionJob?.cancel()
-        voiceStartJob?.cancel()
+        runtime.activeGenerationJob?.cancel()
+        runtime.activeTranscriptionJob?.cancel()
+        runtime.voiceStartJob?.cancel()
         ttsEngine.stop()
         audioRecorder.cancel()
         speechRecognizer.cancel()
         aiRepo.resetChatSession()
-        inMemorySessionId = null
-        inMemoryMessages.clear()
+        runtime.inMemorySessionId = null
+        runtime.inMemoryMessages.clear()
         pendingAppDisambiguation.value = emptyList()
         pendingAttachment.value = null
         activeControlTask.value = null
@@ -1672,9 +1196,9 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
             val loaded = historyRepo.getMessagesOnce(sessionId)
             withContext(Dispatchers.Main) {
                 if (activeSessionId.value == sessionId) {
-                    inMemorySessionId = sessionId
-                    inMemoryMessages.clear()
-                    inMemoryMessages.addAll(loaded)
+                    runtime.inMemorySessionId = sessionId
+                    runtime.inMemoryMessages.clear()
+                    runtime.inMemoryMessages.addAll(loaded)
                 }
             }
         }
@@ -1710,7 +1234,7 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopSpeaking() {
         ttsEngine.stop()
-        resumeWakeServiceIfEnabled()
+        runtime.resumeWakeServiceIfEnabled()
     }
 
     fun testVoice() {
@@ -1737,8 +1261,8 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setVoiceInputEngine(engine: VoiceInputEngine) {
-        voiceStartJob?.cancel()
-        activeTranscriptionJob?.cancel()
+        runtime.voiceStartJob?.cancel()
+        runtime.activeTranscriptionJob?.cancel()
         isTranscribing.value = false
         audioRecorder.cancel()
         speechRecognizer.cancel()
@@ -1766,18 +1290,27 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setWakeWordEnabled(context: Context, enabled: Boolean) {
-        if (enabled && !hasMicPermission.value) {
-            errorMessage.value = "Microphone permission is required before starting Hey KHIZR."
-            return
-        }
-        viewModelScope.launch {
-            prefsRepo.setWakeWordEnabled(enabled)
-        }
-        if (enabled) {
-            KhizrWakeWordService.start(context)
-        } else {
-            KhizrWakeWordService.stop(context)
-        }
+        runtime.setAlwaysActiveEnabled(enabled)
+    }
+
+    fun setAlwaysActiveEnabled(enabled: Boolean) {
+        runtime.setAlwaysActiveEnabled(enabled)
+    }
+
+    fun setAlwaysActiveGreetingEnabled(enabled: Boolean) {
+        runtime.setAlwaysActiveGreetingEnabled(enabled)
+    }
+
+    fun pauseAlwaysActive() {
+        runtime.pauseAlwaysActive()
+    }
+
+    fun resumeAlwaysActive() {
+        runtime.resumeAlwaysActive()
+    }
+
+    fun stopAlwaysActive() {
+        runtime.stopAlwaysActiveCompletely()
     }
 
     fun refreshSmartTelemetry(context: Context) {
@@ -1828,23 +1361,5 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
     fun stopAutomationImmediately() {
         automationEngine.cancelImmediately()
         activeControlTask.value = null
-    }
-
-    private fun formatAutomationReply(summary: AutomationRunSummary): String {
-        val joined = summary.outputMessages.filter { it.isNotBlank() }.joinToString("\n")
-        return if (joined.isNotBlank()) joined else "Smart action completed."
-    }
-
-    override fun onCleared() {
-        super.onCleared()
-        automationEngine.cancelImmediately()
-        activeGenerationJob?.cancel()
-        activeTranscriptionJob?.cancel()
-        activeImageJob?.cancel()
-        activeBuilderJob?.cancel()
-        voiceStartJob?.cancel()
-        audioRecorder.cancel()
-        speechRecognizer.release()
-        ttsEngine.release()
     }
 }

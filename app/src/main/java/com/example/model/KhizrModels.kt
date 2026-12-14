@@ -233,6 +233,8 @@ data class KhizrUserPreferences(
     val voicePitch: Float = 0.72f,
     val voiceRate: Float = 0.94f,
     val wakeWordEnabled: Boolean = false,
+    val alwaysActiveEnabled: Boolean = false,
+    val alwaysActiveGreetingEnabled: Boolean = true,
     val allowedNotificationPackages: Set<String> = emptySet()
 )
 

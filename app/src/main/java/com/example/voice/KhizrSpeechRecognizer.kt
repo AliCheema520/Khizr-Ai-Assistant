@@ -151,6 +151,10 @@ class KhizrSpeechRecognizer(private val context: Context) {
     private var readyTimeoutRunnable: Runnable? = null
     private var endOfSpeechWatchdogRunnable: Runnable? = null
 
+    private var activeCompleteSilenceMs: Long = COMPLETE_SILENCE_MS
+    private var activePossibleSilenceMs: Long = POSSIBLE_SILENCE_MS
+    private var activeMinSpeechMs: Long = MIN_SPEECH_INPUT_MS
+
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
 
     /**
@@ -171,6 +175,9 @@ class KhizrSpeechRecognizer(private val context: Context) {
 
     fun startListening(
         languageMode: LanguageMode,
+        completeSilenceMs: Long = COMPLETE_SILENCE_MS,
+        possibleSilenceMs: Long = POSSIBLE_SILENCE_MS,
+        minSpeechMs: Long = MIN_SPEECH_INPUT_MS,
         onPartial: (String) -> Unit,
         onFinalResult: (String) -> Unit,
         onError: (String) -> Unit
@@ -196,6 +203,9 @@ class KhizrSpeechRecognizer(private val context: Context) {
             activeOnPartial = onPartial
             activeOnFinal = onFinalResult
             activeOnError = onError
+            activeCompleteSilenceMs = completeSilenceMs.coerceIn(700L, 4_000L)
+            activePossibleSilenceMs = possibleSilenceMs.coerceIn(500L, 3_000L)
+            activeMinSpeechMs = minSpeechMs.coerceIn(400L, 2_500L)
             retriedWithFallbackLocale = false
             retriedAfterBusy = false
             resultDelivered = false
@@ -238,9 +248,9 @@ class KhizrSpeechRecognizer(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, MIN_SPEECH_INPUT_MS)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, COMPLETE_SILENCE_MS)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, POSSIBLE_SILENCE_MS)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, activeMinSpeechMs)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, activeCompleteSilenceMs)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, activePossibleSilenceMs)
             }
 
             armReadyTimeout(token, localeTag)

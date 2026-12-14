@@ -143,6 +143,7 @@ sealed interface KhizrLaunchPayload {
     val id: Long
     data class SharedText(override val id: Long, val text: String) : KhizrLaunchPayload
     data class WidgetAction(override val id: Long, val action: String) : KhizrLaunchPayload
+    data class ResumeAlwaysActive(override val id: Long) : KhizrLaunchPayload
 }
 
 @Composable
@@ -174,7 +175,7 @@ fun KhizrApp(
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.updateMicPermission(checkMicPermission())
-        viewModel.refreshSmartTelemetry(context)
+        viewModel.onAppResumed(context)
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         viewModel.onAppBackgrounded()
@@ -183,7 +184,7 @@ fun KhizrApp(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ ->
-        viewModel.setWakeWordEnabled(context, true)
+        viewModel.setAlwaysActiveEnabled(true)
     }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
@@ -201,7 +202,7 @@ fun KhizrApp(
                 ) {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 } else {
-                    viewModel.setWakeWordEnabled(context, true)
+                    viewModel.setAlwaysActiveEnabled(true)
                 }
             } else if (pendingListenAfterGrant) {
                 val showFullListening = pendingListeningScreen
@@ -237,7 +238,7 @@ fun KhizrApp(
 
     val handleWakeToggle: (Boolean) -> Unit = { enabled ->
         if (!enabled) {
-            viewModel.setWakeWordEnabled(context, false)
+            viewModel.setAlwaysActiveEnabled(false)
         } else if (!checkMicPermission()) {
             pendingWakeAfterGrant = true
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -249,7 +250,7 @@ fun KhizrApp(
         ) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            viewModel.setWakeWordEnabled(context, true)
+            viewModel.setAlwaysActiveEnabled(true)
         }
     }
 
@@ -288,6 +289,10 @@ fun KhizrApp(
         when (payload) {
             is KhizrLaunchPayload.SharedText -> viewModel.handleSharedIncomingText(payload.text)
             is KhizrLaunchPayload.WidgetAction -> viewModel.handleWidgetLaunchAction(payload.action)
+            is KhizrLaunchPayload.ResumeAlwaysActive -> {
+                handleWakeToggle(true)
+                viewModel.navigateTo(KhizrDestination.WAKE_WORD)
+            }
         }
         onConsumeLaunchPayload()
     }
@@ -574,7 +579,11 @@ fun KhizrApp(
 
                                     KhizrDestination.WAKE_WORD -> WakeWordScreen(
                                         uiState = uiState,
-                                        onToggleWakeWord = handleWakeToggle,
+                                        onToggleAlwaysActive = handleWakeToggle,
+                                        onToggleGreeting = viewModel::setAlwaysActiveGreetingEnabled,
+                                        onPauseAlwaysActive = viewModel::pauseAlwaysActive,
+                                        onResumeAlwaysActive = viewModel::resumeAlwaysActive,
+                                        onStopAlwaysActive = viewModel::stopAlwaysActive,
                                         onRequestMicPermission = { requestMicAndOptionallyListen(false, false) },
                                         onTestManualListening = { requestMicAndOptionallyListen(true, true) },
                                         onOpenAppSettings = openAndroidAppSettings,

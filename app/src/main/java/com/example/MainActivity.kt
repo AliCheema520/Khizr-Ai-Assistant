@@ -13,6 +13,7 @@ import com.example.core.configureAppCheck
 import com.example.ui.KhizrApp
 import com.example.ui.KhizrLaunchPayload
 import com.example.ui.theme.KhizrTheme
+import com.example.voice.KhizrBootUnlockReceiver
 import com.example.widget.KhizrQuickWidgetProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -54,6 +55,12 @@ class MainActivity : ComponentActivity() {
 
     private fun extractLaunchPayload(incoming: Intent?) {
         if (incoming == null) return
+
+        if (incoming.getBooleanExtra(KhizrBootUnlockReceiver.EXTRA_RESUME_ALWAYS_ACTIVE, false)) {
+            incoming.removeExtra(KhizrBootUnlockReceiver.EXTRA_RESUME_ALWAYS_ACTIVE)
+            pendingLaunchPayload.value = KhizrLaunchPayload.ResumeAlwaysActive(id = System.nanoTime())
+            return
+        }
 
         val widgetAction = incoming.getStringExtra(KhizrQuickWidgetProvider.EXTRA_WIDGET_ACTION)
         if (!widgetAction.isNullOrBlank()) {
