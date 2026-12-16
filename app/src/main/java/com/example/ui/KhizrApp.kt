@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.Manifest
+import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -9,8 +10,10 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
@@ -33,6 +37,7 @@ import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,10 +60,13 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -67,17 +75,23 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
+import com.example.auth.authStateFlow
 import com.example.model.AiToolId
 import com.example.model.KhizrDestination
 import com.example.ui.components.KhizrAtmosphereBackground
 import com.example.ui.components.KhizrNavigationDrawerContent
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.AiToolsScreen
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BuilderStudioScreen
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.DashboardScreen
@@ -86,6 +100,7 @@ import com.example.ui.screens.IntegrationsScreen
 import com.example.ui.screens.ListeningScreen
 import com.example.ui.screens.NotesTodoScreen
 import com.example.ui.screens.PrivacySecurityScreen
+import com.example.ui.screens.ProfileSetupEditScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SmartActionsScreen
 import com.example.ui.screens.SmartFeaturesScreen
@@ -103,6 +118,9 @@ import com.example.ui.theme.IceCyan
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.PulseEmerald
 import com.example.ui.theme.TelemetrySlate
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 private data class BottomNavSpec(
@@ -149,11 +167,55 @@ sealed interface KhizrLaunchPayload {
 @Composable
 fun KhizrApp(
     launchPayload: KhizrLaunchPayload? = null,
-    onConsumeLaunchPayload: () -> Unit = {},
-    viewModel: KhizrViewModel = viewModel()
+    onConsumeLaunchPayload: () -> Unit = {}
+) {
+    var splashCompleted by rememberSaveable { mutableStateOf(false) }
+    val authFlow = remember { Firebase.auth.authStateFlow() }
+    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    if (!splashCompleted) {
+        SplashScreen(onFinished = { splashCompleted = true })
+        return
+    }
+
+    val signedInUser = currentUser
+    if (signedInUser == null) {
+        AuthScreen()
+        return
+    }
+
+    key(signedInUser.uid) {
+        val factory = remember(signedInUser.uid) {
+            viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]) as Application
+                    KhizrViewModel(app, signedInUser.uid)
+                }
+            }
+        }
+        val scopedViewModel: KhizrViewModel = viewModel(
+            key = "khizr_vm_${signedInUser.uid}",
+            factory = factory
+        )
+        KhizrAuthenticatedAppContent(
+            currentUser = signedInUser,
+            launchPayload = launchPayload,
+            onConsumeLaunchPayload = onConsumeLaunchPayload,
+            viewModel = scopedViewModel
+        )
+    }
+}
+
+@Composable
+private fun KhizrAuthenticatedAppContent(
+    currentUser: FirebaseUser,
+    launchPayload: KhizrLaunchPayload?,
+    onConsumeLaunchPayload: () -> Unit,
+    viewModel: KhizrViewModel
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
@@ -183,7 +245,10 @@ fun KhizrApp(
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { _ ->
+    ) { isGranted ->
+        if (!isGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            viewModel.notifyNotificationPermissionMissing()
+        }
         viewModel.setAlwaysActiveEnabled(true)
     }
 
@@ -284,7 +349,10 @@ fun KhizrApp(
         }
     }
 
-    LaunchedEffect(launchPayload?.id) {
+    val profileCompleted = uiState.activeProfile?.profileCompleted ?: uiState.preferences.profileCompleted
+
+    LaunchedEffect(launchPayload?.id, uiState.isProfileLoading, profileCompleted) {
+        if (uiState.isProfileLoading || !profileCompleted) return@LaunchedEffect
         val payload = launchPayload ?: return@LaunchedEffect
         when (payload) {
             is KhizrLaunchPayload.SharedText -> viewModel.handleSharedIncomingText(payload.text)
@@ -297,13 +365,63 @@ fun KhizrApp(
         onConsumeLaunchPayload()
     }
 
-    val isFullScreenOverlay = uiState.currentDestination == KhizrDestination.SPLASH ||
-        uiState.currentDestination == KhizrDestination.LISTENING
-
-    if (uiState.currentDestination == KhizrDestination.SPLASH) {
-        SplashScreen(onFinished = viewModel::completeSplash)
+    // Loading user profile from Firestore right after Google Sign-In
+    if (uiState.isProfileLoading && uiState.activeProfile == null) {
+        KhizrAtmosphereBackground(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(color = BrightGold)
+                    Text(
+                        text = "Restoring your KHIZR profile…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = FrostWhite
+                    )
+                }
+            }
+        }
         return
     }
+
+    // First-time profile setup gate for newly registered accounts
+    if (!profileCompleted) {
+        ProfileSetupEditScreen(
+            isFirstTimeSetup = true,
+            accountEmail = currentUser.email,
+            suggestedFullName = currentUser.displayName,
+            suggestedPhotoUrl = currentUser.photoUrl?.toString(),
+            uiState = uiState,
+            onSaveProfile = { fullName, displayName, photoData, clearPhoto, lang, voice ->
+                viewModel.saveUserProfile(
+                    fullName = fullName,
+                    preferredDisplayName = displayName,
+                    profilePictureData = photoData,
+                    clearProfilePicture = clearPhoto,
+                    languageMode = lang,
+                    voiceOption = voice
+                )
+            },
+            onPreviewVoice = { voice, lang, name ->
+                viewModel.previewVoice(
+                    voiceOption = voice,
+                    overrideLanguage = lang,
+                    overrideDisplayName = name
+                )
+            },
+            onStopVoice = viewModel::stopSpeaking,
+            onClearError = viewModel::clearProfileSaveError,
+            onSignOut = { viewModel.signOut(credentialManager) }
+        )
+        return
+    }
+
+    val isFullScreenOverlay = uiState.currentDestination == KhizrDestination.LISTENING ||
+        uiState.currentDestination == KhizrDestination.PROFILE_SETUP
 
     uiState.automationState.pendingConfirmationStep?.let { pendingStep ->
         AlertDialog(
@@ -344,7 +462,11 @@ fun KhizrApp(
                     selectedAiToolId = null
                     viewModel.navigateTo(dest)
                 },
-                onToggleWakeWord = handleWakeToggle
+                onToggleWakeWord = handleWakeToggle,
+                onSignOut = {
+                    coroutineScope.launch { drawerState.close() }
+                    viewModel.signOut(credentialManager)
+                }
             )
         }
     ) {
@@ -462,6 +584,36 @@ fun KhizrApp(
                                 when (destination) {
                                     KhizrDestination.SPLASH -> Unit
 
+                                    KhizrDestination.PROFILE_SETUP,
+                                    KhizrDestination.PROFILE_EDIT -> ProfileSetupEditScreen(
+                                        isFirstTimeSetup = false,
+                                        accountEmail = currentUser.email,
+                                        suggestedFullName = currentUser.displayName,
+                                        suggestedPhotoUrl = currentUser.photoUrl?.toString(),
+                                        uiState = uiState,
+                                        onSaveProfile = { fullName, displayName, photoData, clearPhoto, lang, voice ->
+                                            viewModel.saveUserProfile(
+                                                fullName = fullName,
+                                                preferredDisplayName = displayName,
+                                                profilePictureData = photoData,
+                                                clearProfilePicture = clearPhoto,
+                                                languageMode = lang,
+                                                voiceOption = voice
+                                            )
+                                        },
+                                        onPreviewVoice = { voice, lang, name ->
+                                            viewModel.previewVoice(
+                                                voiceOption = voice,
+                                                overrideLanguage = lang,
+                                                overrideDisplayName = name
+                                            )
+                                        },
+                                        onStopVoice = viewModel::stopSpeaking,
+                                        onClearError = viewModel::clearProfileSaveError,
+                                        onSignOut = { viewModel.signOut(credentialManager) },
+                                        onBack = { viewModel.navigateBack() }
+                                    )
+
                                     KhizrDestination.DASHBOARD -> DashboardScreen(
                                         uiState = uiState,
                                         onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
@@ -515,6 +667,7 @@ fun KhizrApp(
                                         onSelectDisambiguationApp = viewModel::selectDisambiguationApp,
                                         onStopAutomation = viewModel::stopAutomationImmediately,
                                         onConfirmAutomationStep = viewModel::resolveAutomationConfirmation,
+                                        onDismissActionClarification = viewModel::dismissPendingActionClarification,
                                         onBack = { viewModel.navigateBack() }
                                     )
 
@@ -574,18 +727,25 @@ fun KhizrApp(
                                         onVoiceRateChange = viewModel::setVoiceRate,
                                         onTestVoice = viewModel::testVoice,
                                         onStopVoice = viewModel::stopSpeaking,
-                                        onBackToVoice = { viewModel.navigateBack() }
+                                        onBackToVoice = { viewModel.navigateBack() },
+                                        onPreviewVoice = { voice -> viewModel.previewVoice(voice) },
+                                        onSaveVoicePreference = { voice -> viewModel.saveVoiceSelection(voice) },
+                                        onOpenEditProfile = { viewModel.navigateTo(KhizrDestination.PROFILE_EDIT) }
                                     )
 
                                     KhizrDestination.WAKE_WORD -> WakeWordScreen(
                                         uiState = uiState,
                                         onToggleAlwaysActive = handleWakeToggle,
                                         onToggleGreeting = viewModel::setAlwaysActiveGreetingEnabled,
+                                        onToggleQuietHours = viewModel::setQuietHoursEnabled,
+                                        onAdjustQuietStartHour = viewModel::adjustQuietStartHour,
+                                        onAdjustQuietEndHour = viewModel::adjustQuietEndHour,
                                         onPauseAlwaysActive = viewModel::pauseAlwaysActive,
                                         onResumeAlwaysActive = viewModel::resumeAlwaysActive,
                                         onStopAlwaysActive = viewModel::stopAlwaysActive,
                                         onRequestMicPermission = { requestMicAndOptionallyListen(false, false) },
                                         onTestManualListening = { requestMicAndOptionallyListen(true, true) },
+                                        onOpenBatterySettings = { viewModel.openBatteryOptimizationSettings(context) },
                                         onOpenAppSettings = openAndroidAppSettings,
                                         onBack = { viewModel.navigateBack() }
                                     )
@@ -616,6 +776,7 @@ fun KhizrApp(
                                         onRunAutomationCommand = { cmd -> viewModel.sendMessage(cmd) },
                                         onStopAutomation = viewModel::stopAutomationImmediately,
                                         onConfirmAutomationStep = viewModel::resolveAutomationConfirmation,
+                                        onDismissActionClarification = viewModel::dismissPendingActionClarification,
                                         onNotify = { msg ->
                                             coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
                                         },
@@ -634,7 +795,8 @@ fun KhizrApp(
                                         onOpenAppSettings = openAndroidAppSettings,
                                         onOpenHistory = { viewModel.navigateTo(KhizrDestination.HISTORY) },
                                         onClearAllHistory = viewModel::clearAllHistory,
-                                        onBack = { viewModel.navigateBack() }
+                                        onBack = { viewModel.navigateBack() },
+                                        onOpenEditProfile = { viewModel.navigateTo(KhizrDestination.PROFILE_EDIT) }
                                     )
 
                                     KhizrDestination.ABOUT -> AboutScreen(

@@ -20,27 +20,39 @@ import com.example.data.local.KhizrDatabase
 import com.example.data.local.KhizrHistoryRepository
 import com.example.data.local.KhizrNotesRepository
 import com.example.data.local.KhizrPreferencesRepository
+import com.example.data.remote.KhizrProfileRepository
+import com.example.intelligence.KhizrIntelligenceHub
+import com.example.intelligence.SecurityActionOutcome
 import com.example.model.BuilderStudioState
+import com.example.model.KhizrUserProfile
 import com.example.model.KhizrUserPreferences
 import com.example.model.LanguageMode
 import com.example.model.VoiceInputEngine
 import com.example.smart.AppMatchResolution
+import com.example.smart.AutomationActionType
 import com.example.smart.AutomationRunSummary
 import com.example.smart.AutomationStep
+import com.example.smart.ClarificationResolution
 import com.example.smart.DeviceTelemetryState
 import com.example.smart.InstalledAppInfo
 import com.example.smart.KhizrAppCommandEngine
 import com.example.smart.KhizrAutomationEngine
 import com.example.smart.KhizrSmartActionsHelper
+import com.example.smart.PendingActionClarification
+import com.example.smart.SmartActionCoordinator
+import com.example.smart.SmartActionReportFormatter
 import com.example.voice.AlwaysActiveGreetingPolicy
 import com.example.voice.AlwaysActivePhase
 import com.example.voice.AudioCaptureResult
+import com.example.voice.BatteryOemReadinessState
 import com.example.voice.KhizrAlwaysActivePolicy
 import com.example.voice.KhizrAudioRecorder
+import com.example.voice.KhizrBatteryOemHelper
 import com.example.voice.KhizrBootUnlockReceiver
 import com.example.voice.KhizrSpeechRecognizer
 import com.example.voice.KhizrTtsEngine
 import com.example.voice.KhizrWakeWordService
+import com.example.voice.TrailingCommandCompleteness
 import com.example.voice.UnlockAction
 import com.example.voice.VoiceConfirmationDecision
 import com.example.voice.VoiceConfirmationMatcher
@@ -62,6 +74,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Calendar
 import java.util.Locale
 
 private const val TAG = "KhizrAssistantRuntime"
@@ -80,6 +93,7 @@ class KhizrAssistantRuntime private constructor(context: Context) {
     val historyRepo = KhizrHistoryRepository(database.khizrDao())
     val notesRepo = KhizrNotesRepository(database.khizrDao())
     val prefsRepo = KhizrPreferencesRepository(appContext)
+    val profileRepo = KhizrProfileRepository(appContext)
     val aiRepo = KhizrAiRepository()
     val imageRepo = KhizrImageRepository()
     val networkMonitor = KhizrNetworkMonitor(appContext)
@@ -96,6 +110,22 @@ class KhizrAssistantRuntime private constructor(context: Context) {
         onError = { message -> errorMessage.value = message },
         onPlaybackFinished = { onTtsPlaybackFinished() }
     )
+
+    val intelligenceHub: KhizrIntelligenceHub by lazy {
+        KhizrIntelligenceHub(
+            context = appContext,
+            aiRepository = aiRepo,
+            imageRepository = imageRepo,
+            networkMonitor = networkMonitor,
+            historyRepository = historyRepo,
+            notesRepository = notesRepo,
+            preferencesRepository = prefsRepo,
+            speechRecognizer = speechRecognizer,
+            audioRecorder = audioRecorder,
+            ttsEngine = ttsEngine,
+            automationEngine = automationEngine
+        )
+    }
 
     private val initialPrefsLoaded = CompletableDeferred<KhizrUserPreferences>()
 
@@ -137,7 +167,19 @@ class KhizrAssistantRuntime private constructor(context: Context) {
     val deviceTelemetry = MutableStateFlow(DeviceTelemetryState())
     val activeControlTask = MutableStateFlow<String?>(null)
     val pendingAppDisambiguation = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
+    val pendingActionClarification = MutableStateFlow<PendingActionClarification?>(null)
     val isTorchOn = MutableStateFlow(false)
+
+    fun dismissPendingActionClarification() {
+        val pending = pendingActionClarification.value ?: return
+        pendingActionClarification.value = null
+        intelligenceHub.security.recordAction(
+            category = "CLARIFICATION",
+            actionName = pending.actionType.name,
+            outcome = SecurityActionOutcome.REJECTED_BY_USER,
+            detail = "User dismissed clarification: ${pending.question}"
+        )
+    }
 
     private val _alwaysActivePhase = MutableStateFlow(AlwaysActivePhase.STOPPED)
     val alwaysActivePhase: StateFlow<AlwaysActivePhase> = _alwaysActivePhase.asStateFlow()
@@ -151,8 +193,19 @@ class KhizrAssistantRuntime private constructor(context: Context) {
     private val _hasForegroundUi = MutableStateFlow(false)
     val hasForegroundUi: StateFlow<Boolean> = _hasForegroundUi.asStateFlow()
 
+    val batteryOemReadiness = MutableStateFlow(KhizrBatteryOemHelper.readStatus(appContext))
+
     private val _listeningScreenRequested = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 2)
     val listeningScreenRequested: kotlinx.coroutines.flow.SharedFlow<Unit> = _listeningScreenRequested
+
+    private val _activeUserId = MutableStateFlow<String?>(null)
+    val activeUserId: StateFlow<String?> = _activeUserId.asStateFlow()
+
+    private val _activeProfile = MutableStateFlow<KhizrUserProfile?>(null)
+    val activeProfile: StateFlow<KhizrUserProfile?> = _activeProfile.asStateFlow()
+
+    private val _isProfileLoading = MutableStateFlow(false)
+    val isProfileLoading: StateFlow<Boolean> = _isProfileLoading.asStateFlow()
 
     var activeGenerationJob: Job? = null
     var activeTranscriptionJob: Job? = null
@@ -160,6 +213,7 @@ class KhizrAssistantRuntime private constructor(context: Context) {
     var activeBuilderJob: Job? = null
     var voiceStartJob: Job? = null
     private var confirmationVoiceJob: Job? = null
+    private var profileObserverJob: Job? = null
 
     var inMemorySessionId: Long? = null
     val inMemoryMessages = mutableListOf<ChatMessageEntity>()
@@ -169,10 +223,13 @@ class KhizrAssistantRuntime private constructor(context: Context) {
     @Volatile
     private var pendingPostVoiceCallback: (() -> Unit)? = null
 
+    @Volatile
+    private var pendingAlwaysActiveOptIn: Boolean? = null
+
     init {
         networkMonitor.start()
         speechRecognizer.warmUp()
-        ttsEngine.warmUp()
+        ttsEngine.warmUp(preferences.value.selectedVoice)
         if (networkMonitor.isOnline.value) {
             warmUpGeminiConnection()
         }
@@ -209,8 +266,17 @@ class KhizrAssistantRuntime private constructor(context: Context) {
         }
     }
 
+    fun notifyNotificationPermissionMissing() {
+        errorMessage.value =
+            "Notifications permission was denied — Android may hide KHIZR's status bar notification and Stop/Pause controls until you allow Notifications in App Info."
+    }
+
     fun setForegroundUiVisible(visible: Boolean) {
         _hasForegroundUi.value = visible
+    }
+
+    fun refreshBatteryOemStatus() {
+        batteryOemReadiness.value = KhizrBatteryOemHelper.readStatus(appContext)
     }
 
     fun warmUpGeminiConnection() {
@@ -220,10 +286,80 @@ class KhizrAssistantRuntime private constructor(context: Context) {
         }
     }
 
+    fun bindAuthenticatedUser(uid: String) {
+        if (uid.isBlank()) return
+        if (_activeUserId.value == uid && profileObserverJob?.isActive == true) return
+
+        profileObserverJob?.cancel()
+        if (_activeUserId.value != null && _activeUserId.value != uid) {
+            resetTransientConversationState()
+        }
+        _activeUserId.value = uid
+        _activeProfile.value = null
+        _isProfileLoading.value = true
+
+        profileObserverJob = runtimeScope.launch {
+            prefsRepo.prepareUserSession(uid)
+            withContext(Dispatchers.IO) {
+                if (prefsRepo.claimLegacyDataIfUnclaimed(uid)) {
+                    historyRepo.claimLegacySessionsForUser(uid)
+                    notesRepo.claimLegacyNotesForUser(uid)
+                }
+            }
+            try {
+                profileRepo.observeUserProfile(uid).collect { remoteProfile ->
+                    _activeProfile.value = remoteProfile
+                    _isProfileLoading.value = false
+                    if (remoteProfile != null) {
+                        prefsRepo.syncFromCloudProfile(remoteProfile)
+                        ttsEngine.warmUp(remoteProfile.resolvedVoiceOption())
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Profile sync stream ended for $uid: ${e.message}")
+                _isProfileLoading.value = false
+            }
+        }
+    }
+
+    suspend fun clearSessionForSignOut() {
+        profileObserverJob?.cancel()
+        profileObserverJob = null
+        stopAlwaysActiveCompletely(notifyService = true)
+        resetTransientConversationState()
+        _activeUserId.value = null
+        _activeProfile.value = null
+        _isProfileLoading.value = false
+        prefsRepo.clearSessionOnSignOut()
+    }
+
+    private fun resetTransientConversationState() {
+        activeGenerationJob?.cancel()
+        activeTranscriptionJob?.cancel()
+        voiceStartJob?.cancel()
+        confirmationVoiceJob?.cancel()
+        ttsEngine.stop()
+        audioRecorder.cancel()
+        speechRecognizer.cancel()
+        aiRepo.resetChatSession()
+        inMemorySessionId = null
+        inMemoryMessages.clear()
+        activeSessionId.value = null
+        streamingReply.value = ""
+        lastUserUtterance.value = ""
+        pendingAppDisambiguation.value = emptyList()
+        pendingActionClarification.value = null
+        pendingAttachment.value = null
+        activeControlTask.value = null
+        errorMessage.value = null
+    }
+
     private fun onNetworkRestored() {
         Log.i(TAG, "Network restored (${networkMonitor.snapshot.value.networkLabel}); warming Gemini.")
         warmUpGeminiConnection()
-        ttsEngine.warmUp()
+        ttsEngine.warmUp(preferences.value.selectedVoice)
 
         val wakeRunning = KhizrWakeWordService.isServiceRunning.value
         if (wakeRunning && !_isPausedByUser.value) {
@@ -245,6 +381,9 @@ class KhizrAssistantRuntime private constructor(context: Context) {
 
     fun onWakeServiceStarted(reason: String) {
         _isPausedByUser.value = false
+        if (reason == "user_opt_in" || reason == "user_resume" || reason == "notification") {
+            pendingAlwaysActiveOptIn = true
+        }
         val online = networkMonitor.refreshNow().isOnline
         _alwaysActivePhase.value = if (online) {
             AlwaysActivePhase.STANDBY_WAKE
@@ -257,7 +396,7 @@ class KhizrAssistantRuntime private constructor(context: Context) {
         }
         if (online) {
             warmUpGeminiConnection()
-            ttsEngine.warmUp()
+            ttsEngine.warmUp(preferences.value.selectedVoice)
             maybeAnnounceGreeting()
         }
     }
@@ -336,9 +475,11 @@ class KhizrAssistantRuntime private constructor(context: Context) {
             errorMessage.value = "Microphone permission is required before activating Always Active mode."
             return
         }
+        pendingAlwaysActiveOptIn = enabled
         _isPausedByUser.value = false
         runtimeScope.launch {
             prefsRepo.setAlwaysActiveEnabled(enabled)
+            pendingAlwaysActiveOptIn = null
         }
         if (enabled) {
             KhizrBootUnlockReceiver.dismissStandbyNotification(appContext)
@@ -352,6 +493,18 @@ class KhizrAssistantRuntime private constructor(context: Context) {
     fun setAlwaysActiveGreetingEnabled(enabled: Boolean) {
         runtimeScope.launch {
             prefsRepo.setAlwaysActiveGreetingEnabled(enabled)
+        }
+    }
+
+    fun setQuietHoursEnabled(enabled: Boolean) {
+        runtimeScope.launch {
+            prefsRepo.setQuietHoursEnabled(enabled)
+        }
+    }
+
+    fun setQuietHoursWindow(startHour: Int, endHour: Int) {
+        runtimeScope.launch {
+            prefsRepo.setQuietHoursWindow(startHour, endHour)
         }
     }
 
@@ -400,6 +553,7 @@ class KhizrAssistantRuntime private constructor(context: Context) {
     }
 
     fun stopAlwaysActiveCompletely(notifyService: Boolean = true) {
+        pendingAlwaysActiveOptIn = false
         _isPausedByUser.value = false
         voiceStartJob?.cancel()
         confirmationVoiceJob?.cancel()
@@ -415,6 +569,7 @@ class KhizrAssistantRuntime private constructor(context: Context) {
         runtimeScope.launch {
             prefsRepo.setAlwaysActiveEnabled(false)
             prefsRepo.setWakeWordEnabled(false)
+            pendingAlwaysActiveOptIn = null
         }
         KhizrBootUnlockReceiver.dismissStandbyNotification(appContext)
         if (notifyService) {
@@ -433,13 +588,22 @@ class KhizrAssistantRuntime private constructor(context: Context) {
     private fun maybeAnnounceGreetingInternal(prefs: KhizrUserPreferences) {
         val online = networkMonitor.isOnline.value
         val hasMic = checkMicPermissionSync()
+        val effectiveAlwaysActive = pendingAlwaysActiveOptIn ?: prefs.alwaysActiveEnabled
+        val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val inQuietHours = KhizrAlwaysActivePolicy.isWithinQuietHours(
+            hourOfDay = currentHour,
+            startHour = prefs.quietHoursStartHour,
+            endHour = prefs.quietHoursEndHour,
+            quietHoursEnabled = prefs.quietHoursEnabled
+        )
         if (!greetingPolicy.shouldAnnounceGreeting(
-                alwaysActiveEnabled = prefs.alwaysActiveEnabled,
+                alwaysActiveEnabled = effectiveAlwaysActive,
                 greetingEnabled = prefs.alwaysActiveGreetingEnabled,
                 hasMicPermission = hasMic,
                 isOnline = online,
                 isUserPaused = _isPausedByUser.value,
-                nowMs = System.currentTimeMillis()
+                nowMs = System.currentTimeMillis(),
+                inQuietHours = inQuietHours
             )
         ) {
             return
@@ -464,17 +628,19 @@ class KhizrAssistantRuntime private constructor(context: Context) {
             prefs.languageMode
         }
         ttsEngine.speak(
-            text = KhizrAlwaysActivePolicy.VOICE_GREETING_MESSAGE,
+            text = KhizrAlwaysActivePolicy.buildPersonalizedVoiceGreeting(prefs.userName),
             languageMode = greetingLang,
             pitch = prefs.voicePitch,
-            rate = prefs.voiceRate
+            rate = prefs.voiceRate,
+            voiceOption = prefs.selectedVoice
         )
     }
 
     /**
      * Entry point called when "Hey KHIZR" wake phrase is recognized by [KhizrWakeWordService].
      * - Never activates if user paused Always Active or mic permission is missing.
-     * - If the user only spoke "Hey KHIZR", starts full-command listening with end-of-speech detection.
+     * - Rejects incomplete trailing fragments (e.g. just "Hey KHIZR open") so KHIZR listens for
+     *   the full command before calling Gemini.
      */
     fun onWakeWordTriggered(
         rawTranscript: String,
@@ -488,7 +654,8 @@ class KhizrAssistantRuntime private constructor(context: Context) {
         val cleanedTrailing = KhizrAlwaysActivePolicy.stripLeadingWakePhrase(trailingCommand)
             .ifBlank { KhizrAlwaysActivePolicy.stripLeadingWakePhrase(rawTranscript) }
 
-        if (cleanedTrailing.isNotBlank()) {
+        val completeness = KhizrAlwaysActivePolicy.evaluateTrailingCommand(cleanedTrailing)
+        if (completeness == TrailingCommandCompleteness.COMPLETE) {
             lastUserUtterance.value = cleanedTrailing
             submitMessageInternal(
                 rawPrompt = cleanedTrailing,
@@ -743,10 +910,12 @@ class KhizrAssistantRuntime private constructor(context: Context) {
                     }
                 }
 
+                val activeUid = _activeUserId.value ?: currentPrefs.activeUserId
                 val sessionPersistDeferred = async(Dispatchers.IO) {
                     val resolvedId = existingSessionId ?: historyRepo.createSession(
                         firstUserMessage = prompt,
-                        languageMode = currentLang
+                        languageMode = currentLang,
+                        ownerUid = activeUid
                     )
                     historyRepo.appendMessage(
                         sessionId = resolvedId,
@@ -759,6 +928,7 @@ class KhizrAssistantRuntime private constructor(context: Context) {
 
                 KhizrLatencyTracker.markEnd(LatencyStage.COMMAND_SUBMISSION)
 
+                val pendingClarification = pendingActionClarification.value
                 val pendingCandidates = pendingAppDisambiguation.value
                 val clarifiedApp = explicitAppChoice ?: if (pendingCandidates.isNotEmpty()) {
                     KhizrAppCommandEngine.parseClarificationSelection(prompt, pendingCandidates)
@@ -769,51 +939,40 @@ class KhizrAssistantRuntime private constructor(context: Context) {
                     pendingAppDisambiguation.value = emptyList()
                 }
 
-                val handledLocally = if (clarifiedApp != null) {
-                    executeResolvedAppLaunch(
-                        app = clarifiedApp,
-                        prompt = prompt,
-                        priorHistory = priorHistory,
-                        existingSessionId = existingSessionId,
-                        sessionPersistDeferred = sessionPersistDeferred,
-                        currentPrefs = currentPrefs,
-                        fromVoice = fromVoice
-                    )
-                    true
-                } else {
-                    val directQuery = KhizrAppCommandEngine.parseAppOpenCommand(prompt)?.rawQuery
-                    val candidateQuery = directQuery ?: if (
-                        networkMonitor.isOnline.value && KhizrAppCommandEngine.hasIndirectAppOpenCue(prompt)
-                    ) {
-                        activeControlTask.value = "Analyzing app launch intent via Gemini…"
-                        val appsNow = ensureInstalledAppsLoaded()
-                        aiRepo.classifyAppLaunchIntent(prompt, appsNow.map { it.label })?.appQuery
-                    } else {
-                        null
+                val handledLocally = when {
+                    clarifiedApp != null -> {
+                        pendingActionClarification.value = null
+                        executeResolvedAppLaunch(
+                            app = clarifiedApp,
+                            prompt = prompt,
+                            priorHistory = priorHistory,
+                            existingSessionId = existingSessionId,
+                            sessionPersistDeferred = sessionPersistDeferred,
+                            currentPrefs = currentPrefs,
+                            fromVoice = fromVoice
+                        )
+                        true
                     }
 
-                    if (!candidateQuery.isNullOrBlank()) {
-                        activeControlTask.value = "Locating \"$candidateQuery\" on device…"
-                        val appsNow = ensureInstalledAppsLoaded()
-                        when (val resolution = KhizrAppCommandEngine.resolveAppMatch(candidateQuery, appsNow)) {
-                            is AppMatchResolution.ExactMatch -> executeResolvedAppLaunch(
-                                app = resolution.app,
-                                prompt = prompt,
-                                priorHistory = priorHistory,
-                                existingSessionId = existingSessionId,
-                                sessionPersistDeferred = sessionPersistDeferred,
-                                currentPrefs = currentPrefs,
-                                fromVoice = fromVoice
+                    pendingClarification != null -> {
+                        when (
+                            val resolution = SmartActionCoordinator.resolveClarificationReply(
+                                pending = pendingClarification,
+                                rawReply = prompt,
+                                languageMode = currentLang
                             )
-                            is AppMatchResolution.Ambiguous -> {
-                                pendingAppDisambiguation.value = resolution.candidates
-                                val clarifyText = KhizrAppCommandEngine.formatClarificationPrompt(
-                                    resolution = resolution,
-                                    languageMode = currentLang
+                        ) {
+                            is ClarificationResolution.Cancelled -> {
+                                pendingActionClarification.value = null
+                                intelligenceHub.security.recordAction(
+                                    category = "CLARIFICATION",
+                                    actionName = pendingClarification.actionType.name,
+                                    outcome = SecurityActionOutcome.REJECTED_BY_USER,
+                                    detail = "Clarification cancelled by user"
                                 )
                                 commitLocalAssistantTurn(
                                     prompt = prompt,
-                                    assistantReply = clarifyText,
+                                    assistantReply = resolution.reply,
                                     priorHistory = priorHistory,
                                     existingSessionId = existingSessionId,
                                     sessionPersistDeferred = sessionPersistDeferred,
@@ -821,71 +980,186 @@ class KhizrAssistantRuntime private constructor(context: Context) {
                                     fromVoice = fromVoice
                                 )
                             }
-                            is AppMatchResolution.NotFound -> {
-                                val notFoundText = KhizrAppCommandEngine.formatNotFoundMessage(
-                                    query = resolution.query,
-                                    languageMode = currentLang,
-                                    userText = prompt
-                                )
+
+                            is ClarificationResolution.StillNeedsDetail -> {
                                 commitLocalAssistantTurn(
                                     prompt = prompt,
-                                    assistantReply = notFoundText,
+                                    assistantReply = resolution.prompt,
                                     priorHistory = priorHistory,
                                     existingSessionId = existingSessionId,
                                     sessionPersistDeferred = sessionPersistDeferred,
                                     currentPrefs = currentPrefs,
                                     fromVoice = fromVoice
+                                )
+                            }
+
+                            is ClarificationResolution.Resolved -> {
+                                pendingActionClarification.value = null
+                                executeSmartAutomationPlan(
+                                    goal = "${pendingClarification.originalPrompt} ($prompt)",
+                                    steps = listOf(resolution.step),
+                                    priorHistory = priorHistory,
+                                    existingSessionId = existingSessionId,
+                                    sessionPersistDeferred = sessionPersistDeferred,
+                                    currentPrefs = currentPrefs,
+                                    fromVoice = fromVoice,
+                                    fromHandsFreeWake = fromHandsFreeWake
                                 )
                             }
                         }
                         true
-                    } else {
-                        val deterministicPlan = KhizrAppCommandEngine.parseAutomationPlan(prompt)
-                        val automationPlan = deterministicPlan ?: if (
-                            networkMonitor.isOnline.value && KhizrAppCommandEngine.hasIndirectAutomationCue(prompt)
+                    }
+
+                    else -> {
+                        val directQuery = KhizrAppCommandEngine.parseAppOpenCommand(prompt)?.rawQuery
+                        val candidateQuery = directQuery ?: if (
+                            networkMonitor.isOnline.value && KhizrAppCommandEngine.hasIndirectAppOpenCue(prompt)
                         ) {
-                            activeControlTask.value = "Planning smart actions via Gemini…"
+                            activeControlTask.value = "Analyzing app launch intent via Gemini…"
                             val appsNow = ensureInstalledAppsLoaded()
-                            aiRepo.planAutomationSteps(prompt, appsNow.map { it.label })
+                            intelligenceHub.brain.classifyAppLaunch(prompt, appsNow.map { it.label })
                         } else {
                             null
                         }
 
-                        if (!automationPlan.isNullOrEmpty()) {
+                        if (!candidateQuery.isNullOrBlank()) {
+                            activeControlTask.value = "Locating \"$candidateQuery\" on device…"
                             val appsNow = ensureInstalledAppsLoaded()
-                            val observerJob = if (fromVoice || fromHandsFreeWake) {
-                                launchVoiceConfirmationWatcher(currentPrefs)
-                            } else {
-                                null
-                            }
-                            val summary = try {
-                                automationEngine.executePlan(
-                                    goal = prompt,
-                                    initialSteps = automationPlan,
-                                    installedApps = appsNow,
-                                    onTorchStateChanged = { isTorchOn.value = it },
-                                    onSaveNote = { title, content, isTodo ->
-                                        notesRepo.addNote(title, content, isTodo)
-                                    }
+                            when (val resolution = KhizrAppCommandEngine.resolveAppMatch(candidateQuery, appsNow)) {
+                                is AppMatchResolution.ExactMatch -> executeResolvedAppLaunch(
+                                    app = resolution.app,
+                                    prompt = prompt,
+                                    priorHistory = priorHistory,
+                                    existingSessionId = existingSessionId,
+                                    sessionPersistDeferred = sessionPersistDeferred,
+                                    currentPrefs = currentPrefs,
+                                    fromVoice = fromVoice
                                 )
-                            } finally {
-                                observerJob?.cancel()
-                                confirmationVoiceJob?.cancel()
+                                is AppMatchResolution.Ambiguous -> {
+                                    pendingAppDisambiguation.value = resolution.candidates
+                                    val clarifyText = KhizrAppCommandEngine.formatClarificationPrompt(
+                                        resolution = resolution,
+                                        languageMode = currentLang
+                                    )
+                                    commitLocalAssistantTurn(
+                                        prompt = prompt,
+                                        assistantReply = clarifyText,
+                                        priorHistory = priorHistory,
+                                        existingSessionId = existingSessionId,
+                                        sessionPersistDeferred = sessionPersistDeferred,
+                                        currentPrefs = currentPrefs,
+                                        fromVoice = fromVoice
+                                    )
+                                }
+                                is AppMatchResolution.NotFound -> {
+                                    val notFoundText = KhizrAppCommandEngine.formatNotFoundMessage(
+                                        query = resolution.query,
+                                        languageMode = currentLang,
+                                        userText = prompt
+                                    )
+                                    commitLocalAssistantTurn(
+                                        prompt = prompt,
+                                        assistantReply = notFoundText,
+                                        priorHistory = priorHistory,
+                                        existingSessionId = existingSessionId,
+                                        sessionPersistDeferred = sessionPersistDeferred,
+                                        currentPrefs = currentPrefs,
+                                        fromVoice = fromVoice
+                                    )
+                                }
                             }
-                            deviceTelemetry.value = KhizrSmartActionsHelper.readDeviceTelemetry(appContext)
-                            val replyText = formatAutomationReply(summary)
-                            commitLocalAssistantTurn(
-                                prompt = prompt,
-                                assistantReply = replyText,
-                                priorHistory = priorHistory,
-                                existingSessionId = existingSessionId,
-                                sessionPersistDeferred = sessionPersistDeferred,
-                                currentPrefs = currentPrefs,
-                                fromVoice = fromVoice
-                            )
                             true
                         } else {
-                            false
+                            val deterministicPlan = KhizrAppCommandEngine.parseAutomationPlan(prompt)
+                                ?: SmartActionCoordinator.expandSmartRoutinePlan(prompt)
+
+                            if (!deterministicPlan.isNullOrEmpty()) {
+                                executeSmartAutomationPlan(
+                                    goal = prompt,
+                                    steps = deterministicPlan,
+                                    priorHistory = priorHistory,
+                                    existingSessionId = existingSessionId,
+                                    sessionPersistDeferred = sessionPersistDeferred,
+                                    currentPrefs = currentPrefs,
+                                    fromVoice = fromVoice,
+                                    fromHandsFreeWake = fromHandsFreeWake
+                                )
+                                true
+                            } else {
+                                val localClarification = SmartActionCoordinator.detectUnderspecifiedAction(
+                                    rawPrompt = prompt,
+                                    languageMode = currentLang
+                                )
+                                if (localClarification != null) {
+                                    pendingActionClarification.value = localClarification
+                                    intelligenceHub.security.recordAction(
+                                        category = "CLARIFICATION",
+                                        actionName = localClarification.actionType.name,
+                                        outcome = SecurityActionOutcome.AWAITING_CONFIRMATION,
+                                        detail = localClarification.question
+                                    )
+                                    commitLocalAssistantTurn(
+                                        prompt = prompt,
+                                        assistantReply = localClarification.question,
+                                        priorHistory = priorHistory,
+                                        existingSessionId = existingSessionId,
+                                        sessionPersistDeferred = sessionPersistDeferred,
+                                        currentPrefs = currentPrefs,
+                                        fromVoice = fromVoice
+                                    )
+                                    true
+                                } else if (networkMonitor.isOnline.value && KhizrAppCommandEngine.hasIndirectAutomationCue(prompt)) {
+                                    activeControlTask.value = "Planning smart actions via Gemini…"
+                                    val appsNow = ensureInstalledAppsLoaded()
+                                    val plannerResult = intelligenceHub.brain.planAutomationWithClarification(
+                                        prompt = prompt,
+                                        installedAppNames = appsNow.map { it.label }
+                                    )
+                                    val geminiQuestion = plannerResult.clarificationQuestion
+                                    if (!geminiQuestion.isNullOrBlank()) {
+                                        val actionType = plannerResult.clarifyingActionType
+                                            ?: AutomationActionType.OPEN_APP
+                                        pendingActionClarification.value = PendingActionClarification(
+                                            actionType = actionType,
+                                            originalPrompt = prompt,
+                                            question = geminiQuestion,
+                                            exampleHint = ""
+                                        )
+                                        intelligenceHub.security.recordAction(
+                                            category = "CLARIFICATION",
+                                            actionName = actionType.name,
+                                            outcome = SecurityActionOutcome.AWAITING_CONFIRMATION,
+                                            detail = geminiQuestion
+                                        )
+                                        commitLocalAssistantTurn(
+                                            prompt = prompt,
+                                            assistantReply = geminiQuestion,
+                                            priorHistory = priorHistory,
+                                            existingSessionId = existingSessionId,
+                                            sessionPersistDeferred = sessionPersistDeferred,
+                                            currentPrefs = currentPrefs,
+                                            fromVoice = fromVoice
+                                        )
+                                        true
+                                    } else if (plannerResult.steps.isNotEmpty()) {
+                                        executeSmartAutomationPlan(
+                                            goal = prompt,
+                                            steps = plannerResult.steps,
+                                            priorHistory = priorHistory,
+                                            existingSessionId = existingSessionId,
+                                            sessionPersistDeferred = sessionPersistDeferred,
+                                            currentPrefs = currentPrefs,
+                                            fromVoice = fromVoice,
+                                            fromHandsFreeWake = fromHandsFreeWake
+                                        )
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                } else {
+                                    false
+                                }
+                            }
                         }
                     }
                 }
@@ -900,6 +1174,7 @@ class KhizrAssistantRuntime private constructor(context: Context) {
                     userPrompt = prompt,
                     languageMode = currentLang,
                     responseStyle = currentPrefs.responseStyle,
+                    userDisplayName = currentPrefs.userName,
                     onPartialUpdate = { accumulated -> streamingReply.value = accumulated }
                 )
 
@@ -1006,20 +1281,20 @@ class KhizrAssistantRuntime private constructor(context: Context) {
                                 possibleSilenceMs = 700L,
                                 onPartial = {},
                                 onFinalResult = { spoken ->
-                                    when (VoiceConfirmationMatcher.evaluate(spoken)) {
+                                    when (intelligenceHub.voice.evaluateSpokenConfirmation(spoken)) {
                                         VoiceConfirmationDecision.APPROVED ->
-                                            automationEngine.resolveConfirmation(true)
+                                            intelligenceHub.tasks.resolveConfirmation(true)
                                         VoiceConfirmationDecision.REJECTED ->
-                                            automationEngine.resolveConfirmation(false)
+                                            intelligenceHub.tasks.resolveConfirmation(false)
                                         VoiceConfirmationDecision.UNCLEAR -> {
                                             // Leave UI dialog active if unclear; user can tap dialog button
-                                            automationEngine.resolveConfirmation(false)
+                                            intelligenceHub.tasks.resolveConfirmation(false)
                                         }
                                     }
                                 },
                                 onError = {
                                     // Avoid hanging forever hands-free if no confirmation heard
-                                    automationEngine.resolveConfirmation(false)
+                                    intelligenceHub.tasks.resolveConfirmation(false)
                                 }
                             )
                         }
@@ -1028,7 +1303,8 @@ class KhizrAssistantRuntime private constructor(context: Context) {
                         text = promptText,
                         languageMode = prefs.languageMode,
                         pitch = prefs.voicePitch,
-                        rate = prefs.voiceRate
+                        rate = prefs.voiceRate,
+                        voiceOption = prefs.selectedVoice
                     )
                 }
             }
@@ -1043,7 +1319,8 @@ class KhizrAssistantRuntime private constructor(context: Context) {
             text = text,
             languageMode = prefs.languageMode,
             pitch = prefs.voicePitch,
-            rate = prefs.voiceRate
+            rate = prefs.voiceRate,
+            voiceOption = prefs.selectedVoice
         )
     }
 
@@ -1059,7 +1336,8 @@ class KhizrAssistantRuntime private constructor(context: Context) {
                 text = reply,
                 languageMode = prefs.languageMode,
                 pitch = prefs.voicePitch,
-                rate = prefs.voiceRate
+                rate = prefs.voiceRate,
+                voiceOption = prefs.selectedVoice
             )
         } else {
             resumeWakeServiceIfEnabled()
@@ -1129,7 +1407,7 @@ class KhizrAssistantRuntime private constructor(context: Context) {
         fromVoice: Boolean
     ) {
         activeControlTask.value = "Opening ${app.label}…"
-        val launchRes = KhizrSmartActionsHelper.launchApp(appContext, app.packageName)
+        val launchRes = intelligenceHub.androidControl.launchApp(app)
         val replyText = launchRes.fold(
             onSuccess = {
                 KhizrAppCommandEngine.formatLaunchConfirmation(
@@ -1202,9 +1480,50 @@ class KhizrAssistantRuntime private constructor(context: Context) {
         speakReplyOrStandby(assistantReply, currentPrefs, fromVoice)
     }
 
-    private fun formatAutomationReply(summary: AutomationRunSummary): String {
-        val joined = summary.outputMessages.filter { it.isNotBlank() }.joinToString("\n")
-        return if (joined.isNotBlank()) joined else "Smart action completed."
+    private suspend fun executeSmartAutomationPlan(
+        goal: String,
+        steps: List<AutomationStep>,
+        priorHistory: List<ChatMessageEntity>,
+        existingSessionId: Long?,
+        sessionPersistDeferred: kotlinx.coroutines.Deferred<Long>,
+        currentPrefs: KhizrUserPreferences,
+        fromVoice: Boolean,
+        fromHandsFreeWake: Boolean
+    ) {
+        val appsNow = ensureInstalledAppsLoaded()
+        val observerJob = if (fromVoice || fromHandsFreeWake) {
+            launchVoiceConfirmationWatcher(currentPrefs)
+        } else {
+            null
+        }
+        val summary = try {
+            intelligenceHub.tasks.executeTaskPlan(
+                goal = goal,
+                steps = steps,
+                installedApps = appsNow,
+                ownerUid = _activeUserId.value ?: currentPrefs.activeUserId,
+                onTorchStateChanged = { isTorchOn.value = it }
+            )
+        } finally {
+            observerJob?.cancel()
+            confirmationVoiceJob?.cancel()
+        }
+        val telemetryAfter = intelligenceHub.androidControl.readTelemetry()
+        deviceTelemetry.value = telemetryAfter
+        val replyText = SmartActionReportFormatter.formatSummaryReply(
+            summary = summary,
+            telemetry = telemetryAfter,
+            isOnline = networkMonitor.isOnline.value
+        )
+        commitLocalAssistantTurn(
+            prompt = goal,
+            assistantReply = replyText,
+            priorHistory = priorHistory,
+            existingSessionId = existingSessionId,
+            sessionPersistDeferred = sessionPersistDeferred,
+            currentPrefs = currentPrefs,
+            fromVoice = fromVoice
+        )
     }
 
     companion object {

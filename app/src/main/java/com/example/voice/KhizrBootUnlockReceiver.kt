@@ -44,6 +44,13 @@ class KhizrBootUnlockReceiver : BroadcastReceiver() {
             }
             return
         }
+        if (action == ACTION_STOP_BOOT_NOTIFICATION) {
+            dismissStandbyNotification(appContext)
+            runCatching {
+                KhizrAssistantRuntime.getInstance(appContext).stopAlwaysActiveCompletely(notifyService = true)
+            }
+            return
+        }
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
@@ -90,6 +97,7 @@ class KhizrBootUnlockReceiver : BroadcastReceiver() {
         const val STANDBY_NOTIFICATION_ID = 4103
         const val EXTRA_RESUME_ALWAYS_ACTIVE = "com.example.extra.RESUME_ALWAYS_ACTIVE"
         const val ACTION_PAUSE_BOOT_NOTIFICATION = "com.example.voice.ACTION_PAUSE_BOOT_NOTIFICATION"
+        const val ACTION_STOP_BOOT_NOTIFICATION = "com.example.voice.ACTION_STOP_BOOT_NOTIFICATION"
 
         fun postStandbyResumeNotification(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
@@ -101,6 +109,8 @@ class KhizrBootUnlockReceiver : BroadcastReceiver() {
                 ).apply {
                     description = context.getString(R.string.wake_notification_channel_desc)
                     setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
                 }
                 nm.createNotificationChannel(channel)
             }
@@ -146,8 +156,17 @@ class KhizrBootUnlockReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
 
+            val stopIntent = PendingIntent.getBroadcast(
+                context,
+                204,
+                Intent(context, KhizrBootUnlockReceiver::class.java).apply {
+                    action = ACTION_STOP_BOOT_NOTIFICATION
+                },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+
             val notification = NotificationCompat.Builder(context, KhizrWakeWordService.CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_khizr_notification)
                 .setContentTitle(context.getString(R.string.always_active_boot_ready_title))
                 .setContentText(context.getString(R.string.always_active_boot_ready_body))
                 .setStyle(
@@ -158,6 +177,7 @@ class KhizrBootUnlockReceiver : BroadcastReceiver() {
                 .setContentIntent(openAppIntent)
                 .addAction(0, context.getString(R.string.wake_notification_resume), resumeServiceIntent)
                 .addAction(0, context.getString(R.string.wake_notification_pause), pauseIntent)
+                .addAction(0, context.getString(R.string.wake_notification_stop), stopIntent)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .build()
 

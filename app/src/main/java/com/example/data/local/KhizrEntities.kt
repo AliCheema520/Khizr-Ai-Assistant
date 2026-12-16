@@ -8,6 +8,7 @@ import androidx.room.PrimaryKey
 @Entity(tableName = "conversation_sessions")
 data class ConversationSessionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val ownerUid: String = "",
     val title: String,
     val languageCode: String,
     val lastMessagePreview: String = "",
@@ -48,6 +49,7 @@ data class ChatMessageEntity(
 @Entity(tableName = "khizr_notes")
 data class KhizrNoteEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val ownerUid: String = "",
     val title: String,
     val content: String,
     val isTodo: Boolean = false,

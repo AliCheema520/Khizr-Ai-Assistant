@@ -31,14 +31,89 @@ enum class VoiceConfirmationDecision {
     UNCLEAR
 }
 
+enum class TrailingCommandCompleteness {
+    EMPTY,
+    INCOMPLETE_FRAGMENT,
+    COMPLETE
+}
+
 /**
- * Pure-Kotlin rules for Android version-safe boot/unlock behavior, debounced voice greeting,
- * battery-efficient offline backoff, and hands-free confirmation parsing.
+ * Pure-Kotlin rules for Android version-safe boot/unlock behavior, debounced voice greeting
+ * with quiet hours, complete-command detection, battery-efficient offline backoff, and hands-free confirmation parsing.
  */
 object KhizrAlwaysActivePolicy {
 
     const val VOICE_GREETING_MESSAGE =
         "Hello Sir! Main KHIZR hoon. Main active hoon. Batayein, kya hukm hai?"
+
+    fun buildPersonalizedVoiceGreeting(preferredDisplayName: String?): String {
+        val clean = preferredDisplayName?.trim().orEmpty()
+        val addressedName = if (clean.isNotEmpty() && !clean.equals("Friend", ignoreCase = true)) {
+            clean
+        } else {
+            "Sir"
+        }
+        return "Hello $addressedName! Main KHIZR hoon. Main active hoon. Batayein, kya hukm hai?"
+    }
+
+    private val danglingCommandFragments = setOf(
+        "open", "launch", "start", "search", "find", "play", "send", "write", "compose",
+        "email", "sms", "whatsapp", "call", "dial", "set", "set alarm", "set timer",
+        "remind", "note", "save", "check", "tell", "tell me", "please", "can you",
+        "could you", "would you", "khizr", "sir", "main", "aaj", "kya", "mera", "meri",
+        "mere", "mujhe", "kholo", "bhejo", "batao", "batayein", "lagao", "karo", "krdo",
+        "کھولو", "بھیجو", "بتائیں", "بتاؤ", "لگاؤ", "کرو"
+    )
+
+    fun evaluateTrailingCommand(trailingCommand: String): TrailingCommandCompleteness {
+        val clean = trailingCommand.trim()
+            .trimEnd('.', ',', ';', ':', '?', '!', '۔', '؟')
+            .trim()
+        if (clean.isEmpty()) return TrailingCommandCompleteness.EMPTY
+        val normalized = clean.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+        if (normalized in danglingCommandFragments) {
+            return TrailingCommandCompleteness.INCOMPLETE_FRAGMENT
+        }
+        val words = normalized.split(" ").filter { it.isNotBlank() }
+        if (words.size == 1 && words.first().length <= 2) {
+            return TrailingCommandCompleteness.INCOMPLETE_FRAGMENT
+        }
+        val endsWithDanglingPreposition = words.size <= 2 &&
+            words.last() in setOf("for", "to", "on", "in", "about", "ke", "ka", "ki", "ko", "par", "mein")
+        if (endsWithDanglingPreposition) {
+            return TrailingCommandCompleteness.INCOMPLETE_FRAGMENT
+        }
+        return TrailingCommandCompleteness.COMPLETE
+    }
+
+    fun isWithinQuietHours(
+        hourOfDay: Int,
+        startHour: Int,
+        endHour: Int,
+        quietHoursEnabled: Boolean
+    ): Boolean {
+        if (!quietHoursEnabled) return false
+        val h = hourOfDay.coerceIn(0, 23)
+        val start = startHour.coerceIn(0, 23)
+        val end = endHour.coerceIn(0, 23)
+        if (start == end) return false
+        return if (start > end) {
+            // Overnight range (e.g. 22:00 to 07:00)
+            h >= start || h < end
+        } else {
+            // Same-day range (e.g. 13:00 to 15:00)
+            h in start until end
+        }
+    }
+
+    fun formatHourWindow(startHour: Int, endHour: Int): String {
+        return String.format(
+            Locale.US,
+            "%02d:00 – %02d:00",
+            startHour.coerceIn(0, 23),
+            endHour.coerceIn(0, 23)
+        )
+    }
 
     /**
      * Android 14+ (API 34+) prohibits BOOT_COMPLETED broadcast receivers from directly
@@ -91,8 +166,8 @@ object KhizrAlwaysActivePolicy {
 }
 
 /**
- * Prevents repetitive greeting announcements on brief Wi-Fi drops while ensuring
- * the greeting fires once per boot, device unlock, Always Active opt-in, or full reconnect.
+ * Prevents repetitive greeting announcements on brief Wi-Fi drops and honors quiet hours
+ * while ensuring the greeting fires once per boot, device unlock, Always Active opt-in, or full reconnect.
  */
 class AlwaysActiveGreetingPolicy(
     private val cooldownMs: Long = 90_000L
@@ -124,9 +199,10 @@ class AlwaysActiveGreetingPolicy(
         hasMicPermission: Boolean,
         isOnline: Boolean,
         isUserPaused: Boolean,
-        nowMs: Long
+        nowMs: Long,
+        inQuietHours: Boolean = false
     ): Boolean {
-        if (!alwaysActiveEnabled || !greetingEnabled || !hasMicPermission || !isOnline || isUserPaused) {
+        if (!alwaysActiveEnabled || !greetingEnabled || !hasMicPermission || !isOnline || isUserPaused || inQuietHours) {
             return false
         }
         if (greetedInCurrentActivation) {

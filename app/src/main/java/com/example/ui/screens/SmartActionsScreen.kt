@@ -84,6 +84,7 @@ fun SmartActionsScreen(
     onRunAutomationCommand: (String) -> Unit,
     onStopAutomation: () -> Unit,
     onConfirmAutomationStep: (Boolean) -> Unit,
+    onDismissActionClarification: () -> Unit = {},
     onNotify: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -199,7 +200,8 @@ fun SmartActionsScreen(
                 AutomationLiveBannerCard(
                     uiState = uiState,
                     onStopAutomation = onStopAutomation,
-                    onConfirmStep = onConfirmAutomationStep
+                    onConfirmStep = onConfirmAutomationStep,
+                    onDismissClarification = onDismissActionClarification
                 )
 
                 when (activeTab) {

@@ -420,7 +420,7 @@ fun AiToolsScreen(
                                     color = ElectricCyan
                                 )
                                 Text(
-                                    text = "Type any English, Roman Urdu, or Urdu script line to synthesize live audio using Algenib (or Android TTS fallback).",
+                                    text = "Type any English, Roman Urdu, or Urdu script line to synthesize live audio using ${uiState.selectedVoiceOption.labelWithGender} (or gender-matched offline fallback).",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = BrushedSilver
                                 )

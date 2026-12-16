@@ -17,6 +17,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -67,15 +68,31 @@ class KhizrWakeWordService : Service() {
     private var cycleToken = 0L
     private var speechOnsetTimeNs = 0L
     private var partialWakeRunnable: Runnable? = null
+    private var lastPendingPartialRaw: String = ""
+    private var lastPendingPartialTrailing: String = ""
+    private var speechEndObservedInCycle = false
     private var wakeTriggeredInCycle = false
     private var currentLocaleTag = "en-US"
+    private var configuredLocaleTag = ""
+    private var localeFallbackToEnglish = false
+    private var consecutiveSoftCycles = 0
+    private var isScreenInteractive = true
     private var unlockReceiverRegistered = false
 
-    private val userPresentReceiver = object : BroadcastReceiver() {
+    private val screenAndUnlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_USER_PRESENT) {
-                runCatching {
-                    KhizrAssistantRuntime.getInstance(applicationContext).onDeviceUnlockedEvent()
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    onScreenInteractiveChanged(false)
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    onScreenInteractiveChanged(true)
+                }
+                Intent.ACTION_USER_PRESENT -> {
+                    onScreenInteractiveChanged(true)
+                    runCatching {
+                        KhizrAssistantRuntime.getInstance(applicationContext).onDeviceUnlockedEvent()
+                    }
                 }
             }
         }
@@ -152,17 +169,24 @@ class KhizrWakeWordService : Service() {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to enter foreground microphone service", e)
             _lastStatusNote.value = e.localizedMessage ?: "Unable to start foreground wake service."
+            if (intent == null || Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                KhizrBootUnlockReceiver.postStandbyResumeNotification(applicationContext)
+            }
             stopSelf()
             return START_NOT_STICKY
         }
 
         KhizrBootUnlockReceiver.dismissStandbyNotification(this)
 
+        val powerManager = getSystemService(PowerManager::class.java)
+        isScreenInteractive = powerManager?.isInteractive ?: true
+
         val runtime = KhizrAssistantRuntime.getInstance(applicationContext)
         isNetworkOnline = runtime.networkMonitor.refreshNow().isOnline
         keepListening = true
         pausedByUser = false
         pausedForActiveCapture = false
+        consecutiveSoftCycles = 0
         backoffController.recordSuccess()
         _isServiceRunning.value = true
 
@@ -171,11 +195,18 @@ class KhizrWakeWordService : Service() {
         runtime.onWakeServiceStarted(reason)
         refreshStatusAndNotification()
         mainHandler.post {
-            if (isNetworkOnline && !pausedForActiveCapture && !pausedByUser) {
+            if (isNetworkOnline && isScreenInteractive && !pausedForActiveCapture && !pausedByUser) {
                 startRecognitionCycle()
             }
         }
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (keepListening && !pausedByUser && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            KhizrBootUnlockReceiver.postStandbyResumeNotification(applicationContext)
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     internal fun pauseInternal() {
@@ -263,6 +294,26 @@ class KhizrWakeWordService : Service() {
         }
     }
 
+    private fun onScreenInteractiveChanged(interactive: Boolean) {
+        mainHandler.post {
+            if (isScreenInteractive == interactive) return@post
+            isScreenInteractive = interactive
+            if (!keepListening) return@post
+            if (!interactive) {
+                clearScheduledWork()
+                destroyWakeRecognizer()
+                if (!pausedByUser && !pausedForActiveCapture) {
+                    _lastStatusNote.value = "Screen off • Wake standby paused until unlock"
+                    updateNotification()
+                }
+            } else if (!pausedByUser && !pausedForActiveCapture && isNetworkOnline) {
+                backoffController.recordSuccess()
+                refreshStatusAndNotification()
+                scheduleRestart(220L)
+            }
+        }
+    }
+
     private fun refreshStatusAndNotification() {
         when {
             pausedByUser -> {
@@ -273,6 +324,10 @@ class KhizrWakeWordService : Service() {
                 _currentPhase.value = AlwaysActivePhase.WAITING_NETWORK
                 _lastStatusNote.value = "Offline — Waiting for internet to reconnect…"
             }
+            !isScreenInteractive -> {
+                _currentPhase.value = AlwaysActivePhase.STANDBY_WAKE
+                _lastStatusNote.value = "Screen off • Wake standby paused until unlock"
+            }
             else -> {
                 _currentPhase.value = AlwaysActivePhase.STANDBY_WAKE
                 _lastStatusNote.value = "Online • Listening for \"Hey KHIZR\"…"
@@ -282,7 +337,7 @@ class KhizrWakeWordService : Service() {
     }
 
     private fun startRecognitionCycle() {
-        if (!keepListening || pausedForActiveCapture || pausedByUser || !isNetworkOnline) return
+        if (!keepListening || pausedForActiveCapture || pausedByUser || !isNetworkOnline || !isScreenInteractive) return
         isRestartScheduled = false
         wakeTriggeredInCycle = false
         clearPartialDebounce()
@@ -291,8 +346,13 @@ class KhizrWakeWordService : Service() {
 
         val runtime = KhizrAssistantRuntime.getInstance(applicationContext)
         val desiredLocale = KhizrSpeechRecognizer.resolveLocaleTag(runtime.preferences.value.languageMode)
-        if (desiredLocale != currentLocaleTag) {
-            currentLocaleTag = desiredLocale
+        if (desiredLocale != configuredLocaleTag) {
+            configuredLocaleTag = desiredLocale
+            localeFallbackToEnglish = false
+        }
+        val effectiveLocale = if (localeFallbackToEnglish) "en-US" else desiredLocale
+        if (effectiveLocale != currentLocaleTag) {
+            currentLocaleTag = effectiveLocale
             needsRecreateRecognizer = true
         }
 
@@ -324,23 +384,41 @@ class KhizrWakeWordService : Service() {
             override fun onBeginningOfSpeech() {
                 if (currentToken != cycleToken) return
                 speechOnsetTimeNs = System.nanoTime()
+                speechEndObservedInCycle = false
             }
 
             override fun onRmsChanged(rmsdB: Float) = Unit
             override fun onBufferReceived(buffer: ByteArray?) = Unit
-            override fun onEndOfSpeech() = Unit
+
+            override fun onEndOfSpeech() {
+                if (currentToken != cycleToken || wakeTriggeredInCycle || pausedForActiveCapture || pausedByUser) return
+                speechEndObservedInCycle = true
+                // User finished speaking: if we buffered a wake trigger while waiting, let onResults fire briefly
+                // (250-350ms) and otherwise trigger cleanly without making the user wait 1.9s extra.
+                if (partialWakeRunnable != null && lastPendingPartialRaw.isNotBlank()) {
+                    schedulePartialSettle(currentToken, lastPendingPartialRaw, lastPendingPartialTrailing, 350L)
+                }
+            }
 
             override fun onError(error: Int) {
                 if (currentToken != cycleToken || !keepListening || pausedForActiveCapture || pausedByUser) return
                 clearPartialDebounce()
                 if (wakeTriggeredInCycle) return
 
-                // If Urdu pack isn't downloaded on device, transparently switch wake listener to en-US
+                if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                    _lastStatusNote.value = "Microphone permission revoked; stopping wake listener."
+                    stopServiceCleanly()
+                    return
+                }
+
+                // If Urdu pack isn't downloaded on device, transparently lock wake listener to en-US
                 if ((error == 12 || error == 13) && currentLocaleTag != "en-US") {
+                    localeFallbackToEnglish = true
                     currentLocaleTag = "en-US"
                     needsRecreateRecognizer = true
+                    _lastStatusNote.value = "Speech pack missing for $configuredLocaleTag; using en-US standby."
                     destroyWakeRecognizer()
-                    scheduleRestart(250L)
+                    scheduleRestart(300L)
                     return
                 }
 
@@ -350,12 +428,21 @@ class KhizrWakeWordService : Service() {
                     error == SpeechRecognizer.ERROR_NETWORK ||
                     error == SpeechRecognizer.ERROR_SERVER
                 if (hardError) {
+                    consecutiveSoftCycles = 0
                     needsRecreateRecognizer = true
                     destroyWakeRecognizer()
+                    _lastStatusNote.value = "Standby recognizer recovery (code $error)…"
+                } else {
+                    consecutiveSoftCycles++
+                    if (consecutiveSoftCycles >= 2) {
+                        consecutiveSoftCycles = 0
+                        needsRecreateRecognizer = true
+                    }
                 }
-                val nextDelay = backoffController.nextDelayMs(isNetworkOnline, hardError = hardError)
-                if (nextDelay != null) {
-                    scheduleRestart(nextDelay)
+                val baseDelay = backoffController.nextDelayMs(isNetworkOnline, hardError = hardError)
+                if (baseDelay != null) {
+                    val effectiveDelay = if (!hardError) maxOf(baseDelay, 420L) else baseDelay
+                    scheduleRestart(effectiveDelay)
                 } else {
                     refreshStatusAndNotification()
                 }
@@ -364,6 +451,11 @@ class KhizrWakeWordService : Service() {
             override fun onResults(results: Bundle?) {
                 if (currentToken != cycleToken || wakeTriggeredInCycle) return
                 clearPartialDebounce()
+                consecutiveSoftCycles = (consecutiveSoftCycles + 1)
+                if (consecutiveSoftCycles >= 2) {
+                    consecutiveSoftCycles = 0
+                    needsRecreateRecognizer = true
+                }
 
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                 val best = matches.firstOrNull { it.isNotBlank() }.orEmpty().trim()
@@ -377,7 +469,7 @@ class KhizrWakeWordService : Service() {
                 }
                 val nextDelay = backoffController.nextDelayMs(isNetworkOnline, hardError = false)
                 if (nextDelay != null) {
-                    scheduleRestart(nextDelay)
+                    scheduleRestart(maxOf(nextDelay, 420L))
                 }
             }
 
@@ -391,24 +483,15 @@ class KhizrWakeWordService : Service() {
                 val match = WakeWordMatcher.match(best)
                 if (!match.triggered) return
 
-                // Sliding silence window: if user keeps adding command words after "Hey KHIZR",
-                // reset the timer on every partial so we wait until they finish speaking!
-                clearPartialDebounce()
-                val debounceMs = if (match.trailingCommand.isBlank()) 700L else 1_300L
-                val snapshotBest = best
-                val snapshotCommand = match.trailingCommand
-                val runnable = Runnable {
-                    if (currentToken == cycleToken &&
-                        !wakeTriggeredInCycle &&
-                        keepListening &&
-                        !pausedForActiveCapture &&
-                        !pausedByUser
-                    ) {
-                        emitWakeTrigger(snapshotBest, snapshotCommand)
-                    }
+                // Anti-partial-command capture: extend window while still speaking and reset on every word
+                val completeness = KhizrAlwaysActivePolicy.evaluateTrailingCommand(match.trailingCommand)
+                val debounceMs = when {
+                    speechEndObservedInCycle -> 380L
+                    completeness == TrailingCommandCompleteness.EMPTY -> 750L
+                    completeness == TrailingCommandCompleteness.INCOMPLETE_FRAGMENT -> 2_100L
+                    else -> 1_850L
                 }
-                partialWakeRunnable = runnable
-                mainHandler.postDelayed(runnable, debounceMs)
+                schedulePartialSettle(currentToken, best, match.trailingCommand, debounceMs)
             }
 
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
@@ -469,9 +552,34 @@ class KhizrWakeWordService : Service() {
         }
     }
 
+    private fun schedulePartialSettle(
+        targetToken: Long,
+        snapshotBest: String,
+        snapshotCommand: String,
+        delayMs: Long
+    ) {
+        clearPartialDebounce()
+        lastPendingPartialRaw = snapshotBest
+        lastPendingPartialTrailing = snapshotCommand
+        val runnable = Runnable {
+            if (targetToken == cycleToken &&
+                !wakeTriggeredInCycle &&
+                keepListening &&
+                !pausedForActiveCapture &&
+                !pausedByUser
+            ) {
+                emitWakeTrigger(snapshotBest, snapshotCommand)
+            }
+        }
+        partialWakeRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
     private fun clearPartialDebounce() {
         partialWakeRunnable?.let { mainHandler.removeCallbacks(it) }
         partialWakeRunnable = null
+        lastPendingPartialRaw = ""
+        lastPendingPartialTrailing = ""
     }
 
     private fun clearScheduledWork() {
@@ -481,13 +589,13 @@ class KhizrWakeWordService : Service() {
     }
 
     private fun scheduleRestart(delayMs: Long) {
-        if (!keepListening || pausedForActiveCapture || pausedByUser || !isNetworkOnline || isRestartScheduled) {
+        if (!keepListening || pausedForActiveCapture || pausedByUser || !isNetworkOnline || !isScreenInteractive || isRestartScheduled) {
             return
         }
         isRestartScheduled = true
         mainHandler.postDelayed({
             isRestartScheduled = false
-            if (keepListening && !pausedForActiveCapture && !pausedByUser && isNetworkOnline) {
+            if (keepListening && !pausedForActiveCapture && !pausedByUser && isNetworkOnline && isScreenInteractive) {
                 startRecognitionCycle()
             }
         }, delayMs)
@@ -531,22 +639,26 @@ class KhizrWakeWordService : Service() {
 
     private fun registerUnlockReceiver() {
         if (unlockReceiverRegistered) return
-        val filter = IntentFilter(Intent.ACTION_USER_PRESENT)
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(userPresentReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                registerReceiver(screenAndUnlockReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
             } else {
-                registerReceiver(userPresentReceiver, filter)
+                registerReceiver(screenAndUnlockReceiver, filter)
             }
             unlockReceiverRegistered = true
         }.onFailure {
-            Log.w(TAG, "Failed registering dynamic unlock receiver", it)
+            Log.w(TAG, "Failed registering dynamic screen/unlock receiver", it)
         }
     }
 
     private fun unregisterUnlockReceiver() {
         if (!unlockReceiverRegistered) return
-        runCatching { unregisterReceiver(userPresentReceiver) }
+        runCatching { unregisterReceiver(screenAndUnlockReceiver) }
         unlockReceiverRegistered = false
     }
 
@@ -555,10 +667,12 @@ class KhizrWakeWordService : Service() {
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 getString(R.string.wake_notification_channel_name),
-                NotificationManager.IMPORTANCE_LOW
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = getString(R.string.wake_notification_channel_desc)
                 setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
             }
             val nm = getSystemService(NotificationManager::class.java)
             nm?.createNotificationChannel(channel)
@@ -609,18 +723,23 @@ class KhizrWakeWordService : Service() {
 
         val phase = _currentPhase.value
         val title = when {
-            pausedByUser -> "KHIZR Paused • Mic Off"
-            !isNetworkOnline -> "KHIZR Standby • Waiting for Internet"
-            phase == AlwaysActivePhase.CAPTURING_COMMAND -> "KHIZR Listening • Speak Full Command"
+            pausedByUser -> "KHIZR Paused • [Mic: MUTED]"
+            !isNetworkOnline -> "KHIZR Standby • [Mic: OFF • No Internet]"
+            !isScreenInteractive -> "KHIZR Standby • [Mic: OFF • Screen Locked]"
+            phase == AlwaysActivePhase.CAPTURING_COMMAND -> "KHIZR Active • [Mic: CAPTURING]"
             phase == AlwaysActivePhase.THINKING -> "KHIZR Thinking • Gemini Neural Core"
-            phase == AlwaysActivePhase.AWAITING_CONFIRMATION -> "KHIZR Awaiting Your Confirmation"
-            phase == AlwaysActivePhase.SPEAKING -> "KHIZR Speaking • Algenib Voice"
-            else -> getString(R.string.wake_notification_title)
+            phase == AlwaysActivePhase.AWAITING_CONFIRMATION -> "KHIZR Confirmation Needed"
+            phase == AlwaysActivePhase.SPEAKING -> {
+                val activeVoice = KhizrAssistantRuntime.getInstance(applicationContext).ttsEngine.activeVoiceName.value
+                "KHIZR Speaking • $activeVoice"
+            }
+            else -> "KHIZR Always Ready • [Mic: LISTENING]"
         }
 
         val body = when {
             pausedByUser -> "Microphone released. Tap Resume to listen for \"Hey KHIZR\" or Stop to disable."
             !isNetworkOnline -> "Network offline. Speech cycles paused to save battery; Gemini reconnects automatically."
+            !isScreenInteractive -> "Screen off — microphone paused to save battery until you unlock your device."
             else -> _lastStatusNote.value.ifBlank { getString(R.string.wake_notification_body) }
         }
 
@@ -631,21 +750,22 @@ class KhizrWakeWordService : Service() {
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_khizr_notification)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setSilent(true)
             .setContentIntent(openAppIntent)
             .addAction(0, pauseOrResumeLabel, togglePauseActionIntent)
             .addAction(0, getString(R.string.wake_notification_stop), stopIntent)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
     }
 
     companion object {
-        const val CHANNEL_ID = "khizr_wake_word_channel"
+        const val CHANNEL_ID = "khizr_wake_word_channel_v2"
         const val NOTIFICATION_ID = 4102
         const val ACTION_STOP = "com.example.voice.ACTION_STOP_WAKE_WORD"
         const val ACTION_PAUSE = "com.example.voice.ACTION_PAUSE_WAKE_WORD"
@@ -722,6 +842,7 @@ class KhizrWakeWordService : Service() {
         fun onDeviceUnlocked() {
             activeInstance?.let { instance ->
                 instance.mainHandler.post {
+                    instance.isScreenInteractive = true
                     instance.refreshStatusAndNotification()
                     if (instance.keepListening &&
                         !instance.pausedByUser &&

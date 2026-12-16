@@ -1,0 +1,100 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated KHIZR user personal identity and synced language & dual-voice preferences shared between Android and CheemaAiTech web.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID owning this profile."
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional verified email from Google Sign-In."
+        },
+        "fullName": {
+          "type": "string",
+          "description": "User's full name."
+        },
+        "preferredDisplayName": {
+          "type": "string",
+          "description": "Name KHIZR uses to greet and address the user."
+        },
+        "profilePictureData": {
+          "type": "string",
+          "description": "Optional profile photo URL (https://...) or compressed JPEG data URI (data:image/jpeg;base64,...)."
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "description": "Preferred conversation and speech language code.",
+          "enum": ["AUTO", "ENGLISH", "ROMAN_URDU", "URDU"]
+        },
+        "preferredVoiceId": {
+          "type": "string",
+          "description": "Selected Gemini TTS voice identifier.",
+          "enum": ["Algenib", "Charon", "Orus", "Puck", "Aoede", "Kore", "Zephyr", "Despina"]
+        },
+        "preferredVoiceGender": {
+          "type": "string",
+          "description": "Selected voice gender category.",
+          "enum": ["MALE", "FEMALE"]
+        },
+        "voiceRate": {
+          "type": "number",
+          "description": "TTS speaking rate multiplier between 0.70 and 1.30."
+        },
+        "voicePitch": {
+          "type": "number",
+          "description": "Offline fallback pitch multiplier between 0.55 and 1.20."
+        },
+        "autoSpeak": {
+          "type": "boolean",
+          "description": "Whether KHIZR automatically speaks replies aloud."
+        },
+        "responseStyle": {
+          "type": "string",
+          "description": "Assistant response tone preset.",
+          "enum": ["GENERAL", "PROFESSIONAL", "FRIENDLY", "CREATIVE"]
+        },
+        "profileCompleted": {
+          "type": "boolean",
+          "description": "True once the user completes first-time profile setup."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last profile or voice update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "fullName",
+        "preferredDisplayName",
+        "preferredLanguage",
+        "preferredVoiceId",
+        "preferredVoiceGender",
+        "voiceRate",
+        "voicePitch",
+        "autoSpeak",
+        "responseStyle",
+        "profileCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-isolated personal profile and synced assistant voice/language preferences per authenticated user."
+    }
+  }
+}

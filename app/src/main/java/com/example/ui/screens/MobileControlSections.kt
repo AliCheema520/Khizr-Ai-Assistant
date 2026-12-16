@@ -87,10 +87,12 @@ import kotlin.math.roundToInt
 fun AutomationLiveBannerCard(
     uiState: KhizrUiState,
     onStopAutomation: () -> Unit,
-    onConfirmStep: (Boolean) -> Unit
+    onConfirmStep: (Boolean) -> Unit,
+    onDismissClarification: () -> Unit = {}
 ) {
     val auto = uiState.automationState
-    if (!auto.isRunning && auto.steps.isEmpty() && auto.pendingConfirmationStep == null) return
+    val clarification = uiState.pendingActionClarification
+    if (!auto.isRunning && auto.steps.isEmpty() && auto.pendingConfirmationStep == null && clarification == null) return
 
     KhizrGlassCard(
         highlighted = auto.isRunning || auto.pendingConfirmationStep != null,
@@ -219,6 +221,41 @@ fun AutomationLiveBannerCard(
                         modifier = Modifier
                             .weight(1f)
                             .testTag("automation_cancel_step_button")
+                    ) {
+                        Text("Cancel", color = AlertCoral)
+                    }
+                }
+            }
+            clarification?.let { pending ->
+                HorizontalDivider(color = CyanBorderSubtle)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Clarification Needed (${pending.actionType.name})",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = BrightGold
+                        )
+                        Text(
+                            text = pending.question,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FrostWhite
+                        )
+                        if (pending.exampleHint.isNotBlank()) {
+                            Text(
+                                text = "Reply e.g. \"${pending.exampleHint}\" or \"Cancel\"",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TelemetrySlate
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onDismissClarification,
+                        border = BorderStroke(1.dp, AlertCoral.copy(alpha = 0.7f)),
+                        modifier = Modifier.testTag("cancel_action_clarification_button")
                     ) {
                         Text("Cancel", color = AlertCoral)
                     }
@@ -605,6 +642,8 @@ fun IntentAutomationSection(
             "Email Draft" to "Email likho Assalam o Alaikum, please find today's update",
             "SMS Draft" to "SMS likho Main 10 minute mein aa raha hoon",
             "WhatsApp Draft" to "WhatsApp par Assalam-o-Alaikum message likho",
+            "Focus Mode" to "Focus mode on karo",
+            "Sleep Mode" to "Sleep mode start karo",
             "Battery & Storage" to "Battery aur storage check karo"
         )
     }

@@ -1,0 +1,118 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidLanguage(lang) {
+      return lang in ['AUTO', 'ENGLISH', 'ROMAN_URDU', 'URDU'];
+    }
+
+    function isValidResponseStyle(style) {
+      return style in ['GENERAL', 'PROFESSIONAL', 'FRIENDLY', 'CREATIVE'];
+    }
+
+    function isValidVoiceCombination(voiceId, gender) {
+      return (gender == 'MALE' && voiceId in ['Algenib', 'Charon', 'Orus', 'Puck']) ||
+             (gender == 'FEMALE' && voiceId in ['Aoede', 'Kore', 'Zephyr', 'Despina']);
+    }
+
+    function isValidProfilePicture(data) {
+      return !('profilePictureData' in data) ||
+             data.profilePictureData == null ||
+             (data.profilePictureData is string &&
+              data.profilePictureData.size() <= 140000 &&
+              (data.profilePictureData.matches('^https://.*') ||
+               data.profilePictureData.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')));
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 254)) &&
+             data.fullName is string &&
+             data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
+             data.preferredDisplayName is string &&
+             data.preferredDisplayName.size() >= 1 && data.preferredDisplayName.size() <= 40 &&
+             isValidProfilePicture(data) &&
+             data.preferredLanguage is string && isValidLanguage(data.preferredLanguage) &&
+             data.preferredVoiceId is string &&
+             data.preferredVoiceGender is string &&
+             isValidVoiceCombination(data.preferredVoiceId, data.preferredVoiceGender) &&
+             data.voiceRate is number && data.voiceRate >= 0.70 && data.voiceRate <= 1.30 &&
+             data.voicePitch is number && data.voicePitch >= 0.55 && data.voicePitch <= 1.20 &&
+             data.autoSpeak is bool &&
+             data.responseStyle is string && isValidResponseStyle(data.responseStyle) &&
+             data.profileCompleted is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'fullName', 'preferredDisplayName',
+                         'preferredLanguage', 'preferredVoiceId', 'preferredVoiceGender',
+                         'voiceRate', 'voicePitch', 'autoSpeak', 'responseStyle',
+                         'profileCompleted', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'email', 'fullName', 'preferredDisplayName',
+                         'profilePictureData', 'preferredLanguage', 'preferredVoiceId',
+                         'preferredVoiceGender', 'voiceRate', 'voicePitch',
+                         'autoSpeak', 'responseStyle', 'profileCompleted',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'email', 'fullName', 'preferredDisplayName',
+                         'profilePictureData', 'preferredLanguage', 'preferredVoiceId',
+                         'preferredVoiceGender', 'voiceRate', 'voicePitch',
+                         'autoSpeak', 'responseStyle', 'profileCompleted',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'email', 'fullName', 'preferredDisplayName',
+                         'profilePictureData', 'preferredLanguage', 'preferredVoiceId',
+                         'preferredVoiceGender', 'voiceRate', 'voicePitch',
+                         'autoSpeak', 'responseStyle', 'profileCompleted', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+  }
+}

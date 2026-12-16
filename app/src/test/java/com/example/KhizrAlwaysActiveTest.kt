@@ -6,7 +6,9 @@ import com.example.smart.KhizrAppCommandEngine
 import com.example.voice.AlwaysActiveGreetingPolicy
 import com.example.voice.BootAction
 import com.example.voice.KhizrAlwaysActivePolicy
+import com.example.voice.KhizrBatteryOemHelper
 import com.example.voice.KhizrSpeechRecognizer
+import com.example.voice.TrailingCommandCompleteness
 import com.example.voice.UnlockAction
 import com.example.voice.VoiceConfirmationDecision
 import com.example.voice.VoiceConfirmationMatcher
@@ -382,5 +384,98 @@ class KhizrAlwaysActiveTest {
         val punctuatedWake = WakeWordMatcher.match("Hey KHIZR, please open YouTube and search lo-fi beats.")
         assertTrue(punctuatedWake.triggered)
         assertEquals("please open YouTube and search lo-fi beats.", punctuatedWake.trailingCommand)
+    }
+
+    @Test
+    fun `quiet hours suppress unlock greeting in overnight and daytime windows`() {
+        // Overnight 22:00 - 07:00
+        assertTrue(KhizrAlwaysActivePolicy.isWithinQuietHours(23, 22, 7, quietHoursEnabled = true))
+        assertTrue(KhizrAlwaysActivePolicy.isWithinQuietHours(0, 22, 7, quietHoursEnabled = true))
+        assertTrue(KhizrAlwaysActivePolicy.isWithinQuietHours(6, 22, 7, quietHoursEnabled = true))
+        assertFalse(KhizrAlwaysActivePolicy.isWithinQuietHours(7, 22, 7, quietHoursEnabled = true))
+        assertFalse(KhizrAlwaysActivePolicy.isWithinQuietHours(15, 22, 7, quietHoursEnabled = true))
+
+        // Daytime 13:00 - 15:00
+        assertTrue(KhizrAlwaysActivePolicy.isWithinQuietHours(13, 13, 15, quietHoursEnabled = true))
+        assertTrue(KhizrAlwaysActivePolicy.isWithinQuietHours(14, 13, 15, quietHoursEnabled = true))
+        assertFalse(KhizrAlwaysActivePolicy.isWithinQuietHours(15, 13, 15, quietHoursEnabled = true))
+
+        // Equal start/end or disabled never blocks
+        assertFalse(KhizrAlwaysActivePolicy.isWithinQuietHours(0, 0, 0, quietHoursEnabled = true))
+        assertFalse(KhizrAlwaysActivePolicy.isWithinQuietHours(23, 22, 7, quietHoursEnabled = false))
+
+        assertEquals("22:00 – 07:00", KhizrAlwaysActivePolicy.formatHourWindow(22, 7))
+
+        val policy = AlwaysActiveGreetingPolicy(cooldownMs = 90_000L)
+        assertFalse(
+            policy.shouldAnnounceGreeting(
+                alwaysActiveEnabled = true,
+                greetingEnabled = true,
+                hasMicPermission = true,
+                isOnline = true,
+                isUserPaused = false,
+                nowMs = 10_000L,
+                inQuietHours = true
+            )
+        )
+        assertTrue(
+            policy.shouldAnnounceGreeting(
+                alwaysActiveEnabled = true,
+                greetingEnabled = true,
+                hasMicPermission = true,
+                isOnline = true,
+                isUserPaused = false,
+                nowMs = 10_000L,
+                inQuietHours = false
+            )
+        )
+    }
+
+    @Test
+    fun `partial trailing command guard prevents premature Gemini submission`() {
+        assertEquals(TrailingCommandCompleteness.EMPTY, KhizrAlwaysActivePolicy.evaluateTrailingCommand(""))
+        assertEquals(TrailingCommandCompleteness.EMPTY, KhizrAlwaysActivePolicy.evaluateTrailingCommand("..."))
+
+        // Dangling incomplete fragments hand off to full command listening
+        assertEquals(
+            TrailingCommandCompleteness.INCOMPLETE_FRAGMENT,
+            KhizrAlwaysActivePolicy.evaluateTrailingCommand("open")
+        )
+        assertEquals(
+            TrailingCommandCompleteness.INCOMPLETE_FRAGMENT,
+            KhizrAlwaysActivePolicy.evaluateTrailingCommand("search")
+        )
+        assertEquals(
+            TrailingCommandCompleteness.INCOMPLETE_FRAGMENT,
+            KhizrAlwaysActivePolicy.evaluateTrailingCommand("please")
+        )
+        assertEquals(
+            TrailingCommandCompleteness.INCOMPLETE_FRAGMENT,
+            KhizrAlwaysActivePolicy.evaluateTrailingCommand("a")
+        )
+        assertEquals(
+            TrailingCommandCompleteness.INCOMPLETE_FRAGMENT,
+            KhizrAlwaysActivePolicy.evaluateTrailingCommand("open for")
+        )
+
+        // Complete trailing commands dispatch directly
+        assertEquals(
+            TrailingCommandCompleteness.COMPLETE,
+            KhizrAlwaysActivePolicy.evaluateTrailingCommand("open YouTube")
+        )
+        assertEquals(
+            TrailingCommandCompleteness.COMPLETE,
+            KhizrAlwaysActivePolicy.evaluateTrailingCommand("check battery")
+        )
+    }
+
+    @Test
+    fun `oem battery background guidance adapts across device manufacturers`() {
+        assertTrue(KhizrBatteryOemHelper.oemBackgroundGuidance("Xiaomi").contains("HyperOS"))
+        assertTrue(KhizrBatteryOemHelper.oemBackgroundGuidance("Samsung").contains("Sleeping apps"))
+        assertTrue(KhizrBatteryOemHelper.oemBackgroundGuidance("OnePlus").contains("OxygenOS"))
+        assertTrue(KhizrBatteryOemHelper.oemBackgroundGuidance("Vivo").contains("High background"))
+        assertTrue(KhizrBatteryOemHelper.oemBackgroundGuidance("Huawei").contains("EMUI"))
+        assertTrue(KhizrBatteryOemHelper.oemBackgroundGuidance("Google").contains("Unrestricted"))
     }
 }

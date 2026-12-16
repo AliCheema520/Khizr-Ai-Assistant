@@ -6,6 +6,8 @@ import android.media.AudioTrack
 import android.media.PlaybackParams
 import android.os.Build
 import android.util.Log
+import com.example.model.KhizrVoiceCatalog
+import com.example.model.KhizrVoiceOption
 import com.example.model.LanguageMode
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -38,15 +40,12 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.coroutines.coroutineContext
 
-private const val TAG = "KhizrAlgenibVoice"
+private const val TAG = "KhizrNeuralTts"
 
 /**
- * Primary Gemini TTS speech engine for KHIZR using Firebase AI Logic (`Voice("Algenib")`).
- *
- * Uses `gemini-3.8-flash-tts` (studio fidelity & difficult pronunciation) with automatic
- * failover to `gemini-3.8-flash-lite-tts` on transient timeouts, quota, or 503 errors.
- * Streams 24 kHz 16-bit mono PCM chunks via a buffered queue into Android [AudioTrack]
- * so long responses finish speaking completely without mid-playback timeouts.
+ * Primary Gemini TTS speech engine for KHIZR via Firebase AI Logic.
+ * Supports genuine Male (`Algenib`, `Charon`, `Orus`, `Puck`) and Female
+ * (`Aoede`, `Kore`, `Zephyr`, `Despina`) prebuilt Gemini voices.
  */
 @OptIn(PublicPreviewAPI::class)
 class KhizrNeuralTtsFallback {
@@ -70,53 +69,53 @@ class KhizrNeuralTtsFallback {
     private val trackLock = Any()
     private var activeAudioTrack: AudioTrack? = null
 
-    private fun createTtsModel(modelName: String): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = generationConfig {
-                responseModalities = listOf(ResponseModality.AUDIO)
-                // Omit languageCode so all 3 languages (English, Urdu, Roman Urdu) auto-detect
-                // cleanly across mixed sentences while preserving the Algenib speaker timbre.
-                speechConfig = SpeechConfig(
-                    voice = Voice(PRIMARY_VOICE_NAME)
+    private val modelCacheLock = Any()
+    private val modelCache = mutableMapOf<String, GenerativeModel>()
+
+    private fun obtainTtsModel(modelName: String, voiceId: String): GenerativeModel {
+        val resolvedVoice = KhizrVoiceCatalog.resolveOrDefault(voiceId).id
+        val cacheKey = "$modelName:$resolvedVoice"
+        return synchronized(modelCacheLock) {
+            modelCache.getOrPut(cacheKey) {
+                Firebase.ai.generativeModel(
+                    modelName = modelName,
+                    generationConfig = generationConfig {
+                        responseModalities = listOf(ResponseModality.AUDIO)
+                        speechConfig = SpeechConfig(
+                            voice = Voice(resolvedVoice)
+                        )
+                    },
+                    requestOptions = RequestOptions(timeoutInMillis = STREAM_REQUEST_TIMEOUT_MS)
                 )
-            },
-            requestOptions = RequestOptions(timeoutInMillis = STREAM_REQUEST_TIMEOUT_MS)
-        )
-
-    private val primaryTtsModel by lazy {
-        createTtsModel(PRIMARY_TTS_MODEL)
+            }
+        }
     }
 
-    private val fallbackTtsModel by lazy {
-        createTtsModel(FALLBACK_TTS_MODEL)
-    }
-
-    /** Pre-initializes Algenib TTS model clients off the main thread. */
-    suspend fun warmUp() = withContext(Dispatchers.IO) {
+    /** Pre-initializes the selected voice's Gemini TTS model clients off the main thread. */
+    suspend fun warmUp(voiceId: String = PRIMARY_VOICE_NAME) = withContext(Dispatchers.IO) {
         runCatching {
-            primaryTtsModel
-            fallbackTtsModel
+            obtainTtsModel(PRIMARY_TTS_MODEL, voiceId)
+            obtainTtsModel(FALLBACK_TTS_MODEL, voiceId)
         }.onFailure { err ->
-            Log.d(TAG, "Algenib TTS warmUp deferred: ${err.message}")
+            Log.d(TAG, "Gemini TTS warmUp deferred ($voiceId): ${err.message}")
         }
     }
 
     /**
-     * Synthesizes [text] with the Gemini `Algenib` voice and streams PCM audio into
-     * Android [AudioTrack] on the Media stream. Only the wait for the first audio chunk
-     * is time-bounded; once audio playback begins, the full response is allowed to finish.
+     * Synthesizes [text] with the selected genuine Gemini [voiceOption] and streams PCM audio into
+     * Android [AudioTrack] on the Media stream.
      */
     suspend fun synthesizeAndPlay(
         text: String,
         languageMode: LanguageMode,
         speechRate: Float,
+        voiceOption: KhizrVoiceOption = KhizrVoiceCatalog.DEFAULT_VOICE,
         onPlaybackStarted: () -> Unit
     ) = withContext(Dispatchers.IO) {
         val clipped = text.trim().take(MAX_NEURAL_TTS_CHARS)
         if (clipped.isEmpty()) return@withContext
 
-        val speechPayload = KhizrPronunciation.formatForGeminiTts(clipped, languageMode)
+        val speechPayload = KhizrPronunciation.formatForGeminiTts(clipped, languageMode, voiceOption)
         if (speechPayload.transcript.isBlank()) return@withContext
 
         val promptContent = Content(
@@ -136,9 +135,11 @@ class KhizrNeuralTtsFallback {
             }
         }
 
+        val primaryModel = obtainTtsModel(PRIMARY_TTS_MODEL, voiceOption.id)
         try {
             streamAndPlay(
-                model = primaryTtsModel,
+                model = primaryModel,
+                voiceLabel = voiceOption.id,
                 prompt = promptContent,
                 speechRate = speechRate,
                 firstAudioTimeoutMs = FIRST_AUDIO_TIMEOUT_PRIMARY_MS,
@@ -147,28 +148,31 @@ class KhizrNeuralTtsFallback {
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             if (playbackNotified) {
-                throw IllegalStateException("Algenib voice stream timed out waiting for audio.", e)
+                throw IllegalStateException("${voiceOption.displayName} voice stream timed out waiting for audio.", e)
             }
-            Log.w(TAG, "Primary Algenib TTS timed out before first chunk; failing over to $FALLBACK_TTS_MODEL", e)
-            playWithFallbackModel(promptContent, speechRate, notifyStarted)
+            Log.w(TAG, "Primary ${voiceOption.id} TTS timed out before first chunk; failing over to $FALLBACK_TTS_MODEL", e)
+            playWithFallbackModel(voiceOption, promptContent, speechRate, notifyStarted)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (playbackNotified || !isTransientFailure(e)) {
                 throw e
             }
-            Log.w(TAG, "Primary Algenib TTS hit transient error; failing over to $FALLBACK_TTS_MODEL", e)
-            playWithFallbackModel(promptContent, speechRate, notifyStarted)
+            Log.w(TAG, "Primary ${voiceOption.id} TTS hit transient error; failing over to $FALLBACK_TTS_MODEL", e)
+            playWithFallbackModel(voiceOption, promptContent, speechRate, notifyStarted)
         }
     }
 
     private suspend fun playWithFallbackModel(
+        voiceOption: KhizrVoiceOption,
         prompt: Content,
         speechRate: Float,
         onFirstChunkPlayed: () -> Unit
     ) {
+        val fallbackModel = obtainTtsModel(FALLBACK_TTS_MODEL, voiceOption.id)
         streamAndPlay(
-            model = fallbackTtsModel,
+            model = fallbackModel,
+            voiceLabel = voiceOption.id,
             prompt = prompt,
             speechRate = speechRate,
             firstAudioTimeoutMs = FIRST_AUDIO_TIMEOUT_FALLBACK_MS,
@@ -178,6 +182,7 @@ class KhizrNeuralTtsFallback {
 
     private suspend fun streamAndPlay(
         model: GenerativeModel,
+        voiceLabel: String,
         prompt: Content,
         speechRate: Float,
         firstAudioTimeoutMs: Long,
@@ -212,11 +217,11 @@ class KhizrNeuralTtsFallback {
                     val part = unary.candidates.firstOrNull()?.content?.parts
                         ?.filterIsInstance<InlineDataPart>()
                         ?.firstOrNull { it.inlineData.isNotEmpty() }
-                        ?: throw IllegalStateException("Gemini Algenib voice returned empty audio.")
+                        ?: throw IllegalStateException("Gemini $voiceLabel voice returned empty audio.")
 
                     val pcm = stripWavHeaderIfPresent(part.inlineData, part.mimeType)
                     if (pcm.isEmpty()) {
-                        throw IllegalStateException("Gemini Algenib voice returned empty audio payload.")
+                        throw IllegalStateException("Gemini $voiceLabel voice returned empty audio payload.")
                     }
                     val rate = parsePcmSampleRate(part.mimeType)
                     audioQueue.trySend(PcmChunk(rate, pcm))
@@ -244,7 +249,7 @@ class KhizrNeuralTtsFallback {
                     onFirstChunkPlayed()
                     Log.d(
                         TAG,
-                        "Started $PRIMARY_VOICE_NAME stream (rate=${chunk.sampleRateHz})"
+                        "Started $voiceLabel stream (rate=${chunk.sampleRateHz})"
                     )
                 }
                 writePcmInChunks(track!!, chunk.pcmBytes)

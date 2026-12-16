@@ -11,6 +11,9 @@ interface KhizrDao {
     @Query("SELECT * FROM conversation_sessions ORDER BY updatedAt DESC")
     fun observeAllSessions(): Flow<List<ConversationSessionEntity>>
 
+    @Query("SELECT * FROM conversation_sessions WHERE ownerUid = :ownerUid ORDER BY updatedAt DESC")
+    fun observeSessionsForUser(ownerUid: String): Flow<List<ConversationSessionEntity>>
+
     @Query("SELECT * FROM conversation_sessions WHERE id = :sessionId LIMIT 1")
     suspend fun getSessionById(sessionId: Long): ConversationSessionEntity?
 
@@ -41,6 +44,12 @@ interface KhizrDao {
     @Query("DELETE FROM conversation_sessions")
     suspend fun deleteAllSessions()
 
+    @Query("DELETE FROM conversation_sessions WHERE ownerUid = :ownerUid")
+    suspend fun deleteAllSessionsForUser(ownerUid: String)
+
+    @Query("UPDATE conversation_sessions SET ownerUid = :ownerUid WHERE ownerUid = ''")
+    suspend fun claimLegacySessions(ownerUid: String)
+
     @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY timestamp ASC, id ASC")
     fun observeMessagesForSession(sessionId: Long): Flow<List<ChatMessageEntity>>
 
@@ -56,6 +65,9 @@ interface KhizrDao {
     @Query("SELECT * FROM khizr_notes ORDER BY isDone ASC, updatedAt DESC")
     fun observeAllNotes(): Flow<List<KhizrNoteEntity>>
 
+    @Query("SELECT * FROM khizr_notes WHERE ownerUid = :ownerUid ORDER BY isDone ASC, updatedAt DESC")
+    fun observeNotesForUser(ownerUid: String): Flow<List<KhizrNoteEntity>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNote(note: KhizrNoteEntity): Long
 
@@ -67,4 +79,10 @@ interface KhizrDao {
 
     @Query("DELETE FROM khizr_notes WHERE isTodo = 1 AND isDone = 1")
     suspend fun deleteCompletedTodos()
+
+    @Query("DELETE FROM khizr_notes WHERE isTodo = 1 AND isDone = 1 AND ownerUid = :ownerUid")
+    suspend fun deleteCompletedTodosForUser(ownerUid: String)
+
+    @Query("UPDATE khizr_notes SET ownerUid = :ownerUid WHERE ownerUid = ''")
+    suspend fun claimLegacyNotes(ownerUid: String)
 }

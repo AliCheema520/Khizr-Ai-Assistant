@@ -7,6 +7,10 @@ class KhizrHistoryRepository(private val dao: KhizrDao) {
 
     val sessions: Flow<List<ConversationSessionEntity>> = dao.observeAllSessions()
 
+    fun observeSessionsForUser(ownerUid: String): Flow<List<ConversationSessionEntity>> {
+        return dao.observeSessionsForUser(ownerUid)
+    }
+
     fun observeMessages(sessionId: Long): Flow<List<ChatMessageEntity>> {
         return dao.observeMessagesForSession(sessionId)
     }
@@ -15,9 +19,16 @@ class KhizrHistoryRepository(private val dao: KhizrDao) {
         return dao.getMessagesForSessionOnce(sessionId)
     }
 
+    suspend fun claimLegacySessionsForUser(ownerUid: String) {
+        if (ownerUid.isNotBlank()) {
+            dao.claimLegacySessions(ownerUid)
+        }
+    }
+
     suspend fun createSession(
         firstUserMessage: String,
-        languageMode: LanguageMode
+        languageMode: LanguageMode,
+        ownerUid: String = ""
     ): Long {
         val now = System.currentTimeMillis()
         val cleanTitle = firstUserMessage.trim().replace("\n", " ").take(48).ifBlank {
@@ -25,6 +36,7 @@ class KhizrHistoryRepository(private val dao: KhizrDao) {
         }
         return dao.insertSession(
             ConversationSessionEntity(
+                ownerUid = ownerUid,
                 title = cleanTitle,
                 languageCode = languageMode.code,
                 lastMessagePreview = firstUserMessage.trim().take(120),
@@ -76,5 +88,9 @@ class KhizrHistoryRepository(private val dao: KhizrDao) {
 
     suspend fun clearAllSessions() {
         dao.deleteAllSessions()
+    }
+
+    suspend fun clearAllSessionsForUser(ownerUid: String) {
+        dao.deleteAllSessionsForUser(ownerUid)
     }
 }

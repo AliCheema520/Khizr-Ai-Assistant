@@ -151,6 +151,7 @@ fun ChatScreen(
     onSelectDisambiguationApp: (com.example.smart.InstalledAppInfo) -> Unit = {},
     onStopAutomation: () -> Unit = {},
     onConfirmAutomationStep: (Boolean) -> Unit = {},
+    onDismissActionClarification: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -719,12 +720,16 @@ fun ChatScreen(
                 }
             }
 
-            if (uiState.automationState.isRunning || uiState.automationState.pendingConfirmationStep != null) {
+            if (uiState.automationState.isRunning ||
+                uiState.automationState.pendingConfirmationStep != null ||
+                uiState.pendingActionClarification != null
+            ) {
                 Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                     AutomationLiveBannerCard(
                         uiState = uiState,
                         onStopAutomation = onStopAutomation,
-                        onConfirmStep = onConfirmAutomationStep
+                        onConfirmStep = onConfirmAutomationStep,
+                        onDismissClarification = onDismissActionClarification
                     )
                 }
             }

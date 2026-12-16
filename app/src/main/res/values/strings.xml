@@ -92,11 +92,13 @@
     <string name="settings_section_permissions">Permissions &amp; Hardware</string>
     <string name="settings_section_integrations">Module &amp; API Integration Status</string>
     <string name="settings_auto_speak">Auto-Speak Responses</string>
-    <string name="settings_auto_speak_desc">Automatically read KHIZR replies aloud in Algenib deep male voice</string>
+    <string name="settings_auto_speak_desc">Automatically read KHIZR replies aloud in your selected assistant voice</string>
     <string name="settings_voice_pitch">Voice Pitch</string>
     <string name="settings_voice_rate">Voice Speed</string>
     <string name="settings_test_voice">Test KHIZR Voice</string>
     <string name="settings_stop_voice">Stop Preview</string>
+    <string name="settings_preview_voice">Preview Voice</string>
+    <string name="settings_save_voice">Save Voice Preference</string>
 
     <!-- Wake Word & Always Active Foreground Notification -->
     <string name="wake_notification_channel_name">KHIZR Always Active Assistant</string>
@@ -114,4 +116,14 @@
     <string name="nav_builder_studio">App &amp; Web Builder</string>
     <string name="widget_name">KHIZR Quick Assistant</string>
     <string name="widget_description">Quick launch Voice, Chat, Smart Actions, and Notes for KHIZR.</string>
+
+    <!-- Auth & Personal Profile -->
+    <string name="auth_welcome_subtitle">Sign in to keep your personal KHIZR identity, conversations, and voice preferences synced with CheemaAiTech.</string>
+    <string name="auth_google_sign_in">Continue with Google</string>
+    <string name="auth_privacy_note">Private per-account storage protected by Firebase Security Rules</string>
+    <string name="profile_setup_title">Set Up Your KHIZR Profile</string>
+    <string name="profile_setup_subtitle">Tell KHIZR your preferred name, language, and Male or Female voice before starting.</string>
+    <string name="profile_edit_title">Edit Profile</string>
+    <string name="nav_edit_profile">Edit Profile</string>
+    <string name="action_sign_out">Sign Out</string>
 </resources>

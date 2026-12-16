@@ -1,11 +1,14 @@
 package com.example.voice
 
+import com.example.model.KhizrVoiceCatalog
+import com.example.model.KhizrVoiceOption
 import com.example.model.LanguageMode
+import com.example.model.VoiceGender
 
 /**
  * Formats transient TTS input and Gemini SpeechMetadata style cues so the assistant's name
  * ("KHIZR" / Urdu "خِضر") is pronounced accurately across English, Urdu, and Roman Urdu
- * without modifying the displayed chat text or persisted Room history.
+ * for both Male and Female voices without modifying the displayed chat text or persisted Room history.
  */
 object KhizrPronunciation {
 
@@ -20,7 +23,8 @@ object KhizrPronunciation {
 
     fun formatForGeminiTts(
         text: String,
-        languageMode: LanguageMode
+        languageMode: LanguageMode,
+        voiceOption: KhizrVoiceOption = KhizrVoiceCatalog.DEFAULT_VOICE
     ): GeminiSpeechPayload {
         // Normalize unvocalized Urdu "خضر" -> "خِضر" (kasrah under خ) so short 'i' vowel is explicit.
         var transcript = URDU_NAME_REGEX.replace(text, "خِضر")
@@ -30,7 +34,7 @@ object KhizrPronunciation {
         transcript = LATIN_NAME_REGEX.replace(transcript, "Khizr")
 
         val hasUrdu = URDU_SCRIPT_REGEX.containsMatchIn(transcript)
-        val style = buildGeminiStyleCue(languageMode, hasUrdu)
+        val style = buildGeminiStyleCue(languageMode, hasUrdu, voiceOption)
 
         return GeminiSpeechPayload(
             transcript = transcript,
@@ -52,9 +56,6 @@ object KhizrPronunciation {
             formatted = LATIN_NAME_REGEX.replace(formatted, "خِضر")
             formatted
         } else {
-            // English/Roman-Urdu native Android TTS lacks SpeechMetadata and tends to read
-            // "Khizr" as "Khezer"; "Khizzr" anchors the short 'i' (as in "fizz") and drops the
-            // extra 'e' vowel, while replacing Urdu script "خضر"/"خِضر" that EN voices would skip.
             var formatted = LATIN_NAME_REGEX.replace(text, "Khizzr")
             formatted = URDU_NAME_REGEX.replace(formatted, "Khizzr")
             formatted = formatted.replace("خِضر", "Khizzr")
@@ -64,19 +65,21 @@ object KhizrPronunciation {
 
     private fun buildGeminiStyleCue(
         languageMode: LanguageMode,
-        hasUrduScript: Boolean
+        hasUrduScript: Boolean,
+        voiceOption: KhizrVoiceOption
     ): String {
         val nameGuidance =
             "Pronounce the name 'Khizr' (خِضر) with a short 'i' as in 'his' followed by a crisp 'zr' (like Urdu خِضر), never 'Khezer' or 'Kizer'."
+        val prefix = voiceOption.styleCuePrefix
         return when {
             languageMode == LanguageMode.URDU || (languageMode == LanguageMode.AUTO && hasUrduScript) ->
-                "Calm, dignified, deep male voice speaking natural Urdu. Pronounce خِضر clearly with short kasrah."
+                "$prefix speaking natural Urdu. Pronounce خِضر clearly with short kasrah."
             languageMode == LanguageMode.ROMAN_URDU ->
-                "Calm, composed, deep male voice speaking natural Pakistani Roman Urdu. $nameGuidance"
+                "$prefix speaking natural Pakistani Roman Urdu. $nameGuidance"
             languageMode == LanguageMode.ENGLISH ->
-                "Calm, composed, dignified deep male personal assistant voice. $nameGuidance"
+                "$prefix. $nameGuidance"
             else ->
-                "Calm, composed, dignified deep male voice matching the transcript language (English, Urdu, or Roman Urdu). $nameGuidance"
+                "$prefix matching the transcript language (English, Urdu, or Roman Urdu). $nameGuidance"
         }
     }
 }

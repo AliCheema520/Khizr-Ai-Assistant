@@ -23,7 +23,9 @@ enum class KhizrDestination(val route: String) {
     ABOUT("about"),
     HISTORY("history"),
     NOTES("notes"),
-    BUILDER_STUDIO("builder_studio")
+    BUILDER_STUDIO("builder_studio"),
+    PROFILE_SETUP("profile_setup"),
+    PROFILE_EDIT("profile_edit")
 }
 
 enum class BuilderTargetType(
@@ -225,18 +227,30 @@ data class SystemModuleInfo(
 )
 
 data class KhizrUserPreferences(
+    val activeUserId: String = "",
+    val fullName: String = "",
     val languageMode: LanguageMode = LanguageMode.AUTO,
     val voiceInputEngine: VoiceInputEngine = VoiceInputEngine.ANDROID_SPEECH,
     val responseStyle: ResponseStyle = ResponseStyle.GENERAL,
-    val userName: String = "Ali Cheema",
+    val userName: String = "Friend",
+    val profilePictureData: String? = null,
+    val preferredVoiceId: String = KhizrVoiceCatalog.DEFAULT_VOICE_ID,
+    val preferredVoiceGender: VoiceGender = VoiceGender.MALE,
+    val profileCompleted: Boolean = false,
     val autoSpeak: Boolean = true,
     val voicePitch: Float = 0.72f,
     val voiceRate: Float = 0.94f,
     val wakeWordEnabled: Boolean = false,
     val alwaysActiveEnabled: Boolean = false,
     val alwaysActiveGreetingEnabled: Boolean = true,
+    val quietHoursEnabled: Boolean = false,
+    val quietHoursStartHour: Int = 22,
+    val quietHoursEndHour: Int = 7,
     val allowedNotificationPackages: Set<String> = emptySet()
-)
+) {
+    val selectedVoice: KhizrVoiceOption
+        get() = KhizrVoiceCatalog.resolveOrDefault(preferredVoiceId)
+}
 
 data class QuickPromptSuggestion(
     val label: String,
@@ -304,10 +318,10 @@ object KhizrDefaults {
         AiToolSpec(
             id = AiToolId.VOICE_GEN,
             title = "Voice Generation",
-            subtitle = "Algenib Neural Voice",
+            subtitle = "Male & Female Neural Voices",
             isSupported = true,
-            statusBadge = "ALGENIB LIVE",
-            limitationNote = "Synthesizes deep cinematic male voice audio using Gemini Algenib (gemini-3.8-flash-tts / lite-tts) with Android TTS fallback."
+            statusBadge = "DUAL VOICE LIVE",
+            limitationNote = "Synthesizes genuine Male and Female voices (Algenib, Charon, Orus, Puck, Aoede, Kore, Zephyr, Despina) via Gemini TTS."
         ),
         AiToolSpec(
             id = AiToolId.TEXT_TO_SPEECH,
@@ -315,7 +329,7 @@ object KhizrDefaults {
             subtitle = "Multilingual readout",
             isSupported = true,
             statusBadge = "LIVE",
-            limitationNote = "Type any English, Roman Urdu, or Urdu script message and play it immediately in KHIZR's Algenib voice."
+            limitationNote = "Type any English, Roman Urdu, or Urdu script message and play it immediately in your selected KHIZR voice."
         ),
         AiToolSpec(
             id = AiToolId.BG_REMOVER,
@@ -367,10 +381,10 @@ object KhizrDefaults {
         ),
         SystemModuleInfo(
             id = "baritone_tts",
-            title = "Gemini Algenib Voice Engine",
-            subtitle = "Primary Gemini Algenib voice via Firebase AI Logic (gemini-3.8-flash-tts / lite-tts) with Android TextToSpeech offline fallback.",
+            title = "Dual Male & Female Voice Engine",
+            subtitle = "Primary Gemini voices (Algenib, Charon, Orus, Puck, Aoede, Kore, Zephyr, Despina) via Firebase AI Logic (gemini-3.8-flash-tts / lite-tts) with gender-matched offline fallback.",
             state = IntegrationState.ACTIVE,
-            badgeLabel = "ALGENIB LIVE"
+            badgeLabel = "DUAL VOICE"
         ),
         SystemModuleInfo(
             id = "wake_word_service",

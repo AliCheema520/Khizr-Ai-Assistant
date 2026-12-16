@@ -12,7 +12,11 @@ data class AutomationRunSummary(
     val completedSteps: Int,
     val totalSteps: Int,
     val outputMessages: List<String>,
-    val stoppedEarly: Boolean
+    val stoppedEarly: Boolean,
+    val failedStepDescription: String? = null,
+    val failureReason: String? = null,
+    val cancelledByUser: Boolean = false,
+    val skippedStepsCount: Int = 0
 )
 
 /**
@@ -74,6 +78,9 @@ class KhizrAutomationEngine(
         val workingSteps = initialSteps.toMutableList()
         val outputs = mutableListOf<String>()
         var stoppedEarly = false
+        var failedStepDesc: String? = null
+        var failureReason: String? = null
+        var stoppedDueToCancel = false
 
         _state.value = AutomationExecutionState(
             isRunning = true,
@@ -87,6 +94,7 @@ class KhizrAutomationEngine(
             for (index in workingSteps.indices) {
                 if (cancelledByUser) {
                     stoppedEarly = true
+                    stoppedDueToCancel = true
                     break
                 }
 
@@ -114,6 +122,7 @@ class KhizrAutomationEngine(
                         )
                         outputs.add("Cancelled before \"${step.description}\".")
                         stoppedEarly = true
+                        stoppedDueToCancel = true
                         break
                     }
                 }
@@ -144,6 +153,8 @@ class KhizrAutomationEngine(
                     workingSteps[index] = step.copy(status = AutomationStepStatus.FAILED)
                     outputs.add(outcome.message)
                     stoppedEarly = true
+                    failedStepDesc = step.description
+                    failureReason = outcome.message
                     _state.value = _state.value.copy(
                         steps = workingSteps.toList(),
                         statusNote = outcome.message
@@ -153,26 +164,32 @@ class KhizrAutomationEngine(
             }
         } catch (e: CancellationException) {
             stoppedEarly = true
+            stoppedDueToCancel = true
             throw e
         } finally {
             val completedCount = workingSteps.count { it.status == AutomationStepStatus.COMPLETED }
             _state.value = _state.value.copy(
                 isRunning = false,
                 pendingConfirmationStep = null,
-                statusNote = if (stoppedEarly) {
-                    "Finished $completedCount of ${workingSteps.size} steps."
-                } else {
-                    "Completed all ${workingSteps.size} steps."
+                statusNote = when {
+                    stoppedDueToCancel -> "Cancelled ($completedCount of ${workingSteps.size} steps completed)."
+                    failedStepDesc != null -> "Failed at: $failedStepDesc ($failureReason)"
+                    else -> "Completed all ${workingSteps.size} steps."
                 }
             )
         }
 
         val completed = workingSteps.count { it.status == AutomationStepStatus.COMPLETED }
+        val skipped = workingSteps.count { it.status == AutomationStepStatus.PENDING }
         return AutomationRunSummary(
             completedSteps = completed,
             totalSteps = workingSteps.size,
             outputMessages = outputs,
-            stoppedEarly = stoppedEarly
+            stoppedEarly = stoppedEarly,
+            failedStepDescription = failedStepDesc,
+            failureReason = failureReason,
+            cancelledByUser = stoppedDueToCancel,
+            skippedStepsCount = skipped
         )
     }
 

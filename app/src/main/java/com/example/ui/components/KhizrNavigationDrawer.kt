@@ -21,11 +21,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
@@ -48,15 +50,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.KhizrDestination
 import com.example.ui.KhizrUiState
+import com.example.ui.theme.AlertCoral
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.BrushedSilver
 import com.example.ui.theme.CyanBorderSubtle
@@ -65,6 +67,7 @@ import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.FrostWhite
 import com.example.ui.theme.GoldBorderBright
 import com.example.ui.theme.GoldBorderSubtle
+import com.example.ui.theme.IceCyan
 import com.example.ui.theme.MetallicGold
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.PulseEmerald
@@ -76,6 +79,7 @@ fun KhizrNavigationDrawerContent(
     uiState: KhizrUiState,
     onNavigate: (KhizrDestination) -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
+    onSignOut: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     ModalDrawerSheet(
@@ -96,29 +100,41 @@ fun KhizrNavigationDrawerContent(
                 .padding(horizontal = 14.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Profile Header matching Reference Image 1 Drawer
+            // Dynamic Personal Profile Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onNavigate(KhizrDestination.PROFILE_EDIT) }
+                    .padding(horizontal = 6.dp, vertical = 8.dp)
+                    .testTag("drawer_profile_header"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_khizr_avatar),
-                    contentDescription = uiState.preferences.userName,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .border(1.5.dp, GoldBorderBright, CircleShape)
+                KhizrAvatarImage(
+                    profilePictureData = uiState.preferences.profilePictureData,
+                    displayName = uiState.preferences.userName,
+                    size = 54.dp,
+                    borderColor = GoldBorderBright
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = uiState.preferences.userName,
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = FrostWhite
+                        color = FrostWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    val emailText = uiState.activeProfile?.email?.takeIf { it.isNotBlank() }
+                    if (emailText != null) {
+                        Text(
+                            text = emailText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = IceCyan,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -130,9 +146,11 @@ fun KhizrNavigationDrawerContent(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "KHIZR Member",
+                            text = "Voice: ${uiState.selectedVoiceOption.labelWithGender}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = BrightGold
+                            color = BrightGold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -146,6 +164,13 @@ fun KhizrNavigationDrawerContent(
                 selected = uiState.currentDestination == KhizrDestination.DASHBOARD,
                 onClick = { onNavigate(KhizrDestination.DASHBOARD) },
                 testTag = "drawer_dashboard"
+            )
+            DrawerNavRow(
+                label = stringResource(R.string.nav_edit_profile),
+                icon = Icons.Rounded.Edit,
+                selected = uiState.currentDestination == KhizrDestination.PROFILE_EDIT,
+                onClick = { onNavigate(KhizrDestination.PROFILE_EDIT) },
+                testTag = "drawer_edit_profile"
             )
             DrawerNavRow(
                 label = stringResource(R.string.nav_chat),
@@ -275,6 +300,32 @@ fun KhizrNavigationDrawerContent(
                 onClick = { onNavigate(KhizrDestination.ABOUT) },
                 testTag = "drawer_about"
             )
+
+            if (onSignOut != null) {
+                HorizontalDivider(color = CyanBorderSubtle, modifier = Modifier.padding(vertical = 6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onSignOut)
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                        .testTag("drawer_sign_out"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Logout,
+                        contentDescription = null,
+                        tint = AlertCoral,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.action_sign_out),
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = AlertCoral
+                    )
+                }
+            }
         }
     }
 }

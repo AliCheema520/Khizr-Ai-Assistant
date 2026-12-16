@@ -71,6 +71,7 @@ fun PrivacySecurityScreen(
     onOpenHistory: () -> Unit,
     onClearAllHistory: () -> Unit,
     onBack: () -> Unit,
+    onOpenEditProfile: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -157,6 +158,15 @@ fun PrivacySecurityScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Save Greeting Name")
+                        }
+                        if (onOpenEditProfile != null) {
+                            OutlinedButton(
+                                onClick = onOpenEditProfile,
+                                border = BorderStroke(1.dp, CyanBorderSubtle),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Edit Full Profile & Avatar", color = IceCyan)
+                            }
                         }
                     }
                 }
@@ -280,7 +290,7 @@ fun PrivacySecurityScreen(
                         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.Lock, contentDescription = null, tint = BrightGold, modifier = Modifier.padding(top = 2.dp))
                             Text(
-                                text = "KHIZR contains zero hardcoded API keys in Kotlin or Gradle source files. Gemini AI & Algenib voice calls route through Firebase AI Logic protected by Firebase App Check.",
+                                text = "KHIZR contains zero hardcoded API keys in Kotlin or Gradle source files. Gemini AI & dual Male/Female neural voice calls route through Firebase AI Logic protected by Firebase App Check.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = BrushedSilver
                             )
@@ -319,6 +329,33 @@ fun PrivacySecurityScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = TelemetrySlate
                         )
+                    }
+                }
+
+                if (uiState.recentActionHistory.isNotEmpty()) {
+                    KhizrGlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Recent Smart Action Security Log",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = FrostWhite
+                            )
+                            uiState.recentActionHistory.take(5).forEach { entry ->
+                                val color = when (entry.outcome) {
+                                    com.example.intelligence.SecurityActionOutcome.EXECUTED -> PulseEmerald
+                                    com.example.intelligence.SecurityActionOutcome.AWAITING_CONFIRMATION -> BrightGold
+                                    else -> AlertCoral
+                                }
+                                Text(
+                                    text = "[${entry.outcome.name}] ${entry.actionName}: ${entry.detail}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = color
+                                )
+                            }
+                        }
                     }
                 }
             }

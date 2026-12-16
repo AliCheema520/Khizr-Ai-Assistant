@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,25 +24,31 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,12 +59,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.KhizrVoiceCatalog
+import com.example.model.KhizrVoiceOption
 import com.example.model.LanguageMode
 import com.example.model.ResponseStyle
+import com.example.model.VoiceGender
 import com.example.model.VoiceInputEngine
 import com.example.ui.KhizrUiState
 import com.example.ui.components.KhizrGlassCard
 import com.example.ui.components.KhizrTopBar
+import com.example.ui.theme.AlertCoral
+import com.example.ui.theme.AlertCoralContainer
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.BrushedSilver
 import com.example.ui.theme.CyanBorderSubtle
@@ -86,13 +98,20 @@ fun SettingsScreen(
     onTestVoice: () -> Unit,
     onStopVoice: () -> Unit,
     onBackToVoice: () -> Unit,
+    onPreviewVoice: (KhizrVoiceOption) -> Unit = { onTestVoice() },
+    onSaveVoicePreference: (KhizrVoiceOption) -> Unit = {},
+    onOpenEditProfile: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBackToVoice)
 
     val prefs = uiState.preferences
+    val savedVoice = uiState.selectedVoiceOption
+    var activeGenderTab by remember(savedVoice.gender) { mutableStateOf(savedVoice.gender) }
+    var draftVoice by remember(savedVoice.id) { mutableStateOf(savedVoice) }
     var sliderPitch by remember(prefs.voicePitch) { mutableFloatStateOf(prefs.voicePitch) }
     var sliderRate by remember(prefs.voiceRate) { mutableFloatStateOf(prefs.voiceRate) }
+    var savedBannerMessage by remember(savedVoice.id) { mutableStateOf<String?>(null) }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -108,7 +127,7 @@ fun SettingsScreen(
         ) {
             KhizrTopBar(
                 title = stringResource(R.string.settings_title),
-                subtitle = "Voice profile, speed, pitch, response style & languages",
+                subtitle = "Male & Female genuine voices, speed, pitch, style & languages",
                 onBack = onBackToVoice
             )
 
@@ -118,7 +137,50 @@ fun SettingsScreen(
                     .padding(horizontal = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Assistant Voice Card matching Reference Image 1 Voice Settings
+                if (onOpenEditProfile != null) {
+                    KhizrGlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Account: ${prefs.userName}",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = FrostWhite
+                                )
+                                Text(
+                                    text = "Update full name, display name & profile photo",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = BrushedSilver
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            OutlinedButton(
+                                onClick = onOpenEditProfile,
+                                border = BorderStroke(1.dp, GoldBorderBright),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_edit_profile_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = null,
+                                    tint = BrightGold,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Edit Profile", color = BrightGold)
+                            }
+                        }
+                    }
+                }
+
+                // Dual Male / Female Voice Selection Card
                 Text(
                     text = stringResource(R.string.settings_section_voice),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -157,12 +219,12 @@ fun SettingsScreen(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Algenib (Male)",
+                                    text = savedVoice.labelWithGender,
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = FrostWhite
                                 )
                                 Text(
-                                    text = "Deep • Cinematic • Natural (${uiState.activeVoiceName})",
+                                    text = "${savedVoice.subtitle} • Active: ${uiState.activeVoiceName}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = BrushedSilver
                                 )
@@ -192,6 +254,204 @@ fun SettingsScreen(
                                     )
                                 }
                             }
+                        }
+
+                        if (!uiState.errorMessage.isNullOrBlank()) {
+                            Surface(
+                                color = AlertCoralContainer.copy(alpha = 0.85f),
+                                border = BorderStroke(1.dp, AlertCoral),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = uiState.errorMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = FrostWhite,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+
+                        // Male / Female Category Toggle
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            VoiceGender.entries.forEach { gender ->
+                                val selected = gender == activeGenderTab
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) BrightGold.copy(alpha = 0.22f) else DeepNavy.copy(alpha = 0.6f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) GoldBorderBright else CyanBorderSubtle
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            activeGenderTab = gender
+                                            savedBannerMessage = null
+                                            if (draftVoice.gender != gender) {
+                                                draftVoice = KhizrVoiceCatalog.voicesFor(gender).first()
+                                            }
+                                        }
+                                        .testTag("voice_gender_${gender.code.lowercase()}")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                                    ) {
+                                        Text(
+                                            text = "${gender.displayName} Voices",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (selected) BrightGold else SilverChrome
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = if (activeGenderTab == VoiceGender.FEMALE) {
+                                "Genuine Female Neural Voices • Supports English, Roman Urdu & Urdu without pitch distortion"
+                            } else {
+                                "Genuine Male Neural Voices • Includes Deep Cinematic Algenib & natural executive voices"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = IceCyan
+                        )
+
+                        val categoryVoices = KhizrVoiceCatalog.voicesFor(activeGenderTab)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            categoryVoices.forEach { voice ->
+                                val isDraftSelected = voice.id == draftVoice.id
+                                val isSavedVoice = voice.id == savedVoice.id
+                                val isThisPreviewing = isVoiceBusy &&
+                                    (uiState.voicePreviewId == voice.id || (uiState.voicePreviewId == null && isSavedVoice))
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 60.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (isDraftSelected) PulseEmerald.copy(alpha = 0.14f)
+                                            else DeepNavy.copy(alpha = 0.58f)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (isDraftSelected) PulseEmerald else CyanBorderSubtle,
+                                            RoundedCornerShape(12.dp)
+                                        )
+                                        .clickable {
+                                            draftVoice = voice
+                                            savedBannerMessage = null
+                                        }
+                                        .testTag("voice_option_${voice.id.lowercase()}")
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isDraftSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                        contentDescription = voice.displayName,
+                                        tint = if (isDraftSelected) PulseEmerald else TelemetrySlate
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = voice.labelWithGender,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = if (isDraftSelected) FrostWhite else SilverChrome
+                                            )
+                                            if (isSavedVoice) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = PulseEmerald.copy(alpha = 0.18f),
+                                                    border = BorderStroke(1.dp, PulseEmerald.copy(alpha = 0.6f))
+                                                ) {
+                                                    Text(
+                                                        text = "ACTIVE",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = PulseEmerald,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            text = voice.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = BrushedSilver
+                                        )
+                                        Text(
+                                            text = voice.supportedLanguagesSummary,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TelemetrySlate
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (isThisPreviewing) onStopVoice() else onPreviewVoice(voice)
+                                        },
+                                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.7f)),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("preview_voice_${voice.id.lowercase()}")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isThisPreviewing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                            contentDescription = "Preview ${voice.displayName}",
+                                            tint = ElectricCyan,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = if (isThisPreviewing) "Stop" else "Preview",
+                                            color = IceCyan
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                onSaveVoicePreference(draftVoice)
+                                savedBannerMessage = "${draftVoice.labelWithGender} saved for ${prefs.userName}."
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = BrightGold,
+                                contentColor = ObsidianVoid
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("save_voice_preference_button")
+                        ) {
+                            Text(
+                                text = if (draftVoice.id == savedVoice.id) {
+                                    "Saved: ${draftVoice.labelWithGender}"
+                                } else {
+                                    "Save Voice Preference (${draftVoice.labelWithGender})"
+                                },
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+
+                        if (!savedBannerMessage.isNullOrBlank()) {
+                            Text(
+                                text = savedBannerMessage.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PulseEmerald
+                            )
                         }
 
                         HorizontalDivider(color = CyanBorderSubtle)
@@ -227,7 +487,7 @@ fun SettingsScreen(
                             )
                         }
 
-                        // Voice Pitch
+                        // Voice Pitch (Offline Male Fallback tuning)
                         Column {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -239,10 +499,14 @@ fun SettingsScreen(
                                     color = FrostWhite
                                 )
                                 Text(
-                                    text = when {
-                                        sliderPitch < 0.80f -> String.format(Locale.US, "Deep (%.2fx)", sliderPitch)
-                                        sliderPitch > 1.05f -> String.format(Locale.US, "Bright (%.2fx)", sliderPitch)
-                                        else -> String.format(Locale.US, "Normal (%.2fx)", sliderPitch)
+                                    text = if (savedVoice.gender == VoiceGender.FEMALE) {
+                                        "Natural 1.00x (Female)"
+                                    } else {
+                                        when {
+                                            sliderPitch < 0.80f -> String.format(Locale.US, "Deep (%.2fx)", sliderPitch)
+                                            sliderPitch > 1.05f -> String.format(Locale.US, "Bright (%.2fx)", sliderPitch)
+                                            else -> String.format(Locale.US, "Normal (%.2fx)", sliderPitch)
+                                        }
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = BrightGold
@@ -253,6 +517,7 @@ fun SettingsScreen(
                                 onValueChange = { sliderPitch = it },
                                 onValueChangeFinished = { onVoicePitchChange(sliderPitch) },
                                 valueRange = 0.55f..1.20f,
+                                enabled = savedVoice.gender == VoiceGender.MALE,
                                 colors = SliderDefaults.colors(
                                     thumbColor = BrightGold,
                                     activeTrackColor = ElectricCyan,

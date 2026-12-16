@@ -20,4 +20,5 @@ debug.keystore
 *.keystore
 *.p12
 !debug.keystore.base64
+*-debug.log
 

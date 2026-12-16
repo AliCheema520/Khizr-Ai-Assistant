@@ -21,8 +21,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryAlert
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Mic
@@ -30,13 +32,16 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -70,6 +75,7 @@ import com.example.ui.theme.TacticalNavy
 import com.example.ui.theme.TelemetrySlate
 import com.example.voice.AlwaysActivePhase
 import com.example.voice.KhizrAlwaysActivePolicy
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -77,11 +83,15 @@ fun WakeWordScreen(
     uiState: KhizrUiState,
     onToggleAlwaysActive: (Boolean) -> Unit,
     onToggleGreeting: (Boolean) -> Unit,
+    onToggleQuietHours: (Boolean) -> Unit,
+    onAdjustQuietStartHour: (Int) -> Unit,
+    onAdjustQuietEndHour: (Int) -> Unit,
     onPauseAlwaysActive: () -> Unit,
     onResumeAlwaysActive: () -> Unit,
     onStopAlwaysActive: () -> Unit,
     onRequestMicPermission: () -> Unit,
     onTestManualListening: () -> Unit,
+    onOpenBatterySettings: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -351,10 +361,81 @@ fun WakeWordScreen(
                             )
                         }
                         Text(
-                            text = "Speaks once when Always Active connects online after activation, device unlock, or full network reconnect.",
+                            text = "Speaks once when Always Active connects online after activation, device unlock, or reconnect (90s cooldown).",
                             style = MaterialTheme.typography.labelSmall,
                             color = TelemetrySlate
                         )
+
+                        HorizontalDivider(color = CyanBorderSubtle.copy(alpha = 0.25f))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Bedtime, contentDescription = null, tint = IceCyan)
+                                Column {
+                                    Text(
+                                        text = "Greeting Quiet Hours",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = FrostWhite
+                                    )
+                                    val windowLabel = KhizrAlwaysActivePolicy.formatHourWindow(
+                                        uiState.preferences.quietHoursStartHour,
+                                        uiState.preferences.quietHoursEndHour
+                                    )
+                                    Text(
+                                        text = if (uiState.preferences.quietHoursEnabled) {
+                                            "Muted between $windowLabel (wake commands still work)"
+                                        } else {
+                                            "Off • Unlock greeting allowed anytime ($windowLabel)"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = BrushedSilver
+                                    )
+                                }
+                            }
+
+                            Switch(
+                                checked = uiState.preferences.quietHoursEnabled,
+                                onCheckedChange = onToggleQuietHours,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = ObsidianVoid,
+                                    checkedTrackColor = ElectricCyan,
+                                    uncheckedThumbColor = TelemetrySlate,
+                                    uncheckedTrackColor = TacticalNavy
+                                ),
+                                modifier = Modifier.testTag("quiet_hours_switch")
+                            )
+                        }
+
+                        if (uiState.preferences.quietHoursEnabled) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                QuietHourStepper(
+                                    label = "Start",
+                                    hour = uiState.preferences.quietHoursStartHour,
+                                    onDecrement = { onAdjustQuietStartHour(-1) },
+                                    onIncrement = { onAdjustQuietStartHour(1) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                QuietHourStepper(
+                                    label = "End",
+                                    hour = uiState.preferences.quietHoursEndHour,
+                                    onDecrement = { onAdjustQuietEndHour(-1) },
+                                    onIncrement = { onAdjustQuietEndHour(1) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -450,34 +531,116 @@ fun WakeWordScreen(
                             color = BrushedSilver
                         )
 
+                        val batteryState = uiState.batteryOemReadiness
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(Icons.Rounded.BatteryAlert, contentDescription = null, tint = AmberTelemetry, modifier = Modifier.size(20.dp))
                             Text(
-                                text = "Battery Optimization & Offline Sleep",
+                                text = "Battery & ${batteryState.manufacturerLabel} Background Readiness",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = FrostWhite
                             )
                         }
                         Text(
-                            text = "When offline, KHIZR pauses speech cycles automatically to conserve battery and restores Gemini immediately when internet returns. Real-device testing is required for your OEM's battery saver behavior.",
+                            text = buildString {
+                                append(
+                                    if (batteryState.isIgnoringBatteryOptimizations) {
+                                        "Battery Optimization: Unrestricted ✓"
+                                    } else {
+                                        "Battery Optimization: Restricted/Optimized (OS may pause standby)"
+                                    }
+                                )
+                                if (batteryState.isPowerSaveMode) {
+                                    append(" • System Power Saver is ON")
+                                }
+                                append("\n")
+                                append(batteryState.oemGuidance)
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = TelemetrySlate
+                            color = if (batteryState.isIgnoringBatteryOptimizations) PulseEmerald else TelemetrySlate
                         )
 
-                        OutlinedButton(
-                            onClick = onOpenAppSettings,
-                            border = BorderStroke(1.dp, CyanBorderSubtle),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("wake_open_settings_button")
-                        ) {
-                            Text("Open Android App & Battery Settings", color = SilverChrome)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = onOpenBatterySettings,
+                                border = BorderStroke(1.dp, AmberTelemetry.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("wake_battery_settings_button")
+                            ) {
+                                Text("Battery Optimization", color = AmberTelemetry)
+                            }
+                            OutlinedButton(
+                                onClick = onOpenAppSettings,
+                                border = BorderStroke(1.dp, CyanBorderSubtle),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("wake_open_settings_button")
+                            ) {
+                                Text("App Info", color = SilverChrome)
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuietHourStepper(
+    label: String,
+    hour: Int,
+    onDecrement: () -> Unit,
+    onIncrement: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = TacticalNavy.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, CyanBorderSubtle.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            IconButton(
+                onClick = onDecrement,
+                modifier = Modifier.testTag("quiet_${label.lowercase(Locale.ROOT)}_minus")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Remove,
+                    contentDescription = "Decrease $label hour",
+                    tint = IceCyan,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TelemetrySlate
+                )
+                Text(
+                    text = String.format(Locale.US, "%02d:00", hour),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = FrostWhite
+                )
+            }
+            IconButton(
+                onClick = onIncrement,
+                modifier = Modifier.testTag("quiet_${label.lowercase(Locale.ROOT)}_plus")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Increase $label hour",
+                    tint = IceCyan,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }

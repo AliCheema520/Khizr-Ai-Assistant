@@ -8,8 +8,10 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.auth.KhizrAuthManager
 import com.example.core.KhizrAssistantRuntime
 import com.example.core.KhizrConnectivitySnapshot
 import com.example.data.ai.AttachmentLoadResult
@@ -25,16 +27,26 @@ import com.example.model.BuilderTargetType
 import com.example.model.KhizrDestination
 import com.example.model.KhizrTab
 import com.example.model.KhizrUserPreferences
+import com.example.model.KhizrUserProfile
+import com.example.model.KhizrVoiceCatalog
+import com.example.model.KhizrVoiceOption
 import com.example.model.LanguageMode
 import com.example.model.ResponseStyle
+import com.example.model.VoiceGender
 import com.example.model.VoiceInputEngine
+import com.example.intelligence.SecurityActionAuditEntry
 import com.example.smart.AutomationExecutionState
 import com.example.smart.DeviceTelemetryState
 import com.example.smart.InstalledAppInfo
 import com.example.smart.KhizrSmartActionsHelper
+import com.example.smart.PendingActionClarification
 import com.example.voice.AlwaysActivePhase
+import com.example.voice.BatteryOemReadinessState
+import com.example.voice.KhizrBatteryOemHelper
 import com.example.voice.KhizrWakeWordService
 import com.example.voice.SpeechRecognitionPhase
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -53,13 +65,17 @@ import java.util.Locale
 private const val TAG = "KhizrViewModel"
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class KhizrViewModel(application: Application) : AndroidViewModel(application) {
+class KhizrViewModel(
+    application: Application,
+    val currentUserId: String = ""
+) : AndroidViewModel(application) {
 
     private val runtime = KhizrAssistantRuntime.getInstance(application)
 
     private val historyRepo = runtime.historyRepo
     private val notesRepo = runtime.notesRepo
     private val prefsRepo = runtime.prefsRepo
+    private val profileRepo = runtime.profileRepo
     private val aiRepo = runtime.aiRepo
     private val imageRepo = runtime.imageRepo
     private val audioRecorder = runtime.audioRecorder
@@ -68,9 +84,13 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
     private val automationEngine = runtime.automationEngine
 
     private val errorMessage = runtime.errorMessage
-    private val currentDestination = MutableStateFlow(KhizrDestination.SPLASH)
+    private val currentDestination = MutableStateFlow(KhizrDestination.DASHBOARD)
     private val backStack = mutableListOf<KhizrDestination>()
     private val returnDestinationAfterListening = MutableStateFlow<KhizrDestination?>(null)
+
+    private val _isSavingProfile = MutableStateFlow(false)
+    private val _profileSaveError = MutableStateFlow<String?>(null)
+    private val _voicePreviewId = MutableStateFlow<String?>(null)
 
     private val activeSessionId = runtime.activeSessionId
     private val streamingReply = runtime.streamingReply
@@ -87,9 +107,14 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
     private val deviceTelemetry = runtime.deviceTelemetry
     private val activeControlTask = runtime.activeControlTask
     private val pendingAppDisambiguation = runtime.pendingAppDisambiguation
+    private val pendingActionClarification = runtime.pendingActionClarification
+    private val actionHistory = runtime.intelligenceHub.security.actionHistory
     private val isTorchOn = runtime.isTorchOn
 
     init {
+        if (currentUserId.isNotBlank()) {
+            runtime.bindAuthenticatedUser(currentUserId)
+        }
         viewModelScope.launch {
             runtime.listeningScreenRequested.collect {
                 if (currentDestination.value != KhizrDestination.LISTENING &&
@@ -108,6 +133,15 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
         }
+        viewModelScope.launch {
+            combine(ttsEngine.isSpeaking, ttsEngine.isPreparingSpeech) { speaking, preparing ->
+                speaking || preparing
+            }.collect { busy ->
+                if (!busy) {
+                    _voicePreviewId.value = null
+                }
+            }
+        }
     }
 
     private val activeMessages = activeSessionId.flatMapLatest { sessionId ->
@@ -118,13 +152,19 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = emptyList()
     )
 
-    private val allSessions = historyRepo.sessions.stateIn(
+    private val allSessions = (
+        if (currentUserId.isNotBlank()) historyRepo.observeSessionsForUser(currentUserId)
+        else historyRepo.sessions
+    ).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = emptyList()
     )
 
-    private val allNotes = notesRepo.notes.stateIn(
+    private val allNotes = (
+        if (currentUserId.isNotBlank()) notesRepo.observeNotesForUser(currentUserId)
+        else notesRepo.notes
+    ).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = emptyList()
@@ -166,7 +206,8 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
         val connectivity: KhizrConnectivitySnapshot,
         val geminiConnected: Boolean,
         val phase: AlwaysActivePhase,
-        val isPaused: Boolean
+        val isPaused: Boolean,
+        val batteryOem: BatteryOemReadinessState
     )
 
     private data class WakeAndMediaSlice(
@@ -183,15 +224,26 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
         val telemetry: DeviceTelemetryState,
         val activeControlTask: String?,
         val pendingDisambiguation: List<InstalledAppInfo>,
+        val pendingClarification: PendingActionClarification?,
+        val recentAudit: List<SecurityActionAuditEntry>,
         val automation: AutomationExecutionState,
         val torchOn: Boolean
+    )
+
+    private data class ProfileSlice(
+        val activeProfile: KhizrUserProfile?,
+        val isProfileLoading: Boolean,
+        val isSavingProfile: Boolean,
+        val profileSaveError: String?,
+        val voicePreviewId: String?
     )
 
     private data class WorkspaceSlice(
         val notes: List<KhizrNoteEntity>,
         val sharedText: String?,
         val pendingAttachment: KhizrPendingAttachment?,
-        val builder: BuilderStudioState
+        val builder: BuilderStudioState,
+        val profile: ProfileSlice
     )
 
     private data class InferenceSlice(
@@ -245,6 +297,7 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
         runtime.geminiConnectionReady,
         runtime.alwaysActivePhase,
         runtime.isPausedByUser,
+        runtime.batteryOemReadiness,
         ::AlwaysActiveSlice
     )
 
@@ -274,23 +327,30 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
 
     private val hardwareControlSlice = combine(
         automationEngine.state,
-        isTorchOn
-    ) { auto, torch -> auto to torch }
+        isTorchOn,
+        pendingActionClarification,
+        actionHistory
+    ) { auto, torch, clarification, audit ->
+        listOf<Any?>(auto, torch, clarification, audit)
+    }
 
+    @Suppress("UNCHECKED_CAST")
     private val deviceSlice = combine(
         installedApps,
         deviceTelemetry,
         activeControlTask,
         pendingAppDisambiguation,
         hardwareControlSlice
-    ) { apps, tel, task, disambig, (auto, torch) ->
+    ) { apps, tel, task, disambig, hw ->
         DeviceSlice(
             apps = apps,
             telemetry = tel,
             activeControlTask = task,
             pendingDisambiguation = disambig,
-            automation = auto,
-            torchOn = torch
+            pendingClarification = hw[2] as PendingActionClarification?,
+            recentAudit = hw[3] as List<SecurityActionAuditEntry>,
+            automation = hw[0] as AutomationExecutionState,
+            torchOn = hw[1] as Boolean
         )
     }
 
@@ -304,11 +364,21 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
         listOf(reply, lastUtt, gen, trans, mic)
     }
 
+    private val profileSlice = combine(
+        runtime.activeProfile,
+        runtime.isProfileLoading,
+        _isSavingProfile,
+        _profileSaveError,
+        _voicePreviewId,
+        ::ProfileSlice
+    )
+
     private val workspaceSlice = combine(
         allNotes,
         sharedIncomingText,
         pendingAttachment,
         builderState,
+        profileSlice,
         ::WorkspaceSlice
     )
 
@@ -399,6 +469,11 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
             notes = inf.workspace.notes,
             sharedIncomingText = inf.workspace.sharedText,
             preferences = core.prefs,
+            activeProfile = inf.workspace.profile.activeProfile,
+            isProfileLoading = inf.workspace.profile.isProfileLoading,
+            isSavingProfile = inf.workspace.profile.isSavingProfile,
+            profileSaveError = inf.workspace.profile.profileSaveError,
+            voicePreviewId = inf.workspace.profile.voicePreviewId,
             activeVoiceName = tts.activeVoiceName,
             isListening = listening,
             isTranscribing = inf.isTranscribing,
@@ -416,6 +491,7 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
             isGeminiConnected = aa.geminiConnected,
             alwaysActivePhase = aa.phase,
             isAlwaysActivePaused = aa.isPaused,
+            batteryOemReadiness = aa.batteryOem,
             imageState = inf.wakeAndMedia.imgState,
             selectedSourceBitmap = inf.wakeAndMedia.sourceBitmap,
             pendingAttachment = inf.workspace.pendingAttachment,
@@ -424,6 +500,8 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
             deviceTelemetry = inf.device.telemetry,
             activeControlTask = inf.device.activeControlTask,
             pendingAppDisambiguation = inf.device.pendingDisambiguation,
+            pendingActionClarification = inf.device.pendingClarification,
+            recentActionHistory = inf.device.recentAudit,
             automationState = inf.device.automation,
             isTorchOn = inf.device.torchOn,
             errorMessage = inf.errorMessage
@@ -487,12 +565,17 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
         runtime.updateMicPermission(granted)
     }
 
+    fun notifyNotificationPermissionMissing() {
+        runtime.notifyNotificationPermissionMissing()
+    }
+
     fun clearError() {
         errorMessage.value = null
     }
 
     fun onAppResumed(context: Context) {
         runtime.onAppResumed()
+        runtime.refreshBatteryOemStatus()
         refreshSmartTelemetry(context)
     }
 
@@ -612,6 +695,10 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
             fromHandsFreeWake = false,
             explicitAppChoice = app
         )
+    }
+
+    fun dismissPendingActionClarification() {
+        runtime.dismissPendingActionClarification()
     }
 
     fun launchInstalledApp(context: Context, app: InstalledAppInfo): Result<Unit> {
@@ -846,7 +933,8 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
                 val resolvedSessionId = withContext(Dispatchers.IO) {
                     val id = existingSessionId ?: historyRepo.createSession(
                         firstUserMessage = userDisplayContent,
-                        languageMode = currentLang
+                        languageMode = currentLang,
+                        ownerUid = currentUserId
                     )
                     historyRepo.appendMessage(
                         sessionId = id,
@@ -943,7 +1031,8 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
                             text = analysisReply,
                             languageMode = currentLang,
                             pitch = currentPrefs.voicePitch,
-                            rate = currentPrefs.voiceRate
+                            rate = currentPrefs.voiceRate,
+                            voiceOption = currentPrefs.selectedVoice
                         )
                     }
                 }
@@ -1058,7 +1147,8 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
             notesRepo.addNote(
                 title = title,
                 content = current.generatedCode,
-                isTodo = false
+                isTodo = false,
+                ownerUid = currentUserId
             )
             withContext(Dispatchers.Main) {
                 onSaved()
@@ -1070,7 +1160,12 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
         val clean = content.trim()
         if (clean.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            notesRepo.addNote(title = title, content = clean, isTodo = isTodo)
+            notesRepo.addNote(
+                title = title,
+                content = clean,
+                isTodo = isTodo,
+                ownerUid = currentUserId
+            )
         }
     }
 
@@ -1088,7 +1183,11 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearCompletedTodos() {
         viewModelScope.launch(Dispatchers.IO) {
-            notesRepo.clearCompletedTodos()
+            if (currentUserId.isNotBlank()) {
+                notesRepo.clearCompletedTodosForUser(currentUserId)
+            } else {
+                notesRepo.clearCompletedTodos()
+            }
         }
     }
 
@@ -1155,7 +1254,11 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
         imagePath: String
     ) {
         val lang = preferences.value.languageMode
-        val sessionId = activeSessionId.value ?: historyRepo.createSession(userText, lang).also {
+        val sessionId = activeSessionId.value ?: historyRepo.createSession(
+            firstUserMessage = userText,
+            languageMode = lang,
+            ownerUid = currentUserId
+        ).also {
             activeSessionId.value = it
         }
         historyRepo.appendMessage(sessionId, ChatMessageEntity.ROLE_USER, userText, lang.code)
@@ -1216,7 +1319,13 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearAllHistory() {
         startNewSession()
-        viewModelScope.launch { historyRepo.clearAllSessions() }
+        viewModelScope.launch {
+            if (currentUserId.isNotBlank()) {
+                historyRepo.clearAllSessionsForUser(currentUserId)
+            } else {
+                historyRepo.clearAllSessions()
+            }
+        }
     }
 
     fun speakMessage(text: String) {
@@ -1228,36 +1337,189 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
             languageMode = prefs.languageMode,
             pitch = prefs.voicePitch,
             rate = prefs.voiceRate,
+            voiceOption = prefs.selectedVoice,
             userInitiated = true
         )
     }
 
     fun stopSpeaking() {
+        _voicePreviewId.value = null
         ttsEngine.stop()
         runtime.resumeWakeServiceIfEnabled()
     }
 
     fun testVoice() {
+        previewVoice(preferences.value.selectedVoice)
+    }
+
+    fun previewVoice(
+        voiceOption: KhizrVoiceOption,
+        overrideLanguage: LanguageMode? = null,
+        overrideDisplayName: String? = null
+    ) {
         errorMessage.value = null
         KhizrWakeWordService.pauseForActiveCapture()
         val prefs = preferences.value
-        val sampleLine = when (prefs.languageMode) {
-            LanguageMode.URDU -> "السلام علیکم، میں خِضر ہوں، آپ کا ذاتی مصنوعی ذہانت کا معاون۔ تمام نظام فعال ہیں۔"
-            LanguageMode.ROMAN_URDU -> "Assalam-o-Alaikum. Main Khizr hoon, aap ka personal A I assistant. Tamaam systems online hain."
+        val targetLang = overrideLanguage ?: prefs.languageMode
+        val targetName = overrideDisplayName?.trim()?.ifBlank { null } ?: prefs.userName
+        val genderWord = voiceOption.gender.displayName.lowercase(Locale.ROOT)
+
+        val sampleLine = when (targetLang) {
+            LanguageMode.URDU ->
+                "السلام علیکم $targetName، میں خِضر ہوں۔ میں ${voiceOption.displayName} کی آواز میں بول رہا ہوں۔ تمام نظام فعال ہیں۔"
+            LanguageMode.ROMAN_URDU ->
+                "Assalam-o-Alaikum $targetName. Main Khizr hoon, aur yeh meri ${voiceOption.displayName} $genderWord voice hai. Tamaam systems online hain."
             LanguageMode.ENGLISH, LanguageMode.AUTO ->
-                "Good day ${prefs.userName}. I am KHIZR, your personal A I assistant. All neural systems are online."
+                "Good day $targetName. I am KHIZR speaking in my ${voiceOption.displayName} $genderWord voice. All neural systems are online."
         }
+        val pitch = if (voiceOption.id == prefs.preferredVoiceId && voiceOption.gender == VoiceGender.MALE) {
+            prefs.voicePitch
+        } else {
+            voiceOption.defaultFallbackPitch
+        }
+        _voicePreviewId.value = voiceOption.id
         ttsEngine.speak(
             text = sampleLine,
-            languageMode = prefs.languageMode,
-            pitch = prefs.voicePitch,
+            languageMode = targetLang,
+            pitch = pitch,
             rate = prefs.voiceRate,
+            voiceOption = voiceOption,
             userInitiated = true
         )
     }
 
+    fun saveVoiceSelection(voiceOption: KhizrVoiceOption, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            prefsRepo.saveVoiceSelection(voiceOption)
+            ttsEngine.warmUp(voiceOption)
+            syncPreferencesToCloud(voiceOverride = voiceOption)
+            onSaved()
+        }
+    }
+
+    fun clearProfileSaveError() {
+        _profileSaveError.value = null
+    }
+
+    fun saveUserProfile(
+        fullName: String,
+        preferredDisplayName: String,
+        profilePictureData: String?,
+        clearProfilePicture: Boolean,
+        languageMode: LanguageMode,
+        voiceOption: KhizrVoiceOption,
+        onSaved: () -> Unit = {}
+    ) {
+        val cleanFull = fullName.trim()
+        val cleanDisplay = preferredDisplayName.trim()
+        if (cleanFull.isEmpty()) {
+            _profileSaveError.value = "Please enter your full name."
+            return
+        }
+        if (cleanDisplay.isEmpty()) {
+            _profileSaveError.value = "Please enter the display name KHIZR should call you."
+            return
+        }
+        val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+        if (uid.isBlank()) {
+            _profileSaveError.value = "Please sign in with Google before saving your profile."
+            return
+        }
+
+        val currentPrefs = preferences.value
+        val existingProfile = runtime.activeProfile.value
+        val email = existingProfile?.email ?: Firebase.auth.currentUser?.email
+        val adjustedPitch = if (voiceOption.id != currentPrefs.preferredVoiceId) {
+            voiceOption.defaultFallbackPitch
+        } else {
+            currentPrefs.voicePitch
+        }
+
+        val profile = KhizrUserProfile(
+            userId = uid,
+            email = email,
+            fullName = cleanFull.take(80),
+            preferredDisplayName = cleanDisplay.take(40),
+            profilePictureData = if (clearProfilePicture) null else profilePictureData,
+            preferredLanguage = languageMode.code,
+            preferredVoiceId = voiceOption.id,
+            preferredVoiceGender = voiceOption.gender.code,
+            voiceRate = currentPrefs.voiceRate.toDouble(),
+            voicePitch = adjustedPitch.toDouble(),
+            autoSpeak = currentPrefs.autoSpeak,
+            responseStyle = currentPrefs.responseStyle.code,
+            profileCompleted = true
+        )
+
+        viewModelScope.launch {
+            _isSavingProfile.value = true
+            _profileSaveError.value = null
+            val wasFirstTime = !currentPrefs.profileCompleted
+            val result = profileRepo.saveUserProfile(
+                profile = profile,
+                clearProfilePicture = clearProfilePicture
+            )
+            result.onSuccess {
+                prefsRepo.syncFromCloudProfile(profile)
+                ttsEngine.warmUp(voiceOption)
+                _isSavingProfile.value = false
+                if (wasFirstTime || currentDestination.value == KhizrDestination.PROFILE_SETUP) {
+                    backStack.clear()
+                    currentDestination.value = KhizrDestination.DASHBOARD
+                } else if (currentDestination.value == KhizrDestination.PROFILE_EDIT) {
+                    navigateBack()
+                }
+                onSaved()
+            }.onFailure { err ->
+                _isSavingProfile.value = false
+                val msg = err.localizedMessage ?: "Failed to save profile. Check your internet connection and try again."
+                _profileSaveError.value = msg
+                errorMessage.value = msg
+            }
+        }
+    }
+
+    fun signOut(credentialManager: CredentialManager, onSignOutComplete: () -> Unit = {}) {
+        KhizrAuthManager.signOut(
+            credentialManager = credentialManager,
+            scope = runtime.runtimeScope,
+            beforeFirebaseSignOut = { runtime.clearSessionForSignOut() },
+            onSignOutComplete = onSignOutComplete
+        )
+    }
+
+    private suspend fun syncPreferencesToCloud(
+        languageOverride: LanguageMode? = null,
+        voiceOverride: KhizrVoiceOption? = null,
+        rateOverride: Float? = null,
+        pitchOverride: Float? = null,
+        autoSpeakOverride: Boolean? = null,
+        styleOverride: ResponseStyle? = null
+    ) {
+        val uid = currentUserId
+        if (uid.isBlank() || Firebase.auth.currentUser?.uid != uid) return
+        val prefs = preferences.value
+        val voice = voiceOverride ?: prefs.selectedVoice
+        val result = profileRepo.updateVoiceAndLanguagePreferences(
+            userId = uid,
+            languageMode = languageOverride ?: prefs.languageMode,
+            voiceId = voice.id,
+            voiceGender = voice.gender,
+            voiceRate = rateOverride ?: prefs.voiceRate,
+            voicePitch = pitchOverride ?: prefs.voicePitch,
+            autoSpeak = autoSpeakOverride ?: prefs.autoSpeak,
+            responseStyle = styleOverride ?: prefs.responseStyle
+        )
+        result.onFailure { err ->
+            Log.w(TAG, "Cloud preference sync failed: ${err.message}")
+        }
+    }
+
     fun setLanguageMode(mode: LanguageMode) {
-        viewModelScope.launch { prefsRepo.setLanguageMode(mode) }
+        viewModelScope.launch {
+            prefsRepo.setLanguageMode(mode)
+            syncPreferencesToCloud(languageOverride = mode)
+        }
     }
 
     fun setVoiceInputEngine(engine: VoiceInputEngine) {
@@ -1270,23 +1532,46 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setResponseStyle(style: ResponseStyle) {
-        viewModelScope.launch { prefsRepo.setResponseStyle(style) }
+        viewModelScope.launch {
+            prefsRepo.setResponseStyle(style)
+            syncPreferencesToCloud(styleOverride = style)
+        }
     }
 
     fun setUserName(name: String) {
-        viewModelScope.launch { prefsRepo.setUserName(name) }
+        val clean = name.trim().take(40)
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            prefsRepo.setUserName(clean)
+            val profile = runtime.activeProfile.value
+            if (profile != null && currentUserId.isNotBlank()) {
+                profileRepo.saveUserProfile(
+                    profile = profile.copy(preferredDisplayName = clean),
+                    clearProfilePicture = false
+                )
+            }
+        }
     }
 
     fun setAutoSpeak(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setAutoSpeak(enabled) }
+        viewModelScope.launch {
+            prefsRepo.setAutoSpeak(enabled)
+            syncPreferencesToCloud(autoSpeakOverride = enabled)
+        }
     }
 
     fun setVoicePitch(pitch: Float) {
-        viewModelScope.launch { prefsRepo.setVoicePitch(pitch) }
+        viewModelScope.launch {
+            prefsRepo.setVoicePitch(pitch)
+            syncPreferencesToCloud(pitchOverride = pitch)
+        }
     }
 
     fun setVoiceRate(rate: Float) {
-        viewModelScope.launch { prefsRepo.setVoiceRate(rate) }
+        viewModelScope.launch {
+            prefsRepo.setVoiceRate(rate)
+            syncPreferencesToCloud(rateOverride = rate)
+        }
     }
 
     fun setWakeWordEnabled(context: Context, enabled: Boolean) {
@@ -1299,6 +1584,26 @@ class KhizrViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAlwaysActiveGreetingEnabled(enabled: Boolean) {
         runtime.setAlwaysActiveGreetingEnabled(enabled)
+    }
+
+    fun setQuietHoursEnabled(enabled: Boolean) {
+        runtime.setQuietHoursEnabled(enabled)
+    }
+
+    fun adjustQuietStartHour(deltaHours: Int) {
+        val prefs = preferences.value
+        val nextStart = ((prefs.quietHoursStartHour + deltaHours) % 24 + 24) % 24
+        runtime.setQuietHoursWindow(nextStart, prefs.quietHoursEndHour)
+    }
+
+    fun adjustQuietEndHour(deltaHours: Int) {
+        val prefs = preferences.value
+        val nextEnd = ((prefs.quietHoursEndHour + deltaHours) % 24 + 24) % 24
+        runtime.setQuietHoursWindow(prefs.quietHoursStartHour, nextEnd)
+    }
+
+    fun openBatteryOptimizationSettings(context: Context) {
+        KhizrBatteryOemHelper.openBatteryOptimizationSettings(context)
     }
 
     fun pauseAlwaysActive() {

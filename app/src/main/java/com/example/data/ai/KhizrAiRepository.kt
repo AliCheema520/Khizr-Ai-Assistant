@@ -9,6 +9,7 @@ import com.example.model.BuilderTargetType
 import com.example.model.LanguageMode
 import com.example.model.ResponseStyle
 import com.example.smart.AutomationActionType
+import com.example.smart.AutomationPlannerResult
 import com.example.smart.AutomationStep
 import com.google.firebase.Firebase
 import com.google.firebase.ai.Chat
@@ -204,6 +205,15 @@ class KhizrAiRepository {
                 "shouldAutomate" to Schema.boolean(
                     description = "True ONLY if the user wants KHIZR to perform Android app/search Intents or supported hardware/settings actions."
                 ),
+                "needsClarification" to Schema.boolean(
+                    description = "True if the user clearly wants an Android action (e.g. alarm, timer, dial, WhatsApp/SMS/email draft, calendar event, app launch) but omitted a required detail like time, duration, number, or message."
+                ),
+                "clarificationQuestion" to Schema.string(
+                    description = "Concise clarifying question in the user's language if needsClarification is true; empty string otherwise."
+                ),
+                "clarifyingActionType" to Schema.string(
+                    description = "If needsClarification is true, one of the allowed step types (e.g. SET_ALARM, SET_TIMER, COMPOSE_WHATSAPP, COMPOSE_EMAIL, COMPOSE_SMS, DIAL_NUMBER_DRAFT, ADD_CALENDAR_EVENT, OPEN_APP); empty otherwise."
+                ),
                 "steps" to Schema.array(
                     items = Schema.obj(
                         properties = mapOf(
@@ -372,9 +382,15 @@ class KhizrAiRepository {
         userPrompt: String,
         languageMode: LanguageMode,
         responseStyle: ResponseStyle = ResponseStyle.GENERAL,
+        userDisplayName: String? = null,
         onPartialUpdate: (String) -> Unit
     ): String = withContext(Dispatchers.IO) {
-        val formattedPrompt = buildPromptWithLanguageDirective(userPrompt, languageMode, responseStyle)
+        val formattedPrompt = buildPromptWithLanguageDirective(
+            userPrompt = userPrompt,
+            languageMode = languageMode,
+            responseStyle = responseStyle,
+            userDisplayName = userDisplayName
+        )
         val accumulated = StringBuilder()
         var firstTokenRecorded = false
 
@@ -812,16 +828,27 @@ class KhizrAiRepository {
     suspend fun planAutomationSteps(
         userPrompt: String,
         installedAppNames: List<String>
-    ): List<AutomationStep>? = withContext(Dispatchers.IO) {
+    ): List<AutomationStep>? {
+        return planAutomationStepsWithClarification(userPrompt, installedAppNames)
+            .steps
+            .takeIf { it.isNotEmpty() }
+    }
+
+    suspend fun planAutomationStepsWithClarification(
+        userPrompt: String,
+        installedAppNames: List<String>
+    ): AutomationPlannerResult = withContext(Dispatchers.IO) {
         val sampleApps = installedAppNames.take(50).joinToString(", ")
         val allowedStepNames =
             "OPEN_APP, SEARCH_YOUTUBE, SEARCH_MAPS, SEARCH_WEB, SEARCH_PLAY_STORE, SEARCH_MUSIC, COMPOSE_WHATSAPP, COMPOSE_EMAIL, COMPOSE_SMS, DIAL_NUMBER_DRAFT, SET_ALARM, SET_TIMER, ADD_CALENDAR_EVENT, SAVE_NOTE, SAVE_TODO, CHECK_DEVICE_STATUS, SET_VOLUME, SET_BRIGHTNESS, SET_DND, SET_TORCH, OPEN_WIFI_PANEL, OPEN_BLUETOOTH_SETTINGS"
         val plannerPrompt = """
-            Convert the user's command (English, Roman Urdu, or Urdu) into sequential Android Intent or device-control steps ONLY if they are asking to open apps, search YouTube/Maps/Play Store/Music/Web, draft a WhatsApp/Email/SMS/dialer intent, set an alarm or timer, add a calendar event, save a local note/to-do, check battery/storage/network status, or change volume/brightness/flashlight/DND/panels.
+            Understand the user's real intention (English, Roman Urdu, or Urdu).
+            If they are requesting Android app/search Intents, alarms, timers, calendar reminders, notes/to-dos, WhatsApp/Email/SMS/dialer drafts, or hardware/device controls:
+            - If a critical required parameter is missing or ambiguous (e.g. alarm without time, timer without duration, dial without phone number, message draft without text), set shouldAutomate=false, needsClarification=true, clarifyingActionType=<type>, and a short clear clarificationQuestion in their language.
+            - Otherwise break the goal into ordered steps using ONLY: $allowedStepNames (set needsClarification=false).
             Installed apps: [$sampleApps]
-            Allowed step types: $allowedStepNames.
             User message: "$userPrompt"
-            If this is a general conversation question, set shouldAutomate=false and steps=[].
+            If this is purely a general knowledge/conversation question, set shouldAutomate=false, needsClarification=false, and steps=[].
         """.trimIndent()
 
         val rawJson = runCatching {
@@ -830,11 +857,15 @@ class KhizrAiRepository {
             }
         }.getOrNull()?.trim().orEmpty()
 
-        if (rawJson.isEmpty()) return@withContext null
-        parseStructuredAutomationJson(rawJson)
+        if (rawJson.isEmpty()) return@withContext AutomationPlannerResult()
+        parseStructuredPlannerResult(rawJson)
     }
 
     internal fun parseStructuredAutomationJson(rawJson: String): List<AutomationStep>? {
+        return parseStructuredPlannerResult(rawJson).steps.takeIf { it.isNotEmpty() }
+    }
+
+    internal fun parseStructuredPlannerResult(rawJson: String): AutomationPlannerResult {
         val cleaned = rawJson
             .trim()
             .removePrefix("```json")
@@ -842,15 +873,33 @@ class KhizrAiRepository {
             .removeSuffix("```")
             .trim()
 
+        val needsClarification = Regex("\"needsClarification\"\\s*:\\s*(true|false)", RegexOption.IGNORE_CASE)
+            .find(cleaned)?.groupValues?.getOrNull(1)?.lowercase() == "true"
+
+        if (needsClarification) {
+            val outerFields = parseFlatJsonObject(cleaned)
+            val question = outerFields?.get("clarificationQuestion")?.trim().orEmpty()
+            val actionType = outerFields?.get("clarifyingActionType")?.trim()?.uppercase()?.let { name ->
+                runCatching { AutomationActionType.valueOf(name) }.getOrNull()
+            }
+            if (question.isNotBlank()) {
+                return AutomationPlannerResult(
+                    steps = emptyList(),
+                    clarificationQuestion = question,
+                    clarifyingActionType = actionType
+                )
+            }
+        }
+
         val shouldMatch = Regex("\"shouldAutomate\"\\s*:\\s*(true|false)", RegexOption.IGNORE_CASE)
             .find(cleaned)?.groupValues?.getOrNull(1)?.lowercase()
-        if (shouldMatch != "true") return null
+        if (shouldMatch != "true") return AutomationPlannerResult()
 
         val stepsKeyIdx = cleaned.indexOf("\"steps\"")
-        if (stepsKeyIdx < 0) return null
+        if (stepsKeyIdx < 0) return AutomationPlannerResult()
         val bracketStart = cleaned.indexOf('[', stepsKeyIdx)
         val bracketEnd = cleaned.lastIndexOf(']')
-        if (bracketStart < 0 || bracketEnd <= bracketStart) return null
+        if (bracketStart < 0 || bracketEnd <= bracketStart) return AutomationPlannerResult()
 
         val arrayBody = cleaned.substring(bracketStart + 1, bracketEnd)
         val objectChunks = mutableListOf<String>()
@@ -945,7 +994,7 @@ class KhizrAiRepository {
                 )
             )
         }
-        return parsedSteps.takeIf { it.isNotEmpty() }
+        return AutomationPlannerResult(steps = parsedSteps)
     }
 
     internal fun parseTranscriptionJson(rawJson: String): AudioTranscriptionResult {
@@ -1052,6 +1101,30 @@ class KhizrAiRepository {
                     idx += 5
                     "false"
                 }
+                input[idx] == '[' -> {
+                    val start = idx
+                    var arrDepth = 0
+                    var inArrQuote = false
+                    var arrEscaped = false
+                    while (idx < n) {
+                        val c = input[idx++]
+                        if (arrEscaped) {
+                            arrEscaped = false
+                        } else if (c == '\\' && inArrQuote) {
+                            arrEscaped = true
+                        } else if (c == '"') {
+                            inArrQuote = !inArrQuote
+                        } else if (!inArrQuote) {
+                            if (c == '[') arrDepth++
+                            else if (c == ']') {
+                                arrDepth--
+                                if (arrDepth == 0) break
+                            }
+                        }
+                    }
+                    if (arrDepth != 0) return null
+                    input.substring(start, idx)
+                }
                 input[idx] == '-' || input[idx].isDigit() -> {
                     val start = idx
                     while (idx < n && input[idx] !in charArrayOf(',', '}', ' ', '\t', '\r', '\n')) {
@@ -1108,8 +1181,15 @@ class KhizrAiRepository {
     private fun buildPromptWithLanguageDirective(
         userPrompt: String,
         languageMode: LanguageMode,
-        responseStyle: ResponseStyle = ResponseStyle.GENERAL
+        responseStyle: ResponseStyle = ResponseStyle.GENERAL,
+        userDisplayName: String? = null
     ): String {
+        val cleanName = userDisplayName?.trim().orEmpty()
+        val namePart = if (cleanName.isNotEmpty() && !cleanName.equals("Friend", ignoreCase = true)) {
+            "The user's preferred name is \"$cleanName\". Address them respectfully as \"$cleanName\" when greeting or referring to them."
+        } else {
+            ""
+        }
         val langPart = when (languageMode) {
             LanguageMode.AUTO -> ""
             LanguageMode.ENGLISH -> "Respond in clear, refined English."
@@ -1121,7 +1201,7 @@ class KhizrAiRepository {
         } else {
             responseStyle.promptDirective
         }
-        val combined = listOf(langPart, stylePart).filter { it.isNotBlank() }.joinToString(" ")
+        val combined = listOf(namePart, langPart, stylePart).filter { it.isNotBlank() }.joinToString(" ")
         return if (combined.isBlank()) userPrompt else "[Assistant Directive: $combined]\n$userPrompt"
     }
 

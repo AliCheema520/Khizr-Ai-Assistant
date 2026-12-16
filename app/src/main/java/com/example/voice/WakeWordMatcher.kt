@@ -14,7 +14,7 @@ data class WakeWordMatchResult(
 object WakeWordMatcher {
 
     private val wakeRegex = Regex(
-        pattern = """(?i)\b(?:hey|hi|ok|okay|hello|sunno|suno|aey|ae)\s+(?:khizr|khizar|khizer|khezer|khidr|kidhar|khedar)\b[,:\s\-]*""",
+        pattern = """(?i)\b(?:hey|hi|ok|okay|hello|sunno|suno|aey|ae)\s+(?:khizr|khizar|khizer|khezer|khidr|kidhar|khedar|kizar|khijar|hisar|hizar|caesar|scissor|kaiser|khadar)\b[,:\s\-]*""",
         options = setOf(RegexOption.IGNORE_CASE)
     )
 
@@ -23,10 +23,18 @@ object WakeWordMatcher {
         "hey khizar",
         "hey khizer",
         "hey khezer",
+        "hey kizar",
         "hey kidhar",
+        "ok khizr",
+        "ok khizar",
+        "hello khizr",
+        "hello khizar",
         "اے خضر",
         "خضر سنو",
-        "ہیلو خضر"
+        "سنو خضر",
+        "ہیلو خضر",
+        "اوکے خضر",
+        "خضر بھائی"
     )
 
     fun match(rawTranscript: String): WakeWordMatchResult {

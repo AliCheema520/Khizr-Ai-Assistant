@@ -259,8 +259,8 @@ class KhizrCoreUnitTest {
     }
 
     @Test
-    fun `all 16 required destinations, response styles, and honest AI tool flags are configured`() {
-        assertEquals(16, com.example.model.KhizrDestination.entries.size)
+    fun `all 18 required destinations, response styles, and honest AI tool flags are configured`() {
+        assertEquals(18, com.example.model.KhizrDestination.entries.size)
         assertEquals(4, com.example.model.ResponseStyle.entries.size)
         assertEquals(
             com.example.model.ResponseStyle.PROFESSIONAL,

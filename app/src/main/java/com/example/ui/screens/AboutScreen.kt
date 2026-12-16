@@ -52,12 +52,12 @@ import com.example.ui.theme.PulseEmerald
 import com.example.ui.theme.SilverChrome
 
 private val aboutHighlights = listOf(
+    "Personal Multi-User Google Profiles",
+    "Genuine Male & Female Neural Voices",
     "Hey KHIZR Foreground Activation",
     "Multi-Language (English, Roman Urdu, اردو)",
-    "Futuristic JARVIS-Inspired Interface",
     "Gemini Image Generation & Photo Editing",
-    "Algenib Deep Male Neural Voice",
-    "Local Room Memory & Zero Hardcoded Keys"
+    "Owner-Isolated Memory & Zero Hardcoded Keys"
 )
 
 @Composable
