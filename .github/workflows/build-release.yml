@@ -12,10 +12,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -136,15 +136,26 @@ jobs:
           PY
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.3.1'
+
+      - name: Ensure Gradle wrapper is executable
+        run: |
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+          fi
 
       - name: Run Unit Tests and Build Signed Release AAB
         env:
           STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: gradle :app:testDebugUnitTest :app:bundleRelease --no-daemon
+        run: |
+          if [ -f ./gradlew ]; then
+            ./gradlew :app:testDebugUnitTest :app:bundleRelease --no-daemon --stacktrace
+          else
+            gradle :app:testDebugUnitTest :app:bundleRelease --no-daemon --stacktrace
+          fi
 
       - name: Verify Release Manifest Excludes Personal-Only Services
         run: |
@@ -164,8 +175,18 @@ jobs:
         run: |
           rm -f "$RUNNER_TEMP/khizr-upload-key.jks" app/src/release/google-services.json
 
+      - name: Upload Test Reports (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: khizr-release-test-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+
       - name: Upload Play Store Release AAB
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: khizr-play-release-aab
           path: app/build/outputs/bundle/release/app-release.aab
