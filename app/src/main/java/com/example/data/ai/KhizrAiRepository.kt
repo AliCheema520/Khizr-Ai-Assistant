@@ -840,7 +840,7 @@ class KhizrAiRepository {
     ): AutomationPlannerResult = withContext(Dispatchers.IO) {
         val sampleApps = installedAppNames.take(50).joinToString(", ")
         val allowedStepNames =
-            "OPEN_APP, SEARCH_YOUTUBE, SEARCH_MAPS, SEARCH_WEB, SEARCH_PLAY_STORE, SEARCH_MUSIC, COMPOSE_WHATSAPP, COMPOSE_EMAIL, COMPOSE_SMS, DIAL_NUMBER_DRAFT, SET_ALARM, SET_TIMER, ADD_CALENDAR_EVENT, SAVE_NOTE, SAVE_TODO, CHECK_DEVICE_STATUS, SET_VOLUME, SET_BRIGHTNESS, SET_DND, SET_TORCH, OPEN_WIFI_PANEL, OPEN_BLUETOOTH_SETTINGS"
+            "OPEN_APP, OPEN_CONTACT_WHATSAPP, READ_LATEST_MESSAGE, PREPARE_CONTACT_REPLY, CALL_CONTACT, UNDERSTAND_SCREEN, WEATHER_QUERY, WEATHER_COMPARE, SEARCH_YOUTUBE, SEARCH_MAPS, SEARCH_WEB, SEARCH_PLAY_STORE, SEARCH_MUSIC, COMPOSE_WHATSAPP, COMPOSE_EMAIL, COMPOSE_SMS, DIAL_NUMBER_DRAFT, SET_ALARM, SET_TIMER, ADD_CALENDAR_EVENT, SAVE_NOTE, SAVE_TODO, CHECK_DEVICE_STATUS, SET_VOLUME, SET_BRIGHTNESS, SET_DND, SET_TORCH, OPEN_WIFI_PANEL, OPEN_BLUETOOTH_SETTINGS"
         val plannerPrompt = """
             Understand the user's real intention (English, Roman Urdu, or Urdu).
             If they are requesting Android app/search Intents, alarms, timers, calendar reminders, notes/to-dos, WhatsApp/Email/SMS/dialer drafts, or hardware/device controls:
@@ -952,6 +952,13 @@ class KhizrAiRepository {
             }
             val desc = when (actionType) {
                 AutomationActionType.OPEN_APP -> "Open ${arg.ifBlank { "app" }}"
+                AutomationActionType.OPEN_CONTACT_WHATSAPP -> "Open WhatsApp chat with ${arg.ifBlank { "contact" }}"
+                AutomationActionType.READ_LATEST_MESSAGE -> "Read latest notification message${if (arg.isNotBlank()) " ($arg)" else ""}"
+                AutomationActionType.PREPARE_CONTACT_REPLY -> "Prepare reply draft: \"$arg\""
+                AutomationActionType.CALL_CONTACT -> "Open Dialer for contact ${arg.ifBlank { "selected contact" }}"
+                AutomationActionType.UNDERSTAND_SCREEN -> "Analyze active screen: ${arg.ifBlank { "Current screen" }}"
+                AutomationActionType.WEATHER_QUERY -> "Check live weather: ${arg.ifBlank { "Current location" }}"
+                AutomationActionType.WEATHER_COMPARE -> "Compare weather: $arg"
                 AutomationActionType.SEARCH_YOUTUBE -> "Search YouTube for \"$arg\""
                 AutomationActionType.SEARCH_MAPS -> "Search Maps for \"$arg\""
                 AutomationActionType.SEARCH_WEB -> "Search Web for \"$arg\""
@@ -980,7 +987,9 @@ class KhizrAiRepository {
             val needsConfirm = actionType == AutomationActionType.COMPOSE_WHATSAPP ||
                 actionType == AutomationActionType.COMPOSE_EMAIL ||
                 actionType == AutomationActionType.COMPOSE_SMS ||
-                actionType == AutomationActionType.DIAL_NUMBER_DRAFT
+                actionType == AutomationActionType.DIAL_NUMBER_DRAFT ||
+                actionType == AutomationActionType.PREPARE_CONTACT_REPLY ||
+                actionType == AutomationActionType.CALL_CONTACT
 
             parsedSteps.add(
                 AutomationStep(
@@ -1178,8 +1187,7 @@ class KhizrAiRepository {
         return alternating
     }
 
-    private fun buildPromptWithLanguageDirective(
-        userPrompt: String,
+    internal fun buildSystemInstruction(
         languageMode: LanguageMode,
         responseStyle: ResponseStyle = ResponseStyle.GENERAL,
         userDisplayName: String? = null
@@ -1201,7 +1209,16 @@ class KhizrAiRepository {
         } else {
             responseStyle.promptDirective
         }
-        val combined = listOf(namePart, langPart, stylePart).filter { it.isNotBlank() }.joinToString(" ")
+        return listOf(namePart, langPart, stylePart).filter { it.isNotBlank() }.joinToString(" ")
+    }
+
+    private fun buildPromptWithLanguageDirective(
+        userPrompt: String,
+        languageMode: LanguageMode,
+        responseStyle: ResponseStyle = ResponseStyle.GENERAL,
+        userDisplayName: String? = null
+    ): String {
+        val combined = buildSystemInstruction(languageMode, responseStyle, userDisplayName)
         return if (combined.isBlank()) userPrompt else "[Assistant Directive: $combined]\n$userPrompt"
     }
 

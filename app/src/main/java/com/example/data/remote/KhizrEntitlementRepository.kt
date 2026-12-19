@@ -1,0 +1,321 @@
+package com.example.data.remote
+
+import android.content.Context
+import android.os.Build
+import android.provider.Settings
+import com.example.R
+import com.example.ui.theme.KhizrEntitlementState
+import com.example.ui.theme.KhizrThemeId
+import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+
+/**
+ * Reads server-managed premium theme entitlements (`/entitlements/{userId}`) and
+ * subscription records (`/subscriptions/{userId}`).
+ * Client code NEVER writes to `/entitlements` or `/subscriptions`; upgrades happen
+ * exclusively via server-side payment webhooks / Firebase Admin SDK.
+ * Also registers non-privileged device heartbeat info under `/users/{userId}/devices/{deviceId}`.
+ */
+class KhizrEntitlementRepository private constructor(
+    dbProvider: () -> FirebaseFirestore,
+    authProvider: () -> FirebaseAuth
+) {
+    constructor(
+        db: FirebaseFirestore,
+        auth: FirebaseAuth = Firebase.auth
+    ) : this(
+        dbProvider = { db },
+        authProvider = { auth }
+    )
+
+    constructor(context: Context) : this(
+        dbProvider = {
+            val appCtx = context.applicationContext
+            if (FirebaseApp.getApps(appCtx).isEmpty()) {
+                FirebaseApp.initializeApp(appCtx)
+            }
+            FirebaseFirestore.getInstance(
+                appCtx.getString(R.string.firestore_database_id)
+            )
+        },
+        authProvider = { Firebase.auth }
+    )
+
+    private val db: FirebaseFirestore by lazy(dbProvider)
+    private val auth: FirebaseAuth by lazy(authProvider)
+
+    fun observeEntitlement(userId: String): Flow<KhizrEntitlementState> {
+        require(userId.isNotBlank()) { "userId must not be blank" }
+        val entRef = db.collection("entitlements").document(userId)
+        val subRef = db.collection("subscriptions").document(userId)
+
+        val entFlow = entRef.snapshots().catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            if (firestoreError != null && auth.currentUser?.uid == userId) {
+                handleFirestoreError(firestoreError, OperationType.GET, entRef.path)
+            }
+            throw error
+        }
+
+        val subFlow: Flow<DocumentSnapshot?> = subRef.snapshots()
+            .map<DocumentSnapshot, DocumentSnapshot?> { it }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(null)
+            }
+
+        return combine(entFlow, subFlow) { entSnap, subSnap ->
+            parseSubscriptionAndEntitlement(
+                entitlementSnap = entSnap,
+                subscriptionSnap = subSnap,
+                nowMillis = System.currentTimeMillis()
+            )
+        }.catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) {
+                throw error
+            }
+            emit(
+                KhizrEntitlementState(
+                    tier = "FREE",
+                    planCode = "FREE",
+                    status = "OFFLINE_FALLBACK",
+                    premiumThemesUnlocked = false,
+                    unlockedThemeIds = emptySet(),
+                    isLoading = false,
+                    source = "server_error",
+                    isOfflineFallback = true,
+                    errorMessage = firestoreError?.localizedMessage ?: error.localizedMessage
+                )
+            )
+        }
+    }
+
+    suspend fun refreshEntitlement(userId: String): Result<KhizrEntitlementState> {
+        if (userId.isBlank()) {
+            return Result.success(KhizrEntitlementState())
+        }
+        val path = "entitlements/$userId"
+        return try {
+            val currentUid = auth.currentUser?.uid
+                ?: throw IllegalStateException("Please sign in with Google before checking subscriptions.")
+            check(currentUid == userId) { "Refusing cross-user entitlement lookup." }
+            val entSnap = db.collection("entitlements").document(userId).get().await()
+            val subSnap = runCatching { db.collection("subscriptions").document(userId).get().await() }.getOrNull()
+            Result.success(
+                parseSubscriptionAndEntitlement(
+                    entitlementSnap = entSnap,
+                    subscriptionSnap = subSnap,
+                    nowMillis = System.currentTimeMillis()
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncCurrentDevice(
+        context: Context,
+        userId: String
+    ): Result<Int> {
+        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+            return Result.success(1)
+        }
+        return try {
+            val deviceId = resolveStableDeviceId(context)
+            val now = System.currentTimeMillis()
+            val appVersion = runCatching {
+                val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+                pInfo.versionName ?: "1.0"
+            }.getOrDefault("1.0")
+            val payload = mapOf(
+                "deviceId" to deviceId,
+                "deviceName" to "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+                "platform" to "android",
+                "appVersion" to appVersion,
+                "lastSeenAt" to now
+            )
+            val devicesCol = db.collection("users").document(userId).collection("devices")
+            devicesCol.document(deviceId).set(payload, SetOptions.merge()).await()
+            val activeCount = runCatching {
+                devicesCol.get().await().size().coerceAtLeast(1)
+            }.getOrDefault(1)
+            Result.success(activeCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun resolveStableDeviceId(context: Context): String {
+        val raw = runCatching {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull().orEmpty()
+        val sanitized = raw.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+        return if (sanitized.length >= 6) {
+            "and_${sanitized.take(32)}"
+        } else {
+            "and_${Build.MODEL.filter { it.isLetterOrDigit() }.take(16).ifBlank { "device" }}"
+        }
+    }
+
+    companion object {
+        fun parseEntitlementSnapshot(snapshot: DocumentSnapshot): KhizrEntitlementState {
+            return parseSubscriptionAndEntitlement(
+                entitlementSnap = snapshot,
+                subscriptionSnap = null,
+                nowMillis = System.currentTimeMillis()
+            )
+        }
+
+        fun parseSubscriptionAndEntitlement(
+            entitlementSnap: DocumentSnapshot?,
+            subscriptionSnap: DocumentSnapshot?,
+            nowMillis: Long = System.currentTimeMillis()
+        ): KhizrEntitlementState {
+            return parseSubscriptionAndEntitlementMaps(
+                entitlementData = if (entitlementSnap?.exists() == true) entitlementSnap.data else null,
+                subscriptionData = if (subscriptionSnap?.exists() == true) subscriptionSnap.data else null,
+                isFromCache = entitlementSnap?.metadata?.isFromCache == true,
+                nowMillis = nowMillis
+            )
+        }
+
+        internal fun parseSubscriptionAndEntitlementMaps(
+            entitlementData: Map<String, Any?>?,
+            subscriptionData: Map<String, Any?>?,
+            isFromCache: Boolean = false,
+            nowMillis: Long = System.currentTimeMillis()
+        ): KhizrEntitlementState {
+            val entExists = entitlementData != null
+            val subExists = subscriptionData != null
+            if (!entExists && !subExists) {
+                return KhizrEntitlementState(
+                    tier = "FREE",
+                    planCode = "FREE",
+                    status = "ACTIVE",
+                    premiumThemesUnlocked = false,
+                    unlockedThemeIds = emptySet(),
+                    isLoading = false,
+                    source = "server_default",
+                    usageUsed = 0,
+                    usageLimit = 100,
+                    maxDevices = 1
+                )
+            }
+
+            fun extractEpochMillis(map: Map<String, Any?>?, numKey: String, tsKey: String): Long? {
+                val numVal = (map?.get(numKey) as? Number)?.toLong()
+                if (numVal != null) return numVal
+                val ts = map?.get(tsKey)
+                return if (ts is com.google.firebase.Timestamp) ts.toDate().time else null
+            }
+
+            val rawPlan = ((subscriptionData?.get("planCode") as? String)
+                ?: (entitlementData?.get("planCode") as? String)
+                ?: (entitlementData?.get("tier") as? String)
+                ?: "FREE").uppercase()
+            val rawTier = ((entitlementData?.get("tier") as? String) ?: rawPlan).uppercase()
+            val rawStatus = ((subscriptionData?.get("status") as? String) ?: "ACTIVE").uppercase()
+            val isLifetime = (subscriptionData?.get("isLifetime") as? Boolean) == true ||
+                rawPlan == "LIFETIME" ||
+                rawTier == "LIFETIME"
+            val purchasedAt = extractEpochMillis(subscriptionData, "purchasedAtMillis", "purchasedAt")
+            val expiresAt = extractEpochMillis(subscriptionData, "expiresAtMillis", "expiresAt")
+
+            val isExpired = !isLifetime && (
+                rawStatus == "EXPIRED" ||
+                    rawStatus == "REVOKED" ||
+                    (expiresAt != null && expiresAt <= nowMillis && rawPlan != "FREE")
+                )
+
+            val entUnlocked = (entitlementData?.get("premiumThemesUnlocked") as? Boolean) == true
+            val hasPaidEntitlement = !isExpired && (
+                entUnlocked ||
+                    rawTier in setOf("PREMIUM", "PRO", "VIP", "FOUNDER", "MONTHLY", "YEARLY", "LIFETIME") ||
+                    rawPlan in setOf("MONTHLY", "YEARLY", "LIFETIME")
+                )
+
+            val rawThemes = entitlementData?.get("unlockedThemeIds") as? List<*>
+            val parsedThemeIds = if (isExpired) {
+                emptySet()
+            } else {
+                rawThemes
+                    ?.mapNotNull { item -> (item as? String)?.let { KhizrThemeId.fromCode(it) } }
+                    ?.toSet()
+                    ?: emptySet()
+            }
+
+            val effectivePlan = if (isExpired) "FREE" else rawPlan
+            val effectiveTier = if (isExpired) {
+                "FREE"
+            } else if (hasPaidEntitlement) {
+                rawTier.takeIf { it != "FREE" } ?: effectivePlan
+            } else {
+                "FREE"
+            }
+            val defaultLimit = when (effectivePlan) {
+                "LIFETIME" -> 10_000
+                "YEARLY", "MONTHLY" -> 2_500
+                else -> 100
+            }
+            val usageUsed = ((subscriptionData?.get("usageUsed") as? Number)
+                ?: (entitlementData?.get("usageUsed") as? Number))?.toInt() ?: 0
+            val usageLimit = ((subscriptionData?.get("usageLimit") as? Number)
+                ?: (entitlementData?.get("usageLimit") as? Number))?.toInt() ?: defaultLimit
+            val maxDevices = ((subscriptionData?.get("maxDevices") as? Number)
+                ?: (entitlementData?.get("maxDevices") as? Number))?.toInt()
+                ?: when (effectivePlan) {
+                    "LIFETIME" -> 5
+                    "YEARLY" -> 3
+                    "MONTHLY" -> 2
+                    else -> 1
+                }
+
+            val effectiveStatus = when {
+                isLifetime -> "LIFETIME_ACTIVE"
+                isExpired -> "EXPIRED"
+                else -> rawStatus
+            }
+
+            return KhizrEntitlementState(
+                tier = effectiveTier,
+                planCode = effectivePlan,
+                status = effectiveStatus,
+                purchasedAtMillis = purchasedAt,
+                expiresAtMillis = if (isLifetime) null else expiresAt,
+                isLifetime = isLifetime,
+                premiumThemesUnlocked = hasPaidEntitlement,
+                unlockedThemeIds = parsedThemeIds,
+                isLoading = false,
+                source = if (subExists) "firestore_subscription" else "firestore_entitlements",
+                usageUsed = usageUsed,
+                usageLimit = usageLimit,
+                maxDevices = maxDevices,
+                isOfflineFallback = isFromCache
+            )
+        }
+    }
+}

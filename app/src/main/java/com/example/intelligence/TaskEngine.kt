@@ -4,14 +4,19 @@ import com.example.data.local.KhizrNotesRepository
 import com.example.smart.AutomationExecutionState
 import com.example.smart.AutomationRunSummary
 import com.example.smart.AutomationStep
+import com.example.smart.AutomationStepOutcome
+import com.example.smart.AutomationTaskRecord
+import com.example.smart.ContactResolution
 import com.example.smart.InstalledAppInfo
 import com.example.smart.KhizrAutomationEngine
+import com.example.smart.PendingContactDisambiguation
 import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Phase 2 — Task Engine:
  * Coordinates multi-step automation plans, reminder/to-do persistence, live step progress,
- * explicit user confirmations, and security audit logging.
+ * task execution history, contact/notification/screen/weather delegates, explicit confirmations,
+ * and security audit logging.
  */
 class TaskEngine(
     private val automationEngine: KhizrAutomationEngine,
@@ -19,13 +24,21 @@ class TaskEngine(
     private val securityEngine: SecurityEngine
 ) {
     val executionState: StateFlow<AutomationExecutionState> = automationEngine.state
+    val taskHistory: StateFlow<List<AutomationTaskRecord>> = automationEngine.taskHistory
 
     suspend fun executeTaskPlan(
         goal: String,
         steps: List<AutomationStep>,
         installedApps: List<InstalledAppInfo>,
         ownerUid: String = "",
-        onTorchStateChanged: (Boolean) -> Unit
+        onTorchStateChanged: (Boolean) -> Unit,
+        onResolveContact: ((String) -> ContactResolution)? = null,
+        onAmbiguousContact: suspend (PendingContactDisambiguation) -> Unit = {},
+        onConfirmationPromptReady: (AutomationStep) -> Unit = {},
+        onReadLatestMessage: (suspend (filter: String) -> AutomationStepOutcome)? = null,
+        onUnderstandScreen: (suspend (question: String) -> AutomationStepOutcome)? = null,
+        onWeatherQuery: (suspend (rawQuery: String) -> AutomationStepOutcome)? = null,
+        onWeatherCompare: (suspend (firstCity: String, secondCity: String) -> AutomationStepOutcome)? = null
     ): AutomationRunSummary {
         val guardedSteps = steps.map { step ->
             if (securityEngine.requiresConfirmation(step.type)) {
@@ -42,13 +55,33 @@ class TaskEngine(
             onTorchStateChanged = onTorchStateChanged,
             onSaveNote = { title, content, isTodo ->
                 notesRepository.addNote(title, content, isTodo, ownerUid = ownerUid)
+            },
+            onResolveContact = onResolveContact ?: { com.example.smart.ContactResolution.PermissionMissing },
+            onAmbiguousContact = onAmbiguousContact,
+            onConfirmationPromptReady = onConfirmationPromptReady,
+            onReadLatestMessage = onReadLatestMessage ?: {
+                AutomationStepOutcome(false, "Notification reader handler unavailable.")
+            },
+            onUnderstandScreen = onUnderstandScreen ?: {
+                AutomationStepOutcome(false, "Screen understanding requires Screen Sharing permission.")
+            },
+            onWeatherQuery = onWeatherQuery ?: {
+                AutomationStepOutcome(false, "Weather query handler unavailable.")
+            },
+            onWeatherCompare = onWeatherCompare ?: { _, _ ->
+                AutomationStepOutcome(false, "Weather comparison handler unavailable.")
             }
         )
 
         securityEngine.recordAction(
             category = "TASK_PLAN",
             actionName = goal.take(64),
-            outcome = if (summary.stoppedEarly) SecurityActionOutcome.FAILED else SecurityActionOutcome.EXECUTED,
+            outcome = when {
+                summary.pausedForDisambiguation -> SecurityActionOutcome.AWAITING_CONFIRMATION
+                summary.cancelledByUser -> SecurityActionOutcome.REJECTED_BY_USER
+                summary.stoppedEarly -> SecurityActionOutcome.FAILED
+                else -> SecurityActionOutcome.EXECUTED
+            },
             detail = "Completed ${summary.completedSteps}/${summary.totalSteps} step(s)"
         )
         return summary

@@ -259,8 +259,12 @@ class KhizrCoreUnitTest {
     }
 
     @Test
-    fun `all 18 required destinations, response styles, and honest AI tool flags are configured`() {
-        assertEquals(18, com.example.model.KhizrDestination.entries.size)
+    fun `all 22 required destinations, response styles, and honest AI tool flags are configured`() {
+        assertEquals(22, com.example.model.KhizrDestination.entries.size)
+        assertTrue(com.example.model.KhizrDestination.THEME_CUSTOMIZER in com.example.model.KhizrDestination.entries)
+        assertTrue(com.example.model.KhizrDestination.WEATHER in com.example.model.KhizrDestination.entries)
+        assertTrue(com.example.model.KhizrDestination.SUBSCRIPTION in com.example.model.KhizrDestination.entries)
+        assertTrue(com.example.model.KhizrDestination.LIVE_INTERACTION in com.example.model.KhizrDestination.entries)
         assertEquals(4, com.example.model.ResponseStyle.entries.size)
         assertEquals(
             com.example.model.ResponseStyle.PROFESSIONAL,

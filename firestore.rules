@@ -40,6 +40,70 @@ service cloud.firestore {
              (gender == 'FEMALE' && voiceId in ['Aoede', 'Kore', 'Zephyr', 'Despina']);
     }
 
+    function isFreeThemeId(themeId) {
+      return themeId in ['CLASSIC_BLUE', 'MIDNIGHT_BLACK', 'NEON_PURPLE'];
+    }
+
+    function isPremiumThemeId(themeId) {
+      return themeId in ['ROYAL_GOLD', 'HOLOGRAPHIC', 'CRIMSON_CORE', 'EMERALD_ELITE', 'AURORA_DREAM', 'COSMIC_NEXUS'];
+    }
+
+    function hasPremiumThemeAccess(userId, themeId) {
+      return exists(/databases/$(database)/documents/entitlements/$(userId)) &&
+             (
+               get(/databases/$(database)/documents/entitlements/$(userId)).data.premiumThemesUnlocked == true ||
+               get(/databases/$(database)/documents/entitlements/$(userId)).data.tier in ['PREMIUM', 'PRO', 'VIP', 'FOUNDER', 'MONTHLY', 'YEARLY', 'LIFETIME'] ||
+               (
+                 'unlockedThemeIds' in get(/databases/$(database)/documents/entitlements/$(userId)).data &&
+                 get(/databases/$(database)/documents/entitlements/$(userId)).data.unlockedThemeIds is list &&
+                 themeId in get(/databases/$(database)/documents/entitlements/$(userId)).data.unlockedThemeIds
+               )
+             );
+    }
+
+    function isValidThemeIdForUser(themeId, userId) {
+      return isFreeThemeId(themeId) || (isPremiumThemeId(themeId) && hasPremiumThemeAccess(userId, themeId));
+    }
+
+    function isValidThemeConfig(data, userId) {
+      return !('themeConfig' in data) ||
+             data.themeConfig == null ||
+             (
+               data.themeConfig is map &&
+               data.themeConfig.keys().hasOnly([
+                 'themeId', 'accentOverride', 'wallpaperOverride',
+                 'bubbleStyleOverride', 'visualizerStyleOverride',
+                 'fontScale', 'density', 'preferLightSurface', 'reducedMotion'
+               ]) &&
+               (!('themeId' in data.themeConfig) ||
+                 (data.themeConfig.themeId is string && isValidThemeIdForUser(data.themeConfig.themeId, userId))) &&
+               (!('accentOverride' in data.themeConfig) ||
+                 data.themeConfig.accentOverride in [
+                   'THEME_DEFAULT', 'ELECTRIC_CYAN', 'ROYAL_GOLD', 'NEON_PURPLE',
+                   'CRIMSON_RED', 'EMERALD_GREEN', 'AURORA_TEAL', 'SILVER_CHROME'
+                 ]) &&
+               (!('wallpaperOverride' in data.themeConfig) ||
+                 data.themeConfig.wallpaperOverride in [
+                   'THEME_DEFAULT', 'SPACE_HORIZON', 'FLOWING_WAVES',
+                   'CYBER_GRID', 'AURORA_SKY', 'DEEP_GALAXY', 'PLAIN_CLEAN'
+                 ]) &&
+               (!('bubbleStyleOverride' in data.themeConfig) ||
+                 data.themeConfig.bubbleStyleOverride == null ||
+                 data.themeConfig.bubbleStyleOverride in ['TECH_CUT', 'GLASS_PILL', 'MINIMAL_LINE', 'ROYAL_FRAME']) &&
+               (!('visualizerStyleOverride' in data.themeConfig) ||
+                 data.themeConfig.visualizerStyleOverride == null ||
+                 data.themeConfig.visualizerStyleOverride in ['DUAL_WAVE', 'SPECTRUM_BARS', 'ORBITAL_RIBBON', 'MINIMAL_SILK']) &&
+               (!('fontScale' in data.themeConfig) ||
+                 (data.themeConfig.fontScale is number && data.themeConfig.fontScale >= 0.85 && data.themeConfig.fontScale <= 1.25)) &&
+               (!('density' in data.themeConfig) ||
+                 data.themeConfig.density in ['COMPACT', 'BALANCED', 'SPACIOUS']) &&
+               (!('preferLightSurface' in data.themeConfig) ||
+                 data.themeConfig.preferLightSurface is bool) &&
+               (!('reducedMotion' in data.themeConfig) ||
+                 data.themeConfig.reducedMotion is bool)
+             );
+    }
+
     function isValidProfilePicture(data) {
       return !('profilePictureData' in data) ||
              data.profilePictureData == null ||
@@ -49,7 +113,7 @@ service cloud.firestore {
                data.profilePictureData.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')));
     }
 
-    function isValidUserProfile(data) {
+    function isValidUserProfile(data, userId) {
       return data.userId is string &&
              data.userId.size() >= 1 && data.userId.size() <= 128 &&
              (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 254)) &&
@@ -67,8 +131,41 @@ service cloud.firestore {
              data.autoSpeak is bool &&
              data.responseStyle is string && isValidResponseStyle(data.responseStyle) &&
              data.profileCompleted is bool &&
+             isValidThemeConfig(data, userId) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDeviceDoc(data, deviceId) {
+      return data.keys().hasAll(['deviceId', 'deviceName', 'platform', 'appVersion', 'lastSeenAt']) &&
+             data.keys().hasOnly(['deviceId', 'deviceName', 'platform', 'appVersion', 'lastSeenAt']) &&
+             data.deviceId == deviceId &&
+             data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 80 &&
+             data.platform in ['android', 'web', 'ios'] &&
+             data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32 &&
+             data.lastSeenAt is number && data.lastSeenAt >= 0;
+    }
+
+    match /entitlements/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isSignedIn() && request.auth.uid == userId;
+      allow create, update, delete: if false; // Server-managed only
+    }
+
+    match /subscriptions/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isSignedIn() && request.auth.uid == userId;
+      allow create, update, delete: if false; // Server webhook / Admin SDK only
+    }
+
+    match /config/{docId} {
+      allow get: if isSignedIn() && isValidId(docId);
+      allow list, create, update, delete: if false;
+    }
+
+    match /releases/{docId} {
+      allow get: if isSignedIn() && isValidId(docId);
+      allow list, create, update, delete: if false;
     }
 
     match /users/{userId} {
@@ -89,30 +186,40 @@ service cloud.firestore {
                          'profilePictureData', 'preferredLanguage', 'preferredVoiceId',
                          'preferredVoiceGender', 'voiceRate', 'voicePitch',
                          'autoSpeak', 'responseStyle', 'profileCompleted',
-                         'createdAt', 'updatedAt'
+                         'themeConfig', 'createdAt', 'updatedAt'
                        ]) &&
-                       isValidUserProfile(incoming());
+                       isValidUserProfile(incoming(), userId);
 
       allow update: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       isValidUserProfile(incoming()) &&
+                       isValidUserProfile(incoming(), userId) &&
                        incoming().keys().hasOnly([
                          'userId', 'email', 'fullName', 'preferredDisplayName',
                          'profilePictureData', 'preferredLanguage', 'preferredVoiceId',
                          'preferredVoiceGender', 'voiceRate', 'voicePitch',
                          'autoSpeak', 'responseStyle', 'profileCompleted',
-                         'createdAt', 'updatedAt'
+                         'themeConfig', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'email', 'fullName', 'preferredDisplayName',
                          'profilePictureData', 'preferredLanguage', 'preferredVoiceId',
                          'preferredVoiceGender', 'voiceRate', 'voicePitch',
-                         'autoSpeak', 'responseStyle', 'profileCompleted', 'updatedAt'
+                         'autoSpeak', 'responseStyle', 'profileCompleted',
+                         'themeConfig', 'updatedAt'
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /devices/{deviceId} {
+        allow get, list: if isOwner(userId) && isValidId(userId);
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(userId) &&
+                                 isValidId(deviceId) &&
+                                 isValidDeviceDoc(incoming(), deviceId);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(deviceId);
+      }
     }
   }
 }

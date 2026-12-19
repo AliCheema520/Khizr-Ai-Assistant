@@ -33,12 +33,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -54,7 +56,6 @@ import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -81,6 +82,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -104,22 +106,9 @@ import com.example.model.LanguageMode
 import com.example.ui.KhizrUiState
 import com.example.ui.components.KhizrGlassCard
 import com.example.ui.components.LanguageModeSelectorRow
-import com.example.ui.theme.ArcBlue
-import com.example.ui.theme.BrightGold
-import com.example.ui.theme.BrushedSilver
-import com.example.ui.theme.CyanBorderBright
-import com.example.ui.theme.CyanBorderSubtle
-import com.example.ui.theme.DeepNavy
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.FrostWhite
-import com.example.ui.theme.GlassNavy
-import com.example.ui.theme.GoldBorderBright
-import com.example.ui.theme.IceCyan
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PulseEmerald
-import com.example.ui.theme.SilverChrome
-import com.example.ui.theme.TacticalNavy
-import com.example.ui.theme.TelemetrySlate
+import com.example.ui.theme.ChatBubbleStyle
+import com.example.ui.theme.KhizrThemeSpec
+import com.example.ui.theme.LocalKhizrTheme
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -157,6 +146,7 @@ fun ChatScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    val theme = LocalKhizrTheme.current
     var draft by rememberSaveable { mutableStateOf("") }
     var showMediaSheet by remember { mutableStateOf(false) }
     var imagePromptDraft by rememberSaveable { mutableStateOf("") }
@@ -205,9 +195,9 @@ fun ChatScreen(
     if (showMediaSheet) {
         AlertDialog(
             onDismissRequest = { showMediaSheet = false },
-            containerColor = DeepNavy,
-            titleContentColor = SilverChrome,
-            textContentColor = BrushedSilver,
+            containerColor = theme.surfacePrimary,
+            titleContentColor = theme.textPrimary,
+            textContentColor = theme.textSecondary,
             title = { Text("KHIZR Media & Document Picker") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -221,14 +211,15 @@ fun ChatScreen(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         },
-                        border = BorderStroke(1.dp, CyanBorderSubtle),
+                        border = BorderStroke(1.dp, theme.borderSubtle),
+                        shape = theme.buttonShape,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("picker_pick_photo_button")
                     ) {
-                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = ElectricCyan)
+                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = theme.primaryAccent)
                         Spacer(Modifier.width(8.dp))
-                        Text("Pick Photo (Vision / Edit)", color = IceCyan)
+                        Text("Pick Photo (Vision / Edit)", color = theme.primaryAccent)
                     }
                     OutlinedButton(
                         onClick = {
@@ -236,14 +227,15 @@ fun ChatScreen(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                             )
                         },
-                        border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.65f)),
+                        border = BorderStroke(1.dp, theme.secondaryAccent.copy(alpha = 0.65f)),
+                        shape = theme.buttonShape,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("picker_pick_video_button")
                     ) {
-                        Icon(Icons.Rounded.MovieCreation, contentDescription = null, tint = BrightGold)
+                        Icon(Icons.Rounded.MovieCreation, contentDescription = null, tint = theme.secondaryAccent)
                         Spacer(Modifier.width(8.dp))
-                        Text("Upload Video (Analyze • max 18 MB)", color = BrightGold)
+                        Text("Upload Video (Analyze • max 18 MB)", color = theme.secondaryAccent)
                     }
                     OutlinedButton(
                         onClick = {
@@ -256,14 +248,15 @@ fun ChatScreen(
                                 )
                             )
                         },
-                        border = BorderStroke(1.dp, PulseEmerald.copy(alpha = 0.65f)),
+                        border = BorderStroke(1.dp, theme.successColor.copy(alpha = 0.65f)),
+                        shape = theme.buttonShape,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("picker_pick_document_button")
                     ) {
-                        Icon(Icons.Rounded.Description, contentDescription = null, tint = PulseEmerald)
+                        Icon(Icons.Rounded.Description, contentDescription = null, tint = theme.successColor)
                         Spacer(Modifier.width(8.dp))
-                        Text("Upload Document (PDF / TXT / CSV)", color = PulseEmerald)
+                        Text("Upload Document (PDF / TXT / CSV)", color = theme.successColor)
                     }
                     if (uiState.selectedSourceBitmap != null) {
                         Image(
@@ -273,7 +266,7 @@ fun ChatScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(110.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(theme.tileShape)
                         )
                     }
                     OutlinedTextField(
@@ -288,10 +281,10 @@ fun ChatScreen(
                         singleLine = false,
                         maxLines = 2,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ElectricCyan,
-                            unfocusedBorderColor = CyanBorderSubtle,
-                            focusedTextColor = FrostWhite,
-                            unfocusedTextColor = FrostWhite
+                            focusedBorderColor = theme.primaryAccent,
+                            unfocusedBorderColor = theme.borderSubtle,
+                            focusedTextColor = theme.textPrimary,
+                            unfocusedTextColor = theme.textPrimary
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -303,7 +296,11 @@ fun ChatScreen(
                                 showMediaSheet = false
                                 onAskAboutAttachedPhoto(question)
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = BrightGold, contentColor = ObsidianVoid),
+                            shape = theme.buttonShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = theme.secondaryAccent,
+                                contentColor = theme.onSecondaryAccent
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("chat_vision_qa_button")
@@ -333,14 +330,18 @@ fun ChatScreen(
                         }
                     },
                     enabled = imagePromptDraft.isNotBlank() && uiState.imageState !is KhizrImageState.Loading,
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid)
+                    shape = theme.buttonShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = theme.primaryAccent,
+                        contentColor = theme.onPrimaryAccent
+                    )
                 ) {
                     Text(if (uiState.selectedSourceBitmap != null) "Edit & Send" else "Generate Image")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showMediaSheet = false }) {
-                    Text(stringResource(R.string.action_cancel), color = BrushedSilver)
+                    Text(stringResource(R.string.action_cancel), color = theme.textSecondary)
                 }
             }
         )
@@ -356,7 +357,6 @@ fun ChatScreen(
                 .widthIn(max = 760.dp)
                 .imePadding()
         ) {
-            // Header matching Reference Image 1 AI Chat Panel
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -372,15 +372,15 @@ fun ChatScreen(
                         onClick = onBack,
                         modifier = Modifier
                             .size(48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(TacticalNavy.copy(alpha = 0.78f))
-                            .border(1.dp, CyanBorderSubtle, RoundedCornerShape(14.dp))
+                            .clip(theme.tileShape)
+                            .background(theme.surfaceElevated.copy(alpha = 0.80f))
+                            .border(1.dp, theme.borderSubtle, theme.tileShape)
                             .testTag("chat_back_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = stringResource(R.string.nav_back_desc),
-                            tint = SilverChrome
+                            tint = theme.textPrimary
                         )
                     }
 
@@ -391,14 +391,14 @@ fun ChatScreen(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(CircleShape)
-                            .border(1.5.dp, GoldBorderBright, CircleShape)
+                            .border(1.5.dp, theme.secondaryAccent, CircleShape)
                     )
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = stringResource(R.string.chat_title),
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = SilverChrome,
+                            color = theme.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -410,12 +410,12 @@ fun ChatScreen(
                                 modifier = Modifier
                                     .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(PulseEmerald)
+                                    .background(theme.successColor)
                             )
                             Text(
                                 text = "Online • ${uiState.preferences.responseStyle.displayName}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = PulseEmerald,
+                                color = theme.successColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -427,14 +427,14 @@ fun ChatScreen(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .background(TacticalNavy.copy(alpha = 0.78f))
-                            .border(1.dp, CyanBorderSubtle, CircleShape)
+                            .background(theme.surfaceElevated.copy(alpha = 0.80f))
+                            .border(1.dp, theme.borderSubtle, CircleShape)
                             .testTag("chat_voice_mode_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.GraphicEq,
                             contentDescription = "Open Voice Assistant",
-                            tint = ElectricCyan
+                            tint = theme.primaryAccent
                         )
                     }
 
@@ -443,14 +443,14 @@ fun ChatScreen(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .background(TacticalNavy.copy(alpha = 0.78f))
-                            .border(1.dp, CyanBorderSubtle, CircleShape)
+                            .background(theme.surfaceElevated.copy(alpha = 0.80f))
+                            .border(1.dp, theme.borderSubtle, CircleShape)
                             .testTag("chat_new_session_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AddComment,
                             contentDescription = stringResource(R.string.voice_new_session),
-                            tint = BrightGold
+                            tint = theme.secondaryAccent
                         )
                     }
                 }
@@ -463,9 +463,9 @@ fun ChatScreen(
 
             uiState.sharedIncomingText?.let { sharedText ->
                 Surface(
-                    color = DeepNavy.copy(alpha = 0.94f),
-                    border = BorderStroke(1.dp, GoldBorderBright),
-                    shape = RoundedCornerShape(14.dp),
+                    color = theme.surfacePrimary.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, theme.secondaryAccent),
+                    shape = theme.tileShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -485,19 +485,19 @@ fun ChatScreen(
                             Text(
                                 text = "Shared to KHIZR",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = BrightGold
+                                color = theme.secondaryAccent
                             )
                             IconButton(
                                 onClick = onDismissSharedText,
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Dismiss shared text", tint = BrushedSilver)
+                                Icon(Icons.Rounded.Close, contentDescription = "Dismiss shared text", tint = theme.textSecondary)
                             }
                         }
                         Text(
                             text = sharedText,
                             style = MaterialTheme.typography.bodySmall,
-                            color = FrostWhite,
+                            color = theme.textPrimary,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -509,35 +509,35 @@ fun ChatScreen(
                         ) {
                             AssistChip(
                                 onClick = { onRunSharedTextAction("Summarize the following shared text clearly:") },
-                                label = { Text("Summarize", color = IceCyan) },
-                                border = BorderStroke(1.dp, CyanBorderSubtle),
-                                colors = AssistChipDefaults.assistChipColors(containerColor = TacticalNavy)
+                                label = { Text("Summarize", color = theme.primaryAccent) },
+                                border = BorderStroke(1.dp, theme.borderSubtle),
+                                colors = AssistChipDefaults.assistChipColors(containerColor = theme.surfaceContainer)
                             )
                             AssistChip(
                                 onClick = { onRunSharedTextAction("Translate and explain this shared text in natural Urdu script (اردو):") },
-                                label = { Text("Urdu", color = IceCyan) },
-                                border = BorderStroke(1.dp, CyanBorderSubtle),
-                                colors = AssistChipDefaults.assistChipColors(containerColor = TacticalNavy)
+                                label = { Text("Urdu", color = theme.primaryAccent) },
+                                border = BorderStroke(1.dp, theme.borderSubtle),
+                                colors = AssistChipDefaults.assistChipColors(containerColor = theme.surfaceContainer)
                             )
                             AssistChip(
                                 onClick = { onRunSharedTextAction("Translate and explain this shared text in clear English:") },
-                                label = { Text("English", color = IceCyan) },
-                                border = BorderStroke(1.dp, CyanBorderSubtle),
-                                colors = AssistChipDefaults.assistChipColors(containerColor = TacticalNavy)
+                                label = { Text("English", color = theme.primaryAccent) },
+                                border = BorderStroke(1.dp, theme.borderSubtle),
+                                colors = AssistChipDefaults.assistChipColors(containerColor = theme.surfaceContainer)
                             )
                             AssistChip(
                                 onClick = onSaveSharedTextAsNote,
-                                leadingIcon = { Icon(Icons.Rounded.EditNote, contentDescription = null, tint = BrightGold, modifier = Modifier.size(16.dp)) },
-                                label = { Text("Save Note", color = BrightGold) },
-                                border = BorderStroke(1.dp, GoldBorderBright.copy(alpha = 0.6f)),
-                                colors = AssistChipDefaults.assistChipColors(containerColor = TacticalNavy)
+                                leadingIcon = { Icon(Icons.Rounded.EditNote, contentDescription = null, tint = theme.secondaryAccent, modifier = Modifier.size(16.dp)) },
+                                label = { Text("Save Note", color = theme.secondaryAccent) },
+                                border = BorderStroke(1.dp, theme.secondaryAccent.copy(alpha = 0.6f)),
+                                colors = AssistChipDefaults.assistChipColors(containerColor = theme.surfaceContainer)
                             )
                             AssistChip(
                                 onClick = { onSpeakMessage(sharedText) },
-                                leadingIcon = { Icon(Icons.Rounded.VolumeUp, contentDescription = null, tint = PulseEmerald, modifier = Modifier.size(16.dp)) },
-                                label = { Text("Speak", color = PulseEmerald) },
-                                border = BorderStroke(1.dp, PulseEmerald.copy(alpha = 0.5f)),
-                                colors = AssistChipDefaults.assistChipColors(containerColor = TacticalNavy)
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = theme.successColor, modifier = Modifier.size(16.dp)) },
+                                label = { Text("Speak", color = theme.successColor) },
+                                border = BorderStroke(1.dp, theme.successColor.copy(alpha = 0.5f)),
+                                colors = AssistChipDefaults.assistChipColors(containerColor = theme.surfaceContainer)
                             )
                         }
                     }
@@ -546,9 +546,9 @@ fun ChatScreen(
 
             if (uiState.imageState is KhizrImageState.Loading) {
                 Surface(
-                    color = DeepNavy.copy(alpha = 0.88f),
-                    border = BorderStroke(1.dp, GoldBorderBright),
-                    shape = RoundedCornerShape(12.dp),
+                    color = theme.surfacePrimary.copy(alpha = 0.90f),
+                    border = BorderStroke(1.dp, theme.secondaryAccent),
+                    shape = theme.tileShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -560,20 +560,20 @@ fun ChatScreen(
                     ) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
-                            color = BrightGold,
+                            color = theme.secondaryAccent,
                             strokeWidth = 2.dp
                         )
                         Text(
                             text = "Synthesizing image with Gemini Nano Banana 2.1 (30–60s)…",
                             style = MaterialTheme.typography.bodySmall,
-                            color = BrightGold
+                            color = theme.secondaryAccent
                         )
                     }
                 }
             } else if (uiState.imageState is KhizrImageState.Error) {
                 Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = RoundedCornerShape(12.dp),
+                    color = theme.errorContainerColor,
+                    shape = theme.tileShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -581,7 +581,7 @@ fun ChatScreen(
                     Text(
                         text = uiState.imageState.message,
                         style = MaterialTheme.typography.bodySmall,
-                        color = FrostWhite,
+                        color = theme.textPrimary,
                         modifier = Modifier.padding(10.dp)
                     )
                 }
@@ -615,24 +615,24 @@ fun ChatScreen(
                                 modifier = Modifier
                                     .size(58.dp)
                                     .clip(CircleShape)
-                                    .border(1.5.dp, GoldBorderBright, CircleShape)
+                                    .border(1.5.dp, theme.secondaryAccent, CircleShape)
                             )
                             Text(
                                 text = stringResource(R.string.chat_empty_title),
                                 style = MaterialTheme.typography.headlineSmall,
-                                color = SilverChrome
+                                color = theme.textPrimary
                             )
                             Text(
                                 text = stringResource(R.string.chat_empty_subtitle),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = TelemetrySlate
+                                color = theme.textSecondary
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             KhizrDefaults.quickPrompts.take(3).forEachIndexed { idx, prompt ->
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = DeepNavy.copy(alpha = 0.85f),
-                                    border = BorderStroke(1.dp, CyanBorderSubtle),
+                                    shape = theme.tileShape,
+                                    color = theme.surfacePrimary.copy(alpha = 0.85f),
+                                    border = BorderStroke(1.dp, theme.borderSubtle),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable { onSendMessage(prompt.prompt) }
@@ -646,14 +646,14 @@ fun ChatScreen(
                                         UrduAwareText(
                                             text = prompt.label,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = FrostWhite,
+                                            color = theme.textPrimary,
                                             modifier = Modifier.weight(1f)
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
                                             text = prompt.tag,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = BrightGold
+                                            color = theme.secondaryAccent
                                         )
                                     }
                                 }
@@ -668,13 +668,14 @@ fun ChatScreen(
                         .weight(1f)
                         .fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(theme.sectionGap * 0.85f)
                 ) {
                     items(items = uiState.messages, key = { it.id }) { message ->
                         val isThisSpeaking = uiState.isSpeaking && uiState.speakingText == message.content
                         val isThisPreparing = uiState.isPreparingSpeech && uiState.speakingText == message.content
                         ChatBubbleItem(
                             message = message,
+                            theme = theme,
                             isSpeaking = isThisSpeaking,
                             isPreparingSpeech = isThisPreparing,
                             onSpeak = {
@@ -690,7 +691,10 @@ fun ChatScreen(
 
                     if (uiState.isGenerating) {
                         item(key = "streaming_assistant_bubble") {
-                            StreamingAssistantBubble(text = uiState.streamingReply)
+                            StreamingAssistantBubble(
+                                text = uiState.streamingReply,
+                                theme = theme
+                            )
                         }
                     }
                 }
@@ -704,9 +708,9 @@ fun ChatScreen(
                     else -> "Listening… Speak clearly (tap mic to finish)"
                 }
                 Surface(
-                    color = PulseEmerald.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, PulseEmerald.copy(alpha = 0.45f)),
-                    shape = RoundedCornerShape(12.dp),
+                    color = theme.successColor.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, theme.successColor.copy(alpha = 0.45f)),
+                    shape = theme.tileShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -714,7 +718,7 @@ fun ChatScreen(
                     Text(
                         text = liveText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = PulseEmerald,
+                        color = theme.successColor,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }
@@ -744,14 +748,14 @@ fun ChatScreen(
                     uiState.pendingAppDisambiguation.take(3).forEach { candidate ->
                         OutlinedButton(
                             onClick = { onSelectDisambiguationApp(candidate) },
-                            border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.65f)),
-                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, theme.secondaryAccent.copy(alpha = 0.65f)),
+                            shape = theme.buttonShape,
                             modifier = Modifier.testTag("disambiguate_${candidate.packageName}")
                         ) {
                             Text(
                                 text = candidate.label,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = BrightGold,
+                                color = theme.secondaryAccent,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -762,9 +766,9 @@ fun ChatScreen(
 
             uiState.pendingAttachment?.let { attachment ->
                 Surface(
-                    color = DeepNavy.copy(alpha = 0.92f),
-                    border = BorderStroke(1.dp, CyanBorderBright),
-                    shape = RoundedCornerShape(14.dp),
+                    color = theme.surfacePrimary.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, theme.borderBright),
+                    shape = theme.tileShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -786,7 +790,7 @@ fun ChatScreen(
                                     modifier = Modifier
                                         .size(44.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .border(1.dp, GoldBorderBright, RoundedCornerShape(8.dp))
+                                        .border(1.dp, theme.secondaryAccent, RoundedCornerShape(8.dp))
                                 )
                             }
                             is KhizrPendingAttachment.Video -> {
@@ -798,18 +802,18 @@ fun ChatScreen(
                                         modifier = Modifier
                                             .size(44.dp)
                                             .clip(RoundedCornerShape(8.dp))
-                                            .border(1.dp, GoldBorderBright, RoundedCornerShape(8.dp))
+                                            .border(1.dp, theme.secondaryAccent, RoundedCornerShape(8.dp))
                                     )
                                 } else {
                                     Box(
                                         modifier = Modifier
                                             .size(44.dp)
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(BrightGold.copy(alpha = 0.16f))
-                                            .border(1.dp, GoldBorderBright, RoundedCornerShape(8.dp)),
+                                            .background(theme.secondaryAccent.copy(alpha = 0.16f))
+                                            .border(1.dp, theme.secondaryAccent, RoundedCornerShape(8.dp)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Icons.Rounded.MovieCreation, contentDescription = null, tint = BrightGold)
+                                        Icon(Icons.Rounded.MovieCreation, contentDescription = null, tint = theme.secondaryAccent)
                                     }
                                 }
                             }
@@ -818,14 +822,14 @@ fun ChatScreen(
                                     modifier = Modifier
                                         .size(44.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(PulseEmerald.copy(alpha = 0.16f))
-                                        .border(1.dp, PulseEmerald.copy(alpha = 0.6f), RoundedCornerShape(8.dp)),
+                                        .background(theme.successColor.copy(alpha = 0.16f))
+                                        .border(1.dp, theme.successColor.copy(alpha = 0.6f), RoundedCornerShape(8.dp)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = if (attachment.isPdf) Icons.Rounded.PictureAsPdf else Icons.Rounded.Description,
                                         contentDescription = null,
-                                        tint = PulseEmerald
+                                        tint = theme.successColor
                                     )
                                 }
                             }
@@ -853,14 +857,14 @@ fun ChatScreen(
                             Text(
                                 text = titleText,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = IceCyan,
+                                color = theme.primaryAccent,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = subtitleText,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = BrushedSilver,
+                                color = theme.textSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -873,20 +877,20 @@ fun ChatScreen(
                                     onAnalyzeAttachment(q)
                                 }
                             ) {
-                                Text("Analyze", color = ElectricCyan)
+                                Text("Analyze", color = theme.primaryAccent)
                             }
                         }
                         TextButton(onClick = onClearAttachment) {
-                            Text("Clear", color = BrightGold)
+                            Text("Clear", color = theme.secondaryAccent)
                         }
                     }
                 }
             }
 
-            // Bottom Composer Dock matching Reference Image 1 AI Chat
+            // Bottom Composer Dock styled cleanly to active theme
             Surface(
-                color = DeepNavy.copy(alpha = 0.95f),
-                border = BorderStroke(1.dp, CyanBorderSubtle),
+                color = theme.surfacePrimary.copy(alpha = 0.95f),
+                border = BorderStroke(1.dp, theme.borderSubtle),
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -902,14 +906,14 @@ fun ChatScreen(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .background(TacticalNavy)
-                            .border(1.dp, CyanBorderSubtle, CircleShape)
+                            .background(theme.surfaceContainer)
+                            .border(1.dp, theme.borderSubtle, CircleShape)
                             .testTag("chat_attach_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AttachFile,
                             contentDescription = stringResource(R.string.chat_attach_desc),
-                            tint = BrushedSilver
+                            tint = theme.textSecondary
                         )
                     }
 
@@ -925,10 +929,10 @@ fun ChatScreen(
                                     null -> stringResource(R.string.chat_input_placeholder)
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = TelemetrySlate
+                                color = theme.textMuted
                             )
                         },
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = FrostWhite),
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = theme.textPrimary),
                         maxLines = 4,
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Sentences,
@@ -943,13 +947,13 @@ fun ChatScreen(
                                 }
                             }
                         ),
-                        shape = RoundedCornerShape(22.dp),
+                        shape = theme.buttonShape,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ElectricCyan,
-                            unfocusedBorderColor = CyanBorderSubtle,
-                            focusedContainerColor = ObsidianVoid.copy(alpha = 0.72f),
-                            unfocusedContainerColor = ObsidianVoid.copy(alpha = 0.56f),
-                            cursorColor = ElectricCyan
+                            focusedBorderColor = theme.primaryAccent,
+                            unfocusedBorderColor = theme.borderSubtle,
+                            focusedContainerColor = theme.voidBackground.copy(alpha = 0.72f),
+                            unfocusedContainerColor = theme.voidBackground.copy(alpha = 0.56f),
+                            cursorColor = theme.primaryAccent
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -962,16 +966,16 @@ fun ChatScreen(
                             .size(48.dp)
                             .clip(CircleShape)
                             .background(
-                                if (uiState.isListening) PulseEmerald.copy(alpha = 0.25f)
-                                else PulseEmerald.copy(alpha = 0.14f)
+                                if (uiState.isListening) theme.successColor.copy(alpha = 0.25f)
+                                else theme.successColor.copy(alpha = 0.14f)
                             )
-                            .border(1.dp, PulseEmerald.copy(alpha = 0.65f), CircleShape)
+                            .border(1.dp, theme.successColor.copy(alpha = 0.65f), CircleShape)
                             .testTag("chat_mic_button")
                     ) {
                         Icon(
                             imageVector = if (uiState.isListening) Icons.Rounded.GraphicEq else Icons.Rounded.Mic,
                             contentDescription = stringResource(R.string.chat_mic_desc),
-                            tint = PulseEmerald
+                            tint = theme.successColor
                         )
                     }
 
@@ -988,13 +992,13 @@ fun ChatScreen(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .background(if (canSend) ArcBlue else TacticalNavy.copy(alpha = 0.5f))
+                            .background(if (canSend) theme.primaryAccent else theme.surfaceContainer.copy(alpha = 0.55f))
                             .testTag("chat_send_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Send,
                             contentDescription = stringResource(R.string.chat_send_desc),
-                            tint = if (canSend) FrostWhite else TelemetrySlate
+                            tint = if (canSend) theme.onPrimaryAccent else theme.textMuted
                         )
                     }
                 }
@@ -1003,26 +1007,75 @@ fun ChatScreen(
     }
 }
 
+private fun bubbleShapeForStyle(style: ChatBubbleStyle, isUser: Boolean): Shape {
+    return when (style) {
+        ChatBubbleStyle.TECH_CUT -> if (isUser) {
+            CutCornerShape(topStart = 14.dp, topEnd = 2.dp, bottomStart = 14.dp, bottomEnd = 10.dp)
+        } else {
+            CutCornerShape(topStart = 2.dp, topEnd = 14.dp, bottomStart = 10.dp, bottomEnd = 14.dp)
+        }
+        ChatBubbleStyle.GLASS_PILL -> if (isUser) {
+            RoundedCornerShape(topStart = 22.dp, topEnd = 8.dp, bottomStart = 22.dp, bottomEnd = 22.dp)
+        } else {
+            RoundedCornerShape(topStart = 8.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 22.dp)
+        }
+        ChatBubbleStyle.MINIMAL_LINE -> RoundedCornerShape(10.dp)
+        ChatBubbleStyle.ROYAL_FRAME -> if (isUser) {
+            RoundedCornerShape(topStart = 16.dp, topEnd = 4.dp, bottomStart = 16.dp, bottomEnd = 12.dp)
+        } else {
+            RoundedCornerShape(topStart = 4.dp, topEnd = 16.dp, bottomStart = 12.dp, bottomEnd = 16.dp)
+        }
+    }
+}
+
 @Composable
 private fun ChatBubbleItem(
     message: ChatMessageEntity,
+    theme: KhizrThemeSpec,
     isSpeaking: Boolean,
     isPreparingSpeech: Boolean,
     onSpeak: () -> Unit,
     onCopy: () -> Unit
 ) {
     val isUser = message.isUser
-    val bubbleShape = if (isUser) {
-        RoundedCornerShape(topStart = 18.dp, topEnd = 6.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
-    } else {
-        RoundedCornerShape(topStart = 6.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
-    }
+    val bubbleStyle = theme.bubbleStyle
+    val bubbleShape = bubbleShapeForStyle(bubbleStyle, isUser)
 
     val decodedBitmap = remember(message.imagePath) {
         message.imagePath?.let { path ->
             val file = File(path)
             if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
         }
+    }
+
+    val bubbleBrush = when (bubbleStyle) {
+        ChatBubbleStyle.TECH_CUT -> if (isUser) {
+            Brush.linearGradient(listOf(theme.primaryAccent.copy(alpha = 0.28f), theme.surfaceElevated.copy(alpha = 0.94f)))
+        } else {
+            Brush.linearGradient(listOf(theme.surfaceContainer.copy(alpha = 0.94f), theme.surfacePrimary.copy(alpha = 0.96f)))
+        }
+        ChatBubbleStyle.GLASS_PILL -> if (isUser) {
+            Brush.linearGradient(listOf(theme.primaryAccent.copy(alpha = 0.30f), theme.secondaryAccent.copy(alpha = 0.14f)))
+        } else {
+            Brush.linearGradient(listOf(theme.surfaceElevated.copy(alpha = 0.72f), theme.surfaceContainer.copy(alpha = 0.62f)))
+        }
+        ChatBubbleStyle.MINIMAL_LINE -> if (isUser) {
+            Brush.linearGradient(listOf(theme.primaryAccent.copy(alpha = 0.15f), theme.surfaceContainer.copy(alpha = 0.85f)))
+        } else {
+            Brush.linearGradient(listOf(theme.surfacePrimary.copy(alpha = 0.92f), theme.surfacePrimary.copy(alpha = 0.92f)))
+        }
+        ChatBubbleStyle.ROYAL_FRAME -> if (isUser) {
+            Brush.linearGradient(listOf(theme.secondaryAccent.copy(alpha = 0.22f), theme.surfaceElevated.copy(alpha = 0.95f)))
+        } else {
+            Brush.linearGradient(listOf(theme.surfaceElevated.copy(alpha = 0.95f), theme.surfacePrimary.copy(alpha = 0.96f)))
+        }
+    }
+
+    val borderColor = when (bubbleStyle) {
+        ChatBubbleStyle.ROYAL_FRAME -> if (isUser) theme.secondaryAccent else theme.secondaryAccent.copy(alpha = 0.65f)
+        ChatBubbleStyle.MINIMAL_LINE -> theme.borderSubtle.copy(alpha = 0.65f)
+        ChatBubbleStyle.GLASS_PILL -> if (isUser) theme.borderBright.copy(alpha = 0.85f) else theme.borderSubtle.copy(alpha = 0.8f)
+        ChatBubbleStyle.TECH_CUT -> if (isUser) theme.borderBright else theme.borderSubtle
     }
 
     Row(
@@ -1038,39 +1091,65 @@ private fun ChatBubbleItem(
                 modifier = Modifier
                     .padding(top = 4.dp, end = 8.dp)
                     .size(30.dp)
-                    .clip(CircleShape)
-                    .border(1.dp, CyanBorderSubtle, CircleShape)
+                    .clip(if (bubbleStyle == ChatBubbleStyle.TECH_CUT) CutCornerShape(6.dp) else CircleShape)
+                    .border(
+                        1.dp,
+                        if (bubbleStyle == ChatBubbleStyle.ROYAL_FRAME) theme.secondaryAccent else theme.borderSubtle,
+                        if (bubbleStyle == ChatBubbleStyle.TECH_CUT) CutCornerShape(6.dp) else CircleShape
+                    )
             )
         }
 
+        val royalInnerStroke = bubbleStyle == ChatBubbleStyle.ROYAL_FRAME
         Column(
             modifier = Modifier
                 .widthIn(max = 320.dp)
                 .clip(bubbleShape)
-                .background(
-                    if (isUser) {
-                        Brush.linearGradient(
-                            colors = listOf(ArcBlue.copy(alpha = 0.72f), GlassNavy.copy(alpha = 0.94f))
-                        )
-                    } else {
-                        Brush.linearGradient(
-                            colors = listOf(TacticalNavy.copy(alpha = 0.92f), DeepNavy.copy(alpha = 0.96f))
-                        )
-                    }
-                )
+                .background(bubbleBrush)
                 .border(
-                    width = 1.dp,
-                    color = if (isUser) CyanBorderBright else CyanBorderSubtle,
+                    width = if (royalInnerStroke) 1.5.dp else 1.dp,
+                    color = borderColor,
                     shape = bubbleShape
+                )
+                .then(
+                    if (royalInnerStroke) {
+                        Modifier
+                            .padding(3.dp)
+                            .border(0.75.dp, theme.primaryAccent.copy(alpha = 0.35f), bubbleShape)
+                    } else {
+                        Modifier
+                    }
                 )
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            UrduAwareText(
-                text = message.content,
-                style = MaterialTheme.typography.bodyLarge,
-                color = FrostWhite
-            )
+            if (bubbleStyle == ChatBubbleStyle.MINIMAL_LINE) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .heightIn(min = 24.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (isUser) theme.primaryAccent else theme.secondaryAccent)
+                    )
+                    UrduAwareText(
+                        text = message.content,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = theme.textPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            } else {
+                UrduAwareText(
+                    text = message.content,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = theme.textPrimary
+                )
+            }
 
             if (decodedBitmap != null) {
                 Image(
@@ -1080,8 +1159,8 @@ private fun ChatBubbleItem(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 140.dp, max = 240.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .border(1.dp, GoldBorderBright.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                        .clip(theme.tileShape)
+                        .border(1.dp, theme.secondaryAccent.copy(alpha = 0.45f), theme.tileShape)
                 )
             }
 
@@ -1093,7 +1172,7 @@ private fun ChatBubbleItem(
                 Text(
                     text = formatClockTime(message.timestamp),
                     style = MaterialTheme.typography.labelSmall,
-                    color = BrushedSilver
+                    color = theme.textSecondary
                 )
                 if (!isUser) {
                     Row {
@@ -1106,16 +1185,16 @@ private fun ChatBubbleItem(
                             if (isPreparingSpeech) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
-                                    color = ElectricCyan,
+                                    color = theme.primaryAccent,
                                     strokeWidth = 2.dp
                                 )
                             } else {
                                 Icon(
-                                    imageVector = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                                    imageVector = if (isSpeaking) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
                                     contentDescription = stringResource(
                                         if (isSpeaking) R.string.chat_stop_reply_desc else R.string.chat_speak_reply_desc
                                     ),
-                                    tint = ElectricCyan,
+                                    tint = theme.primaryAccent,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -1129,7 +1208,7 @@ private fun ChatBubbleItem(
                             Icon(
                                 imageVector = Icons.Rounded.ContentCopy,
                                 contentDescription = stringResource(R.string.chat_copy_reply_desc),
-                                tint = BrushedSilver,
+                                tint = theme.textSecondary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -1141,8 +1220,11 @@ private fun ChatBubbleItem(
 }
 
 @Composable
-private fun StreamingAssistantBubble(text: String) {
-    val shape = RoundedCornerShape(topStart = 6.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
+private fun StreamingAssistantBubble(
+    text: String,
+    theme: KhizrThemeSpec
+) {
+    val shape = bubbleShapeForStyle(theme.bubbleStyle, isUser = false)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Start
@@ -1151,8 +1233,8 @@ private fun StreamingAssistantBubble(text: String) {
             modifier = Modifier
                 .widthIn(max = 320.dp)
                 .clip(shape)
-                .background(TacticalNavy.copy(alpha = 0.90f))
-                .border(1.dp, CyanBorderBright, shape)
+                .background(theme.surfaceContainer.copy(alpha = 0.92f))
+                .border(1.dp, theme.borderBright, shape)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1162,26 +1244,26 @@ private fun StreamingAssistantBubble(text: String) {
             ) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(14.dp),
-                    color = ElectricCyan,
+                    color = theme.primaryAccent,
                     strokeWidth = 2.dp
                 )
                 Text(
                     text = "KHIZR • STREAMING",
                     style = MaterialTheme.typography.labelSmall,
-                    color = IceCyan
+                    color = theme.primaryAccent
                 )
             }
             if (text.isNotBlank()) {
                 UrduAwareText(
                     text = "$text ▍",
                     style = MaterialTheme.typography.bodyLarge,
-                    color = FrostWhite
+                    color = theme.textPrimary
                 )
             } else {
                 Text(
                     text = stringResource(R.string.voice_processing_hint),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TelemetrySlate
+                    color = theme.textMuted
                 )
             }
         }

@@ -1,6 +1,7 @@
 package com.example.model
 
 import androidx.annotation.Keep
+import com.example.ui.theme.KhizrThemeCustomization
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.IgnoreExtraProperties
@@ -22,12 +23,17 @@ data class KhizrUserProfile(
     val autoSpeak: Boolean = true,
     val responseStyle: String = ResponseStyle.GENERAL.code,
     val profileCompleted: Boolean = false,
+    val themeConfig: Map<String, Any?>? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun resolvedLanguageMode(): LanguageMode = LanguageMode.fromCode(preferredLanguage)
 
     fun resolvedResponseStyle(): ResponseStyle = ResponseStyle.fromCode(responseStyle)
+
+    fun resolvedThemeCustomization(): KhizrThemeCustomization {
+        return KhizrThemeCustomization.fromFirestoreMap(themeConfig)
+    }
 
     fun resolvedVoiceOption(): KhizrVoiceOption {
         val byId = KhizrVoiceCatalog.findById(preferredVoiceId)
@@ -56,7 +62,8 @@ data class KhizrUserProfile(
             voicePitch = voicePitch.toFloat().coerceIn(0.55f, 1.20f),
             autoSpeak = autoSpeak,
             responseStyle = resolvedResponseStyle(),
-            profileCompleted = profileCompleted
+            profileCompleted = profileCompleted,
+            themeCustomization = resolvedThemeCustomization()
         )
     }
 
@@ -64,7 +71,7 @@ data class KhizrUserProfile(
         val voice = resolvedVoiceOption()
         val cleanFull = fullName.trim().take(80)
         val cleanDisplay = preferredDisplayName.trim().take(40)
-        return mapOf(
+        val map = mutableMapOf<String, Any?>(
             "userId" to userId,
             "email" to email?.trim()?.takeIf { it.isNotEmpty() }?.take(254),
             "fullName" to cleanFull,
@@ -80,10 +87,12 @@ data class KhizrUserProfile(
             "profileCompleted" to profileCompleted,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
-        ).filterValues { it != null }.let { raw ->
-            @Suppress("UNCHECKED_CAST")
-            raw as Map<String, Any>
+        )
+        if (themeConfig != null) {
+            map["themeConfig"] = themeConfig
         }
+        @Suppress("UNCHECKED_CAST")
+        return map.filterValues { it != null } as Map<String, Any>
     }
 
     fun toUpdatePayload(clearProfilePicture: Boolean = false): Map<String, Any?> {
@@ -110,6 +119,9 @@ data class KhizrUserProfile(
             map["profilePictureData"] = FieldValue.delete()
         } else {
             map["profilePictureData"] = cleanPhoto
+        }
+        if (themeConfig != null) {
+            map["themeConfig"] = themeConfig
         }
         return map
     }

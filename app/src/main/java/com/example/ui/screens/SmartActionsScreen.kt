@@ -20,8 +20,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,16 +53,7 @@ import com.example.smart.InstalledAppInfo
 import com.example.ui.KhizrUiState
 import com.example.ui.components.KhizrGlassCard
 import com.example.ui.components.KhizrTopBar
-import com.example.ui.theme.BrushedSilver
-import com.example.ui.theme.CyanBorderSubtle
-import com.example.ui.theme.DeepNavy
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.FrostWhite
-import com.example.ui.theme.IceCyan
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PulseEmerald
-import com.example.ui.theme.TacticalNavy
-import com.example.ui.theme.TelemetrySlate
+import com.example.ui.theme.LocalKhizrTheme
 
 private enum class MobileControlTab(val label: String) {
     APPS("Apps"),
@@ -90,6 +81,7 @@ fun SmartActionsScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+    val theme = LocalKhizrTheme.current
 
     var activeTab by rememberSaveable { mutableStateOf(MobileControlTab.APPS) }
     var appFilter by rememberSaveable { mutableStateOf("") }
@@ -152,16 +144,16 @@ fun SmartActionsScreen(
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ElectricCyan,
-                            selectedLabelColor = ObsidianVoid,
-                            containerColor = DeepNavy.copy(alpha = 0.85f),
-                            labelColor = BrushedSilver
+                            selectedContainerColor = theme.primaryAccent,
+                            selectedLabelColor = theme.onPrimaryAccent,
+                            containerColor = theme.surfaceContainer.copy(alpha = 0.85f),
+                            labelColor = theme.textSecondary
                         ),
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
                             selected = selected,
-                            borderColor = CyanBorderSubtle,
-                            selectedBorderColor = ElectricCyan
+                            borderColor = theme.borderSubtle,
+                            selectedBorderColor = theme.primaryAccent
                         ),
                         modifier = Modifier.testTag("mobile_control_tab_${tab.name}")
                     )
@@ -185,13 +177,13 @@ fun SmartActionsScreen(
                         ) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
-                                color = ElectricCyan,
+                                color = theme.primaryAccent,
                                 strokeWidth = 2.dp
                             )
                             Text(
                                 text = uiState.activeControlTask,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = FrostWhite
+                                color = theme.textPrimary
                             )
                         }
                     }
@@ -217,30 +209,30 @@ fun SmartActionsScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Apps, contentDescription = null, tint = PulseEmerald)
+                                    Icon(Icons.Rounded.Apps, contentDescription = null, tint = theme.successColor)
                                     Text(
                                         text = "Mobile App Manager (${uiState.installedApps.size})",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = FrostWhite
+                                        color = theme.textPrimary
                                     )
                                 }
                                 Text(
                                     text = "Voice or chat examples: \"KHIZR, YouTube kholo\", \"WhatsApp open karo\", \"KHIZR, YouTube kholo aur Naat search karo\".",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = TelemetrySlate
+                                    color = theme.textMuted
                                 )
 
                                 OutlinedTextField(
                                     value = appFilter,
                                     onValueChange = { appFilter = it },
-                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = ElectricCyan) },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = theme.primaryAccent) },
                                     placeholder = { Text("Search installed apps by name or package…") },
                                     singleLine = true,
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = ElectricCyan,
-                                        unfocusedBorderColor = CyanBorderSubtle,
-                                        focusedTextColor = FrostWhite,
-                                        unfocusedTextColor = FrostWhite
+                                        focusedBorderColor = theme.primaryAccent,
+                                        unfocusedBorderColor = theme.borderSubtle,
+                                        focusedTextColor = theme.textPrimary,
+                                        unfocusedTextColor = theme.textPrimary
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -250,23 +242,23 @@ fun SmartActionsScreen(
                                 Text(
                                     text = "Showing ${visibleApps.size} of ${allFilteredApps.size} matching apps",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = BrushedSilver
+                                    color = theme.textSecondary
                                 )
 
                                 if (visibleApps.isEmpty()) {
                                     Text(
                                         text = "No matching launchable apps found.",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = BrushedSilver
+                                        color = theme.textSecondary
                                     )
                                 } else {
                                     visibleApps.forEach { app ->
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(DeepNavy.copy(alpha = 0.72f))
-                                                .border(1.dp, CyanBorderSubtle, RoundedCornerShape(12.dp))
+                                                .clip(theme.tileShape)
+                                                .background(theme.surfaceContainer.copy(alpha = 0.72f))
+                                                .border(1.dp, theme.borderSubtle, theme.tileShape)
                                                 .clickable { onLaunchApp(app) }
                                                 .testTag("installed_app_row_${app.packageName}")
                                                 .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -280,20 +272,20 @@ fun SmartActionsScreen(
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier
                                                         .size(40.dp)
-                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clip(theme.tileShape)
                                                 )
                                             } else {
                                                 Box(
                                                     modifier = Modifier
                                                         .size(40.dp)
-                                                        .clip(RoundedCornerShape(10.dp))
-                                                        .background(TacticalNavy),
+                                                        .clip(theme.tileShape)
+                                                        .background(theme.surfaceElevated),
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.Apps,
                                                         contentDescription = null,
-                                                        tint = ElectricCyan,
+                                                        tint = theme.primaryAccent,
                                                         modifier = Modifier.size(22.dp)
                                                     )
                                                 }
@@ -303,22 +295,22 @@ fun SmartActionsScreen(
                                                 Text(
                                                     text = app.label,
                                                     style = MaterialTheme.typography.titleSmall,
-                                                    color = FrostWhite,
+                                                    color = theme.textPrimary,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 Text(
                                                     text = app.packageName,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = TelemetrySlate,
+                                                    color = theme.textMuted,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                             Icon(
-                                                imageVector = Icons.Rounded.OpenInNew,
+                                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                                 contentDescription = "Launch ${app.label}",
-                                                tint = ElectricCyan,
+                                                tint = theme.primaryAccent,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -328,19 +320,21 @@ fun SmartActionsScreen(
                                 if (appFilter.isBlank() && allFilteredApps.size > 18) {
                                     OutlinedButton(
                                         onClick = { showAllApps = !showAllApps },
-                                        border = BorderStroke(1.dp, CyanBorderSubtle),
+                                        shape = theme.buttonShape,
+                                        border = BorderStroke(1.dp, theme.borderSubtle),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
                                             text = if (showAllApps) "Show Fewer Apps" else "Show All ${allFilteredApps.size} Apps",
-                                            color = IceCyan
+                                            color = theme.primaryAccent
                                         )
                                     }
                                 }
 
                                 Button(
                                     onClick = onRefreshTelemetry,
-                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid),
+                                    shape = theme.buttonShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent, contentColor = theme.onPrimaryAccent),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text("Refresh App & Device Status")

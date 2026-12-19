@@ -21,13 +21,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -59,19 +59,7 @@ import com.example.data.local.KhizrNoteEntity
 import com.example.ui.KhizrUiState
 import com.example.ui.components.KhizrGlassCard
 import com.example.ui.components.KhizrTopBar
-import com.example.ui.theme.AlertCoral
-import com.example.ui.theme.BrightGold
-import com.example.ui.theme.BrushedSilver
-import com.example.ui.theme.CyanBorderSubtle
-import com.example.ui.theme.DeepNavy
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.FrostWhite
-import com.example.ui.theme.IceCyan
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PulseEmerald
-import com.example.ui.theme.SilverChrome
-import com.example.ui.theme.TacticalNavy
-import com.example.ui.theme.TelemetrySlate
+import com.example.ui.theme.LocalKhizrTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -95,6 +83,7 @@ fun NotesTodoScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    val theme = LocalKhizrTheme.current
     var filter by rememberSaveable { mutableStateOf(NotesFilter.ALL) }
     var draftContent by rememberSaveable { mutableStateOf("") }
     var draftIsTodo by rememberSaveable { mutableStateOf(true) }
@@ -153,10 +142,10 @@ fun NotesTodoScreen(
                                     leadingIcon = { Icon(Icons.Rounded.Checklist, contentDescription = null, modifier = Modifier.size(16.dp)) },
                                     label = { Text("To-Do Task") },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = BrightGold,
-                                        selectedLabelColor = ObsidianVoid,
-                                        containerColor = DeepNavy.copy(alpha = 0.85f),
-                                        labelColor = BrushedSilver
+                                        selectedContainerColor = theme.secondaryAccent,
+                                        selectedLabelColor = theme.onSecondaryAccent,
+                                        containerColor = theme.surfaceContainer.copy(alpha = 0.85f),
+                                        labelColor = theme.textSecondary
                                     ),
                                     modifier = Modifier.testTag("notes_mode_todo_chip")
                                 )
@@ -166,10 +155,10 @@ fun NotesTodoScreen(
                                     leadingIcon = { Icon(Icons.Rounded.EditNote, contentDescription = null, modifier = Modifier.size(16.dp)) },
                                     label = { Text("Quick Note") },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = ElectricCyan,
-                                        selectedLabelColor = ObsidianVoid,
-                                        containerColor = DeepNavy.copy(alpha = 0.85f),
-                                        labelColor = BrushedSilver
+                                        selectedContainerColor = theme.primaryAccent,
+                                        selectedLabelColor = theme.onPrimaryAccent,
+                                        containerColor = theme.surfaceContainer.copy(alpha = 0.85f),
+                                        labelColor = theme.textSecondary
                                     ),
                                     modifier = Modifier.testTag("notes_mode_note_chip")
                                 )
@@ -185,10 +174,10 @@ fun NotesTodoScreen(
                                     )
                                 },
                                 maxLines = 4,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = FrostWhite),
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = theme.textPrimary),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = if (draftIsTodo) BrightGold else ElectricCyan,
-                                    unfocusedBorderColor = CyanBorderSubtle
+                                    focusedBorderColor = if (draftIsTodo) theme.secondaryAccent else theme.primaryAccent,
+                                    unfocusedBorderColor = theme.borderSubtle
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -204,9 +193,10 @@ fun NotesTodoScreen(
                                     }
                                 },
                                 enabled = draftContent.isNotBlank(),
+                                shape = theme.buttonShape,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (draftIsTodo) BrightGold else ElectricCyan,
-                                    contentColor = ObsidianVoid
+                                    containerColor = if (draftIsTodo) theme.secondaryAccent else theme.primaryAccent,
+                                    contentColor = if (draftIsTodo) theme.onSecondaryAccent else theme.onPrimaryAccent
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -220,7 +210,7 @@ fun NotesTodoScreen(
                             Text(
                                 text = "Voice tip: Say \"Note save karo: ...\" or \"To-do add karo: ...\"",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TelemetrySlate
+                                color = theme.textMuted
                             )
                         }
                     }
@@ -240,10 +230,10 @@ fun NotesTodoScreen(
                                     onClick = { filter = tab },
                                     label = { Text(tab.label) },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = ElectricCyan,
-                                        selectedLabelColor = ObsidianVoid,
-                                        containerColor = DeepNavy.copy(alpha = 0.85f),
-                                        labelColor = BrushedSilver
+                                        selectedContainerColor = theme.primaryAccent,
+                                        selectedLabelColor = theme.onPrimaryAccent,
+                                        containerColor = theme.surfaceContainer.copy(alpha = 0.85f),
+                                        labelColor = theme.textSecondary
                                     ),
                                     modifier = Modifier.testTag("notes_filter_${tab.name.lowercase()}")
                                 )
@@ -252,7 +242,7 @@ fun NotesTodoScreen(
 
                         if (hasCompletedTodos) {
                             TextButton(onClick = onClearCompletedTodos) {
-                                Text("Clear Done", color = AlertCoral)
+                                Text("Clear Done", color = theme.errorColor)
                             }
                         }
                     }
@@ -271,18 +261,18 @@ fun NotesTodoScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Checklist,
                                     contentDescription = null,
-                                    tint = ElectricCyan,
+                                    tint = theme.primaryAccent,
                                     modifier = Modifier.size(36.dp)
                                 )
                                 Text(
                                     text = "No saved items yet",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = SilverChrome
+                                    color = theme.textPrimary
                                 )
                                 Text(
                                     text = "Add a note or task above, share text to KHIZR, or tell KHIZR by voice to save a reminder.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = TelemetrySlate
+                                    color = theme.textMuted
                                 )
                             }
                         }
@@ -313,17 +303,18 @@ private fun NoteItemCard(
     onDelete: () -> Unit,
     onSpeak: () -> Unit
 ) {
+    val theme = LocalKhizrTheme.current
     val badgeColor = when {
-        item.isTodo && item.isDone -> PulseEmerald
-        item.isTodo -> BrightGold
-        else -> ElectricCyan
+        item.isTodo && item.isDone -> theme.successColor
+        item.isTodo -> theme.secondaryAccent
+        else -> theme.primaryAccent
     }
     val dateLabel = remember(item.updatedAt) {
         SimpleDateFormat("MMM d • hh:mm a", Locale.getDefault()).format(Date(item.updatedAt))
     }
 
     KhizrGlassCard(
-        cornerRadius = 16.dp,
+        cornerRadius = theme.tileCornerRadius,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("note_card_${item.id}")
@@ -345,19 +336,19 @@ private fun NoteItemCard(
                     Icon(
                         imageVector = if (item.isDone) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
                         contentDescription = if (item.isDone) "Mark pending" else "Mark completed",
-                        tint = if (item.isDone) PulseEmerald else BrightGold
+                        tint = if (item.isDone) theme.successColor else theme.secondaryAccent
                     )
                 }
             } else {
                 Box(
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(ElectricCyan.copy(alpha = 0.14f))
-                        .border(1.dp, CyanBorderSubtle, RoundedCornerShape(10.dp)),
+                        .clip(theme.tileShape)
+                        .background(theme.primaryAccent.copy(alpha = 0.14f))
+                        .border(1.dp, theme.borderSubtle, theme.tileShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.EditNote, contentDescription = null, tint = IceCyan)
+                    Icon(Icons.Rounded.EditNote, contentDescription = null, tint = theme.primaryAccent)
                 }
             }
 
@@ -386,7 +377,7 @@ private fun NoteItemCard(
                     Text(
                         text = dateLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = TelemetrySlate,
+                        color = theme.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -398,7 +389,7 @@ private fun NoteItemCard(
                         fontWeight = FontWeight.Medium,
                         textDecoration = if (item.isTodo && item.isDone) TextDecoration.LineThrough else TextDecoration.None
                     ),
-                    color = if (item.isTodo && item.isDone) TelemetrySlate else FrostWhite
+                    color = if (item.isTodo && item.isDone) theme.textMuted else theme.textPrimary
                 )
             }
 
@@ -407,9 +398,9 @@ private fun NoteItemCard(
                 modifier = Modifier.size(48.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.VolumeUp,
+                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
                     contentDescription = "Read aloud",
-                    tint = ElectricCyan,
+                    tint = theme.primaryAccent,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -423,7 +414,7 @@ private fun NoteItemCard(
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
                     contentDescription = "Delete item",
-                    tint = AlertCoral,
+                    tint = theme.errorColor,
                     modifier = Modifier.size(20.dp)
                 )
             }

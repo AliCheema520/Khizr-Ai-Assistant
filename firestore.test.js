@@ -217,3 +217,167 @@ test("Validation rejects voice gender mismatch, future timestamps, and oversized
     )
   );
 });
+
+test("Free users can save free themes, while premium themes & client entitlement writes are denied unless server-entitled", async () => {
+  const aliceDb = testEnv.authenticatedContext(USER_A_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(USER_B_UID).firestore();
+
+  // Client MUST NOT be able to forge its own entitlement document
+  await assertFails(
+    aliceDb.collection("entitlements").doc(USER_A_UID).set({
+      tier: "PREMIUM",
+      premiumThemesUnlocked: true,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(USER_A_UID).set(validProfilePayload(USER_A_UID))
+  );
+
+  // Free theme + customizations allowed
+  await assertSucceeds(
+    aliceDb.collection("users").doc(USER_A_UID).update({
+      themeConfig: {
+        themeId: "NEON_PURPLE",
+        accentOverride: "NEON_PURPLE",
+        wallpaperOverride: "CYBER_GRID",
+        bubbleStyleOverride: "TECH_CUT",
+        visualizerStyleOverride: "SPECTRUM_BARS",
+        fontScale: 1.05,
+        density: "BALANCED",
+        preferLightSurface: false,
+        reducedMotion: false,
+      },
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Unentitled user MUST be denied saving a Premium theme
+  await assertFails(
+    aliceDb.collection("users").doc(USER_A_UID).update({
+      themeConfig: {
+        themeId: "ROYAL_GOLD",
+        fontScale: 1.0,
+        density: "BALANCED",
+      },
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Invalid themeId or out-of-range fontScale rejected
+  await assertFails(
+    aliceDb.collection("users").doc(USER_A_UID).update({
+      themeConfig: {
+        themeId: "CLASSIC_BLUE",
+        fontScale: 2.5,
+      },
+      updatedAt: new Date(Date.now() - 250),
+    })
+  );
+
+  // Server grants Alice an entitlement (via Admin SDK / rules-disabled setup)
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("entitlements").doc(USER_A_UID).set({
+      tier: "PREMIUM",
+      premiumThemesUnlocked: true,
+      unlockedThemeIds: ["ROYAL_GOLD", "COSMIC_NEXUS"],
+    });
+  });
+
+  // Owner can read own entitlement; User B cannot read User A's entitlement
+  await assertSucceeds(aliceDb.collection("entitlements").doc(USER_A_UID).get());
+  await assertFails(bobDb.collection("entitlements").doc(USER_A_UID).get());
+
+  // Now User A can persist a Premium theme cleanly
+  await assertSucceeds(
+    aliceDb.collection("users").doc(USER_A_UID).update({
+      themeConfig: {
+        themeId: "ROYAL_GOLD",
+        accentOverride: "ROYAL_GOLD",
+        wallpaperOverride: "THEME_DEFAULT",
+        bubbleStyleOverride: "ROYAL_FRAME",
+        visualizerStyleOverride: "DUAL_WAVE",
+        fontScale: 1.1,
+        density: "SPACIOUS",
+        preferLightSurface: true,
+        reducedMotion: true,
+      },
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+
+test("Subscriptions are owner-read-only, devices validate per owner, and config/releases block client writes", async () => {
+  const aliceDb = testEnv.authenticatedContext(USER_A_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(USER_B_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  // Client MUST NOT forge subscription records
+  await assertFails(
+    aliceDb.collection("subscriptions").doc(USER_A_UID).set({
+      planCode: "LIFETIME",
+      status: "LIFETIME_ACTIVE",
+      isLifetime: true,
+      maxDevices: 5,
+    })
+  );
+
+  // Server writes Lifetime subscription
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("subscriptions").doc(USER_A_UID).set({
+      planCode: "LIFETIME",
+      status: "LIFETIME_ACTIVE",
+      isLifetime: true,
+      usageUsed: 12,
+      usageLimit: 10000,
+      maxDevices: 5,
+    });
+    await ctx.firestore().collection("config").doc("pricing").set({
+      monthlyUsd: 10,
+      yearlyUsd: 70,
+      lifetimeUsd: 350,
+    });
+    await ctx.firestore().collection("releases").doc("android").set({
+      versionName: "1.0",
+      versionCode: 1,
+      sha256: "abc123",
+    });
+  });
+
+  // Owner reads own subscription; cross-user read denied
+  await assertSucceeds(aliceDb.collection("subscriptions").doc(USER_A_UID).get());
+  await assertFails(bobDb.collection("subscriptions").doc(USER_A_UID).get());
+
+  // Device heartbeat: valid owner write allowed; cross-user & ghost-field denied
+  await assertSucceeds(
+    aliceDb.collection("users").doc(USER_A_UID).collection("devices").doc("and_123456").set({
+      deviceId: "and_123456",
+      deviceName: "Google Pixel",
+      platform: "android",
+      appVersion: "1.0",
+      lastSeenAt: Date.now(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(USER_A_UID).collection("devices").doc("and_123456").get()
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(USER_A_UID).collection("devices").doc("and_123456").set({
+      deviceId: "wrong_id",
+      deviceName: "Pixel",
+      platform: "android",
+      appVersion: "1.0",
+      lastSeenAt: Date.now(),
+    })
+  );
+
+  // Config & releases: signed-in single-doc get succeeds; unauth or list or write fails
+  await assertSucceeds(aliceDb.collection("config").doc("pricing").get());
+  await assertSucceeds(aliceDb.collection("releases").doc("android").get());
+  await assertFails(unauthDb.collection("config").doc("pricing").get());
+  await assertFails(aliceDb.collection("config").get());
+  await assertFails(aliceDb.collection("config").doc("pricing").set({ monthlyUsd: 0 }));
+  await assertFails(aliceDb.collection("releases").doc("android").set({ versionCode: 99 }));
+});
+
+

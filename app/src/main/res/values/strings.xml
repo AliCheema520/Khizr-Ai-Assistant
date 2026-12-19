@@ -126,4 +126,25 @@
     <string name="profile_edit_title">Edit Profile</string>
     <string name="nav_edit_profile">Edit Profile</string>
     <string name="action_sign_out">Sign Out</string>
+
+    <!-- Autonomous Interaction, Screen Understanding, Weather & Subscription -->
+    <string name="nav_weather">Weather Dashboard</string>
+    <string name="nav_subscription">My Subscription</string>
+    <string name="nav_task_manager">Task Manager</string>
+    <string name="notification_reader_service_label">KHIZR Message Reader (Opt-In)</string>
+    <string name="contacts_permission_title">Contacts Access (Optional)</string>
+    <string name="contacts_permission_rationale">Allows KHIZR to find contacts by name when you ask to call someone or open a WhatsApp chat.</string>
+    <string name="notification_access_title">Notification Reader (Opt-In)</string>
+    <string name="notification_access_rationale">Allows KHIZR to read your incoming message notifications aloud when asked, and draft replies with confirmation.</string>
+    <string name="screen_capture_channel_name">KHIZR Screen Understanding</string>
+    <string name="screen_capture_channel_desc">Shown while you are actively sharing your screen with KHIZR for visual help.</string>
+    <string name="screen_capture_active_title">KHIZR Screen Sharing Active</string>
+    <string name="screen_capture_active_body">Tap Stop anytime to end screen understanding immediately.</string>
+    <string name="screen_capture_pause_resume">Pause / Resume</string>
+    <string name="screen_capture_stop">Stop Sharing</string>
+    <string name="continuous_voice_active">Continuous Voice Session Active</string>
+    <string name="continuous_voice_paused">Continuous Voice Paused</string>
+    <string name="nav_live_interaction">Live Interaction</string>
+    <string name="accessibility_service_label">KHIZR Screen Assistant (Opt-In)</string>
+    <string name="accessibility_service_description">Lets KHIZR read visible interface controls and perform user-approved taps, typing, scrolling, or back navigation ONLY while you actively run a Live Interaction session. Never bypasses passwords, OTPs, CAPTCHAs, or user confirmation.</string>
 </resources>

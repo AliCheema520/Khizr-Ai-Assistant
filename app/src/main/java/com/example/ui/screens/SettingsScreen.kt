@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -68,22 +69,7 @@ import com.example.model.VoiceInputEngine
 import com.example.ui.KhizrUiState
 import com.example.ui.components.KhizrGlassCard
 import com.example.ui.components.KhizrTopBar
-import com.example.ui.theme.AlertCoral
-import com.example.ui.theme.AlertCoralContainer
-import com.example.ui.theme.BrightGold
-import com.example.ui.theme.BrushedSilver
-import com.example.ui.theme.CyanBorderSubtle
-import com.example.ui.theme.DeepNavy
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.FrostWhite
-import com.example.ui.theme.GoldBorderBright
-import com.example.ui.theme.IceCyan
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PulseEmerald
-import com.example.ui.theme.SilverChrome
-import com.example.ui.theme.SolarOrange
-import com.example.ui.theme.TacticalNavy
-import com.example.ui.theme.TelemetrySlate
+import com.example.ui.theme.LocalKhizrTheme
 import java.util.Locale
 
 @Composable
@@ -101,10 +87,12 @@ fun SettingsScreen(
     onPreviewVoice: (KhizrVoiceOption) -> Unit = { onTestVoice() },
     onSaveVoicePreference: (KhizrVoiceOption) -> Unit = {},
     onOpenEditProfile: (() -> Unit)? = null,
+    onOpenThemeCustomizer: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBackToVoice)
 
+    val theme = LocalKhizrTheme.current
     val prefs = uiState.preferences
     val savedVoice = uiState.selectedVoiceOption
     var activeGenderTab by remember(savedVoice.gender) { mutableStateOf(savedVoice.gender) }
@@ -123,11 +111,11 @@ fun SettingsScreen(
                 .widthIn(max = 720.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(theme.sectionGap)
         ) {
             KhizrTopBar(
                 title = stringResource(R.string.settings_title),
-                subtitle = "Male & Female genuine voices, speed, pitch, style & languages",
+                subtitle = "Male & Female genuine voices, speed, pitch, themes & languages",
                 onBack = onBackToVoice
             )
 
@@ -135,14 +123,14 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(theme.sectionGap)
             ) {
                 if (onOpenEditProfile != null) {
                     KhizrGlassCard(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
+                                .padding(theme.cardPad),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -150,19 +138,19 @@ fun SettingsScreen(
                                 Text(
                                     text = "Account: ${prefs.userName}",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = FrostWhite
+                                    color = theme.textPrimary
                                 )
                                 Text(
                                     text = "Update full name, display name & profile photo",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = BrushedSilver
+                                    color = theme.textSecondary
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
                             OutlinedButton(
                                 onClick = onOpenEditProfile,
-                                border = BorderStroke(1.dp, GoldBorderBright),
-                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, theme.secondaryAccent.copy(alpha = 0.7f)),
+                                shape = theme.buttonShape,
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("settings_edit_profile_button")
@@ -170,11 +158,73 @@ fun SettingsScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Edit,
                                     contentDescription = null,
-                                    tint = BrightGold,
+                                    tint = theme.secondaryAccent,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("Edit Profile", color = BrightGold)
+                                Text("Edit Profile", color = theme.secondaryAccent)
+                            }
+                        }
+                    }
+                }
+
+                if (onOpenThemeCustomizer != null) {
+                    KhizrGlassCard(
+                        highlighted = true,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(theme.cardPad),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(theme.tileShape)
+                                        .background(theme.primaryAccent.copy(alpha = 0.16f))
+                                        .border(1.dp, theme.primaryAccent.copy(alpha = 0.55f), theme.tileShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Palette,
+                                        contentDescription = null,
+                                        tint = theme.primaryAccent
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "Theme Studio: ${theme.displayName}",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = theme.textPrimary
+                                    )
+                                    Text(
+                                        text = "${theme.tier.badgeLabel} • 3 Free + 6 Premium HUDs, AI Cores & Light Mode",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = theme.textSecondary
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = onOpenThemeCustomizer,
+                                shape = theme.buttonShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = theme.primaryAccent,
+                                    contentColor = theme.onPrimaryAccent
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_open_themes_button")
+                            ) {
+                                Text("Customize")
                             }
                         }
                     }
@@ -184,7 +234,7 @@ fun SettingsScreen(
                 Text(
                     text = stringResource(R.string.settings_section_voice),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = SilverChrome
+                    color = theme.textPrimary
                 )
                 KhizrGlassCard(
                     highlighted = true,
@@ -194,7 +244,7 @@ fun SettingsScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
+                            .padding(theme.cardPad),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         val isVoiceBusy = uiState.isSpeaking || uiState.isPreparingSpeech
@@ -207,26 +257,26 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .clip(CircleShape)
-                                    .background(SolarOrange.copy(alpha = 0.2f))
-                                    .border(1.5.dp, GoldBorderBright, CircleShape),
+                                    .background(theme.secondaryAccent.copy(alpha = 0.2f))
+                                    .border(1.5.dp, theme.secondaryAccent, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.RecordVoiceOver,
                                     contentDescription = null,
-                                    tint = BrightGold
+                                    tint = theme.secondaryAccent
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = savedVoice.labelWithGender,
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = FrostWhite
+                                    color = theme.textPrimary
                                 )
                                 Text(
                                     text = "${savedVoice.subtitle} • Active: ${uiState.activeVoiceName}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = BrushedSilver
+                                    color = theme.textSecondary
                                 )
                             }
                             IconButton(
@@ -234,13 +284,13 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(ElectricCyan)
+                                    .background(theme.primaryAccent)
                                     .testTag("test_voice_button")
                             ) {
                                 if (uiState.isPreparingSpeech) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(18.dp),
-                                        color = ObsidianVoid,
+                                        color = theme.onPrimaryAccent,
                                         strokeWidth = 2.dp
                                     )
                                 } else {
@@ -250,7 +300,7 @@ fun SettingsScreen(
                                             if (isVoiceBusy) R.string.settings_stop_voice
                                             else R.string.settings_test_voice
                                         ),
-                                        tint = ObsidianVoid
+                                        tint = theme.onPrimaryAccent
                                     )
                                 }
                             }
@@ -258,15 +308,15 @@ fun SettingsScreen(
 
                         if (!uiState.errorMessage.isNullOrBlank()) {
                             Surface(
-                                color = AlertCoralContainer.copy(alpha = 0.85f),
-                                border = BorderStroke(1.dp, AlertCoral),
-                                shape = RoundedCornerShape(10.dp),
+                                color = theme.errorContainerColor.copy(alpha = 0.90f),
+                                border = BorderStroke(1.dp, theme.errorColor),
+                                shape = theme.tileShape,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
                                     text = uiState.errorMessage.orEmpty(),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = FrostWhite,
+                                    color = theme.textPrimary,
                                     modifier = Modifier.padding(10.dp)
                                 )
                             }
@@ -280,16 +330,16 @@ fun SettingsScreen(
                             VoiceGender.entries.forEach { gender ->
                                 val selected = gender == activeGenderTab
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selected) BrightGold.copy(alpha = 0.22f) else DeepNavy.copy(alpha = 0.6f),
+                                    shape = theme.tileShape,
+                                    color = if (selected) theme.secondaryAccent.copy(alpha = 0.22f) else theme.surfacePrimary.copy(alpha = 0.65f),
                                     border = BorderStroke(
                                         1.dp,
-                                        if (selected) GoldBorderBright else CyanBorderSubtle
+                                        if (selected) theme.secondaryAccent else theme.borderSubtle
                                     ),
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(theme.tileShape)
                                         .clickable {
                                             activeGenderTab = gender
                                             savedBannerMessage = null
@@ -306,7 +356,7 @@ fun SettingsScreen(
                                         Text(
                                             text = "${gender.displayName} Voices",
                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                            color = if (selected) BrightGold else SilverChrome
+                                            color = if (selected) theme.secondaryAccent else theme.textPrimary
                                         )
                                     }
                                 }
@@ -320,7 +370,7 @@ fun SettingsScreen(
                                 "Genuine Male Neural Voices • Includes Deep Cinematic Algenib & natural executive voices"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = IceCyan
+                            color = theme.primaryAccent
                         )
 
                         val categoryVoices = KhizrVoiceCatalog.voicesFor(activeGenderTab)
@@ -335,15 +385,15 @@ fun SettingsScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 60.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(theme.tileShape)
                                         .background(
-                                            if (isDraftSelected) PulseEmerald.copy(alpha = 0.14f)
-                                            else DeepNavy.copy(alpha = 0.58f)
+                                            if (isDraftSelected) theme.successColor.copy(alpha = 0.14f)
+                                            else theme.surfacePrimary.copy(alpha = 0.60f)
                                         )
                                         .border(
                                             1.dp,
-                                            if (isDraftSelected) PulseEmerald else CyanBorderSubtle,
-                                            RoundedCornerShape(12.dp)
+                                            if (isDraftSelected) theme.successColor else theme.borderSubtle,
+                                            theme.tileShape
                                         )
                                         .clickable {
                                             draftVoice = voice
@@ -357,7 +407,7 @@ fun SettingsScreen(
                                     Icon(
                                         imageVector = if (isDraftSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                                         contentDescription = voice.displayName,
-                                        tint = if (isDraftSelected) PulseEmerald else TelemetrySlate
+                                        tint = if (isDraftSelected) theme.successColor else theme.textMuted
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(
@@ -367,18 +417,18 @@ fun SettingsScreen(
                                             Text(
                                                 text = voice.labelWithGender,
                                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = if (isDraftSelected) FrostWhite else SilverChrome
+                                                color = theme.textPrimary
                                             )
                                             if (isSavedVoice) {
                                                 Surface(
                                                     shape = RoundedCornerShape(6.dp),
-                                                    color = PulseEmerald.copy(alpha = 0.18f),
-                                                    border = BorderStroke(1.dp, PulseEmerald.copy(alpha = 0.6f))
+                                                    color = theme.successColor.copy(alpha = 0.18f),
+                                                    border = BorderStroke(1.dp, theme.successColor.copy(alpha = 0.6f))
                                                 ) {
                                                     Text(
                                                         text = "ACTIVE",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = PulseEmerald,
+                                                        color = theme.successColor,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                     )
                                                 }
@@ -387,20 +437,20 @@ fun SettingsScreen(
                                         Text(
                                             text = voice.subtitle,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = BrushedSilver
+                                            color = theme.textSecondary
                                         )
                                         Text(
                                             text = voice.supportedLanguagesSummary,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = TelemetrySlate
+                                            color = theme.textMuted
                                         )
                                     }
                                     OutlinedButton(
                                         onClick = {
                                             if (isThisPreviewing) onStopVoice() else onPreviewVoice(voice)
                                         },
-                                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.7f)),
-                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, theme.primaryAccent.copy(alpha = 0.7f)),
+                                        shape = theme.buttonShape,
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
                                             .testTag("preview_voice_${voice.id.lowercase()}")
@@ -408,13 +458,13 @@ fun SettingsScreen(
                                         Icon(
                                             imageVector = if (isThisPreviewing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
                                             contentDescription = "Preview ${voice.displayName}",
-                                            tint = ElectricCyan,
+                                            tint = theme.primaryAccent,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(Modifier.width(4.dp))
                                         Text(
                                             text = if (isThisPreviewing) "Stop" else "Preview",
-                                            color = IceCyan
+                                            color = theme.primaryAccent
                                         )
                                     }
                                 }
@@ -427,10 +477,10 @@ fun SettingsScreen(
                                 savedBannerMessage = "${draftVoice.labelWithGender} saved for ${prefs.userName}."
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = BrightGold,
-                                contentColor = ObsidianVoid
+                                containerColor = theme.secondaryAccent,
+                                contentColor = theme.onSecondaryAccent
                             ),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = theme.buttonShape,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
@@ -450,11 +500,11 @@ fun SettingsScreen(
                             Text(
                                 text = savedBannerMessage.orEmpty(),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = PulseEmerald
+                                color = theme.successColor
                             )
                         }
 
-                        HorizontalDivider(color = CyanBorderSubtle)
+                        HorizontalDivider(color = theme.borderSubtle)
 
                         // Voice Speed
                         Column {
@@ -465,12 +515,12 @@ fun SettingsScreen(
                                 Text(
                                     text = stringResource(R.string.settings_voice_rate),
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = FrostWhite
+                                    color = theme.textPrimary
                                 )
                                 Text(
                                     text = String.format(Locale.US, "%.1fx", sliderRate),
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = ElectricCyan
+                                    color = theme.primaryAccent
                                 )
                             }
                             Slider(
@@ -479,9 +529,9 @@ fun SettingsScreen(
                                 onValueChangeFinished = { onVoiceRateChange(sliderRate) },
                                 valueRange = 0.70f..1.30f,
                                 colors = SliderDefaults.colors(
-                                    thumbColor = IceCyan,
-                                    activeTrackColor = ElectricCyan,
-                                    inactiveTrackColor = TacticalNavy
+                                    thumbColor = theme.primaryAccent,
+                                    activeTrackColor = theme.primaryAccent,
+                                    inactiveTrackColor = theme.surfaceContainer
                                 ),
                                 modifier = Modifier.testTag("voice_rate_slider")
                             )
@@ -496,7 +546,7 @@ fun SettingsScreen(
                                 Text(
                                     text = stringResource(R.string.settings_voice_pitch),
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = FrostWhite
+                                    color = theme.textPrimary
                                 )
                                 Text(
                                     text = if (savedVoice.gender == VoiceGender.FEMALE) {
@@ -509,7 +559,7 @@ fun SettingsScreen(
                                         }
                                     },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = BrightGold
+                                    color = theme.secondaryAccent
                                 )
                             }
                             Slider(
@@ -519,9 +569,9 @@ fun SettingsScreen(
                                 valueRange = 0.55f..1.20f,
                                 enabled = savedVoice.gender == VoiceGender.MALE,
                                 colors = SliderDefaults.colors(
-                                    thumbColor = BrightGold,
-                                    activeTrackColor = ElectricCyan,
-                                    inactiveTrackColor = TacticalNavy
+                                    thumbColor = theme.secondaryAccent,
+                                    activeTrackColor = theme.primaryAccent,
+                                    inactiveTrackColor = theme.surfaceContainer
                                 ),
                                 modifier = Modifier.testTag("voice_pitch_slider")
                             )
@@ -536,22 +586,22 @@ fun SettingsScreen(
                                 Text(
                                     text = stringResource(R.string.settings_auto_speak),
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = FrostWhite
+                                    color = theme.textPrimary
                                 )
                                 Text(
                                     text = stringResource(R.string.settings_auto_speak_desc),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = TelemetrySlate
+                                    color = theme.textMuted
                                 )
                             }
                             Switch(
                                 checked = prefs.autoSpeak,
                                 onCheckedChange = onToggleAutoSpeak,
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = ObsidianVoid,
-                                    checkedTrackColor = ElectricCyan,
-                                    uncheckedThumbColor = TelemetrySlate,
-                                    uncheckedTrackColor = TacticalNavy
+                                    checkedThumbColor = theme.onPrimaryAccent,
+                                    checkedTrackColor = theme.primaryAccent,
+                                    uncheckedThumbColor = theme.textMuted,
+                                    uncheckedTrackColor = theme.surfaceContainer
                                 ),
                                 modifier = Modifier.testTag("auto_speak_switch")
                             )
@@ -559,11 +609,11 @@ fun SettingsScreen(
                     }
                 }
 
-                // Response Style Radio Selection matching Reference Image 1
+                // Response Style Radio Selection
                 Text(
                     text = stringResource(R.string.settings_section_style),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = SilverChrome
+                    color = theme.textPrimary
                 )
                 KhizrGlassCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
@@ -577,15 +627,15 @@ fun SettingsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(theme.tileShape)
                                     .background(
-                                        if (selected) PulseEmerald.copy(alpha = 0.12f)
-                                        else DeepNavy.copy(alpha = 0.55f)
+                                        if (selected) theme.successColor.copy(alpha = 0.14f)
+                                        else theme.surfacePrimary.copy(alpha = 0.58f)
                                     )
                                     .border(
                                         1.dp,
-                                        if (selected) PulseEmerald else CyanBorderSubtle,
-                                        RoundedCornerShape(12.dp)
+                                        if (selected) theme.successColor else theme.borderSubtle,
+                                        theme.tileShape
                                     )
                                     .clickable { onSelectResponseStyle(style) }
                                     .testTag("response_style_${style.code.lowercase()}")
@@ -597,18 +647,18 @@ fun SettingsScreen(
                                     Text(
                                         text = style.displayName,
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = if (selected) FrostWhite else SilverChrome
+                                        color = theme.textPrimary
                                     )
                                     Text(
                                         text = style.subtitle,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = TelemetrySlate
+                                        color = theme.textSecondary
                                     )
                                 }
                                 Icon(
                                     imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                                     contentDescription = style.displayName,
-                                    tint = if (selected) PulseEmerald else TelemetrySlate
+                                    tint = if (selected) theme.successColor else theme.textMuted
                                 )
                             }
                         }
@@ -620,11 +670,11 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.Translate, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Translate, contentDescription = null, tint = theme.primaryAccent, modifier = Modifier.size(18.dp))
                     Text(
                         text = stringResource(R.string.settings_section_language),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = SilverChrome
+                        color = theme.textPrimary
                     )
                 }
                 KhizrGlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -639,15 +689,15 @@ fun SettingsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(theme.tileShape)
                                     .background(
-                                        if (selected) ElectricCyan.copy(alpha = 0.14f)
-                                        else DeepNavy.copy(alpha = 0.55f)
+                                        if (selected) theme.primaryAccent.copy(alpha = 0.14f)
+                                        else theme.surfacePrimary.copy(alpha = 0.58f)
                                     )
                                     .border(
                                         1.dp,
-                                        if (selected) ElectricCyan else CyanBorderSubtle,
-                                        RoundedCornerShape(12.dp)
+                                        if (selected) theme.primaryAccent else theme.borderSubtle,
+                                        theme.tileShape
                                     )
                                     .clickable { onSelectLanguage(mode) }
                                     .testTag("settings_lang_${mode.code.lowercase()}")
@@ -659,16 +709,16 @@ fun SettingsScreen(
                                     Text(
                                         text = mode.displayName,
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = if (selected) IceCyan else FrostWhite
+                                        color = if (selected) theme.primaryAccent else theme.textPrimary
                                     )
                                     Text(
                                         text = "Locale: ${mode.speechLocaleTag}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = TelemetrySlate
+                                        color = theme.textMuted
                                     )
                                 }
                                 if (selected) {
-                                    Icon(Icons.Rounded.CheckCircle, contentDescription = "Selected", tint = ElectricCyan)
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = "Selected", tint = theme.primaryAccent)
                                 }
                             }
                         }
@@ -680,11 +730,11 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = BrightGold, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = theme.secondaryAccent, modifier = Modifier.size(18.dp))
                     Text(
                         text = "Voice Input Engine",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = SilverChrome
+                        color = theme.textPrimary
                     )
                 }
                 KhizrGlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -699,15 +749,15 @@ fun SettingsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(theme.tileShape)
                                     .background(
-                                        if (selected) ElectricCyan.copy(alpha = 0.14f)
-                                        else DeepNavy.copy(alpha = 0.55f)
+                                        if (selected) theme.primaryAccent.copy(alpha = 0.14f)
+                                        else theme.surfacePrimary.copy(alpha = 0.58f)
                                     )
                                     .border(
                                         1.dp,
-                                        if (selected) ElectricCyan else CyanBorderSubtle,
-                                        RoundedCornerShape(12.dp)
+                                        if (selected) theme.primaryAccent else theme.borderSubtle,
+                                        theme.tileShape
                                     )
                                     .clickable { onSelectVoiceEngine(engine) }
                                     .testTag("settings_engine_${engine.code.lowercase()}")
@@ -719,17 +769,17 @@ fun SettingsScreen(
                                     Text(
                                         text = engine.displayName,
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = if (selected) IceCyan else FrostWhite
+                                        color = if (selected) theme.primaryAccent else theme.textPrimary
                                     )
                                     Text(
                                         text = engine.subtitle,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = TelemetrySlate
+                                        color = theme.textMuted
                                     )
                                 }
                                 if (selected) {
                                     Spacer(Modifier.width(8.dp))
-                                    Icon(Icons.Rounded.CheckCircle, contentDescription = "Selected", tint = ElectricCyan)
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = "Selected", tint = theme.primaryAccent)
                                 }
                             }
                         }

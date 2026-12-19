@@ -41,15 +41,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.components.KhizrGlassCard
 import com.example.ui.components.KhizrTopBar
-import com.example.ui.theme.BrightGold
-import com.example.ui.theme.BrushedSilver
-import com.example.ui.theme.DeepNavy
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.FrostWhite
-import com.example.ui.theme.GoldBorderBright
-import com.example.ui.theme.MetallicGold
-import com.example.ui.theme.PulseEmerald
-import com.example.ui.theme.SilverChrome
+import com.example.ui.theme.LocalKhizrTheme
 
 private val aboutHighlights = listOf(
     "Personal Multi-User Google Profiles",
@@ -66,6 +58,7 @@ fun AboutScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+    val theme = LocalKhizrTheme.current
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -118,8 +111,8 @@ fun AboutScreen(
                                 .background(
                                     Brush.verticalGradient(
                                         colors = listOf(
-                                            DeepNavy.copy(alpha = 0.25f),
-                                            DeepNavy.copy(alpha = 0.55f)
+                                            theme.surfacePrimary.copy(alpha = 0.25f),
+                                            theme.voidBackground.copy(alpha = 0.55f)
                                         )
                                     )
                                 )
@@ -131,7 +124,7 @@ fun AboutScreen(
                             modifier = Modifier
                                 .size(154.dp)
                                 .clip(CircleShape)
-                                .border(2.dp, GoldBorderBright, CircleShape)
+                                .border(2.dp, theme.borderBright, CircleShape)
                         )
                     }
                 }
@@ -140,18 +133,18 @@ fun AboutScreen(
                     Text(
                         text = stringResource(R.string.brand_title),
                         style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
-                        color = SilverChrome
+                        color = theme.textPrimary
                     )
                     Text(
                         text = stringResource(R.string.brand_subtitle),
                         style = MaterialTheme.typography.titleSmall,
-                        color = MetallicGold
+                        color = theme.secondaryAccent
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = stringResource(R.string.brand_motto),
                         style = MaterialTheme.typography.labelMedium,
-                        color = BrushedSilver,
+                        color = theme.textSecondary,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -172,13 +165,13 @@ fun AboutScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.CheckCircle,
                                     contentDescription = null,
-                                    tint = PulseEmerald,
+                                    tint = theme.successColor,
                                     modifier = Modifier.size(22.dp)
                                 )
                                 Text(
                                     text = item,
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = FrostWhite
+                                    color = theme.textPrimary
                                 )
                             }
                         }
@@ -188,10 +181,10 @@ fun AboutScreen(
                 // Powered by Gemini Badge matching Reference Image 1
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = DeepNavy.copy(alpha = 0.92f),
+                    color = theme.surfaceElevated.copy(alpha = 0.94f),
                     border = BorderStroke(
                         1.5.dp,
-                        Brush.horizontalGradient(colors = listOf(BrightGold, ElectricCyan))
+                        Brush.horizontalGradient(colors = listOf(theme.secondaryAccent, theme.primaryAccent))
                     )
                 ) {
                     Row(
@@ -202,13 +195,13 @@ fun AboutScreen(
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            tint = ElectricCyan,
+                            tint = theme.primaryAccent,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
                             text = "Powered by Gemini",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = FrostWhite
+                            color = theme.textPrimary
                         )
                     }
                 }

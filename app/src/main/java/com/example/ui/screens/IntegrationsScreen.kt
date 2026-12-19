@@ -56,16 +56,7 @@ import com.example.model.KhizrDefaults
 import com.example.model.SystemModuleInfo
 import com.example.ui.components.KhizrGlassCard
 import com.example.ui.components.KhizrTopBar
-import com.example.ui.theme.AmberTelemetry
-import com.example.ui.theme.BrightGold
-import com.example.ui.theme.CyanBorderSubtle
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.FrostWhite
-import com.example.ui.theme.MetallicGold
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PulseEmerald
-import com.example.ui.theme.TacticalNavy
-import com.example.ui.theme.TelemetrySlate
+import com.example.ui.theme.LocalKhizrTheme
 import com.google.firebase.FirebaseApp
 
 @Composable
@@ -74,6 +65,7 @@ fun IntegrationsScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+    val theme = LocalKhizrTheme.current
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var debugToken by remember { mutableStateOf<String?>(null) }
@@ -127,41 +119,41 @@ fun IntegrationsScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Security,
                                 contentDescription = null,
-                                tint = BrightGold,
+                                tint = theme.secondaryAccent,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
                                 text = "Phone Debug App Check Token",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = FrostWhite
+                                color = theme.textPrimary
                             )
                         }
 
                         Text(
                             text = "If you installed this Debug APK directly on your phone and see \"Firebase App Check token is invalid\", copy this device's debug token and register it once in Firebase Console -> App Check -> Apps -> ${context.packageName} -> Manage debug tokens.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TelemetrySlate
+                            color = theme.textSecondary
                         )
 
                         if (projectId.isNotBlank()) {
                             Text(
                                 text = "Firebase Project: $projectId",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = ElectricCyan
+                                color = theme.primaryAccent
                             )
                         }
 
                         Surface(
-                            color = TacticalNavy.copy(alpha = 0.9f),
-                            border = BorderStroke(1.dp, CyanBorderSubtle),
-                            shape = RoundedCornerShape(10.dp),
+                            color = theme.surfaceContainer.copy(alpha = 0.9f),
+                            border = BorderStroke(1.dp, theme.borderSubtle),
+                            shape = theme.tileShape,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             SelectionContainer {
                                 Text(
                                     text = debugToken ?: "Generating device debug token…",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = BrightGold,
+                                    color = theme.secondaryAccent,
                                     modifier = Modifier.padding(12.dp)
                                 )
                             }
@@ -184,9 +176,10 @@ fun IntegrationsScreen(
                                     }
                                 },
                                 enabled = !debugToken.isNullOrBlank(),
+                                shape = theme.buttonShape,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = ElectricCyan,
-                                    contentColor = ObsidianVoid
+                                    containerColor = theme.primaryAccent,
+                                    contentColor = theme.onPrimaryAccent
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -211,7 +204,8 @@ fun IntegrationsScreen(
                                             )
                                         }
                                     },
-                                    border = BorderStroke(1.dp, MetallicGold.copy(alpha = 0.7f)),
+                                    shape = theme.buttonShape,
+                                    border = BorderStroke(1.dp, theme.secondaryAccent.copy(alpha = 0.7f)),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("open_firebase_appcheck_console")
@@ -219,13 +213,13 @@ fun IntegrationsScreen(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                         contentDescription = null,
-                                        tint = BrightGold,
+                                        tint = theme.secondaryAccent,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = "Console",
-                                        color = BrightGold,
+                                        color = theme.secondaryAccent,
                                         style = MaterialTheme.typography.labelLarge
                                     )
                                 }
@@ -257,7 +251,7 @@ fun IntegrationsScreen(
                     KhizrDefaults.systemModules.forEachIndexed { index, module ->
                         SystemModuleRow(module = module)
                         if (index < KhizrDefaults.systemModules.lastIndex) {
-                            HorizontalDivider(color = CyanBorderSubtle.copy(alpha = 0.5f))
+                            HorizontalDivider(color = theme.borderSubtle.copy(alpha = 0.5f))
                         }
                     }
                 }
@@ -271,6 +265,7 @@ private fun PipelineLatencyTelemetryCard(
     snapshot: KhizrLatencySnapshot,
     modifier: Modifier = Modifier
 ) {
+    val theme = LocalKhizrTheme.current
     val rows = listOf(
         "Wake-word detection" to snapshot.wakeWordDetectionMs,
         "Microphone initialization" to snapshot.micInitMs,
@@ -295,13 +290,13 @@ private fun PipelineLatencyTelemetryCard(
                 Icon(
                     imageVector = Icons.Rounded.Speed,
                     contentDescription = null,
-                    tint = ElectricCyan,
+                    tint = theme.primaryAccent,
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
                     text = "Pipeline Latency Telemetry (Live)",
                     style = MaterialTheme.typography.titleMedium,
-                    color = FrostWhite
+                    color = theme.textPrimary
                 )
             }
             rows.forEachIndexed { idx, (label, ms) ->
@@ -313,16 +308,16 @@ private fun PipelineLatencyTelemetryCard(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.bodySmall,
-                        color = TelemetrySlate
+                        color = theme.textMuted
                     )
                     Text(
                         text = if (ms == null) "—" else "${ms} ms",
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (ms == null) TelemetrySlate else PulseEmerald
+                        color = if (ms == null) theme.textMuted else theme.successColor
                     )
                 }
                 if (idx < rows.lastIndex) {
-                    HorizontalDivider(color = CyanBorderSubtle.copy(alpha = 0.35f))
+                    HorizontalDivider(color = theme.borderSubtle.copy(alpha = 0.35f))
                 }
             }
         }
@@ -331,10 +326,11 @@ private fun PipelineLatencyTelemetryCard(
 
 @Composable
 private fun SystemModuleRow(module: SystemModuleInfo) {
+    val theme = LocalKhizrTheme.current
     val badgeColor = when (module.state) {
-        IntegrationState.ACTIVE -> PulseEmerald
-        IntegrationState.ON_DEVICE -> ElectricCyan
-        IntegrationState.READY_FOR_API -> AmberTelemetry
+        IntegrationState.ACTIVE -> theme.successColor
+        IntegrationState.ON_DEVICE -> theme.primaryAccent
+        IntegrationState.READY_FOR_API -> theme.warningColor
     }
 
     Row(
@@ -349,12 +345,12 @@ private fun SystemModuleRow(module: SystemModuleInfo) {
             Text(
                 text = module.title,
                 style = MaterialTheme.typography.titleMedium,
-                color = FrostWhite
+                color = theme.textPrimary
             )
             Text(
                 text = module.subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = TelemetrySlate
+                color = theme.textMuted
             )
         }
         Spacer(modifier = Modifier.width(10.dp))

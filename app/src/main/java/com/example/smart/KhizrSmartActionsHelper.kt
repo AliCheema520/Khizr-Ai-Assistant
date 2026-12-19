@@ -171,6 +171,42 @@ object KhizrSmartActionsHelper {
         return runCatching { context.startActivity(chooser) }
     }
 
+    fun openWhatsAppChatForContact(
+        context: Context,
+        phoneNumber: String,
+        initialMessage: String = ""
+    ): Result<Unit> {
+        val waDigits = KhizrContactResolver.normalizePhoneForWhatsApp(phoneNumber)
+        if (waDigits.length < 5) {
+            return Result.failure(IllegalArgumentException("Contact does not have a valid phone number for WhatsApp."))
+        }
+        val cleanMsg = initialMessage.trim()
+        val encodedMsg = if (cleanMsg.isNotEmpty()) URLEncoder.encode(cleanMsg, "UTF-8") else ""
+        val uriString = buildString {
+            append("https://api.whatsapp.com/send?phone=").append(waDigits)
+            if (encodedMsg.isNotEmpty()) {
+                append("&text=").append(encodedMsg)
+            }
+        }
+        val uri = Uri.parse(uriString)
+        for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+            val pkgIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                setPackage(pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (pkgIntent.resolveActivity(context.packageManager) != null) {
+                return runCatching { context.startActivity(pkgIntent) }
+            }
+        }
+        val fallbackIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (fallbackIntent.resolveActivity(context.packageManager) != null) {
+            return runCatching { context.startActivity(fallbackIntent) }
+        }
+        return Result.failure(IllegalStateException("WhatsApp is not installed on this device."))
+    }
+
     fun openDialerDraft(context: Context, phoneNumber: String): Result<Unit> {
         val sanitized = phoneNumber.trim().filter { it.isDigit() || it in setOf('+', '*', '#', '-', ' ') }.trim()
         if (sanitized.isBlank()) {

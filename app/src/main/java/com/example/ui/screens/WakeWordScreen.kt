@@ -60,19 +60,7 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.KhizrUiState
 import com.example.ui.components.KhizrGlassCard
 import com.example.ui.components.KhizrTopBar
-import com.example.ui.theme.AlertCoral
-import com.example.ui.theme.AmberTelemetry
-import com.example.ui.theme.BrightGold
-import com.example.ui.theme.BrushedSilver
-import com.example.ui.theme.CyanBorderSubtle
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.FrostWhite
-import com.example.ui.theme.IceCyan
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PulseEmerald
-import com.example.ui.theme.SilverChrome
-import com.example.ui.theme.TacticalNavy
-import com.example.ui.theme.TelemetrySlate
+import com.example.ui.theme.LocalKhizrTheme
 import com.example.voice.AlwaysActivePhase
 import com.example.voice.KhizrAlwaysActivePolicy
 import java.util.Locale
@@ -98,6 +86,7 @@ fun WakeWordScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    val theme = LocalKhizrTheme.current
     val isActiveOrPaused = uiState.isWakeServiceRunning || uiState.preferences.alwaysActiveEnabled
     val isPaused = uiState.isAlwaysActivePaused
 
@@ -147,9 +136,9 @@ fun WakeWordScreen(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 val accentColor = when {
-                                    isPaused -> AmberTelemetry
-                                    uiState.isWakeServiceRunning -> PulseEmerald
-                                    else -> BrightGold
+                                    isPaused -> theme.warningColor
+                                    uiState.isWakeServiceRunning -> theme.successColor
+                                    else -> theme.secondaryAccent
                                 }
                                 Box(
                                     modifier = Modifier
@@ -168,7 +157,7 @@ fun WakeWordScreen(
                                     Text(
                                         text = "Always Active Assistant",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = FrostWhite
+                                        color = theme.textPrimary
                                     )
                                     Text(
                                         text = when {
@@ -178,9 +167,9 @@ fun WakeWordScreen(
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = when {
-                                            isPaused -> AmberTelemetry
-                                            uiState.isWakeServiceRunning -> PulseEmerald
-                                            else -> BrushedSilver
+                                            isPaused -> theme.warningColor
+                                            uiState.isWakeServiceRunning -> theme.successColor
+                                            else -> theme.textSecondary
                                         }
                                     )
                                 }
@@ -190,10 +179,10 @@ fun WakeWordScreen(
                                 checked = isActiveOrPaused,
                                 onCheckedChange = onToggleAlwaysActive,
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = ObsidianVoid,
-                                    checkedTrackColor = PulseEmerald,
-                                    uncheckedThumbColor = TelemetrySlate,
-                                    uncheckedTrackColor = TacticalNavy
+                                    checkedThumbColor = theme.onPrimaryAccent,
+                                    checkedTrackColor = theme.successColor,
+                                    uncheckedThumbColor = theme.textMuted,
+                                    uncheckedTrackColor = theme.surfaceContainer
                                 ),
                                 modifier = Modifier.testTag("wake_word_master_switch")
                             )
@@ -207,12 +196,12 @@ fun WakeWordScreen(
                             StatusPill(
                                 icon = if (uiState.isOnline) Icons.Rounded.Wifi else Icons.Rounded.WifiOff,
                                 label = "Network: ${uiState.networkLabel}",
-                                tint = if (uiState.isOnline) PulseEmerald else AlertCoral
+                                tint = if (uiState.isOnline) theme.successColor else theme.errorColor
                             )
                             StatusPill(
                                 icon = if (uiState.isGeminiConnected) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
                                 label = if (uiState.isGeminiConnected) "Gemini: Connected" else "Gemini: Standby",
-                                tint = if (uiState.isGeminiConnected) ElectricCyan else AmberTelemetry
+                                tint = if (uiState.isGeminiConnected) theme.primaryAccent else theme.warningColor
                             )
                             StatusPill(
                                 icon = Icons.Rounded.Mic,
@@ -223,17 +212,18 @@ fun WakeWordScreen(
                                     uiState.alwaysActivePhase == AlwaysActivePhase.CAPTURING_COMMAND -> "Mic: Capturing"
                                     else -> "Mic: Ready"
                                 },
-                                tint = if (uiState.hasMicPermission && !isPaused) IceCyan else AmberTelemetry
+                                tint = if (uiState.hasMicPermission && !isPaused) theme.primaryAccent else theme.warningColor
                             )
                         }
 
+                        val statusTint = if (uiState.isWakeServiceRunning && !isPaused) theme.successColor else theme.primaryAccent
                         Surface(
-                            color = (if (uiState.isWakeServiceRunning && !isPaused) PulseEmerald else ElectricCyan).copy(alpha = 0.10f),
+                            color = statusTint.copy(alpha = 0.10f),
                             border = BorderStroke(
                                 1.dp,
-                                (if (uiState.isWakeServiceRunning && !isPaused) PulseEmerald else CyanBorderSubtle).copy(alpha = 0.45f)
+                                (if (uiState.isWakeServiceRunning && !isPaused) theme.successColor else theme.borderSubtle).copy(alpha = 0.45f)
                             ),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = theme.tileShape,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -243,13 +233,13 @@ fun WakeWordScreen(
                                 Text(
                                     text = "Live Status: ${uiState.wakeStatusNote}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = SilverChrome
+                                    color = theme.textPrimary
                                 )
                                 if (uiState.wakeLastHeard.isNotBlank()) {
                                     Text(
                                         text = "Last wake transcript: \"${uiState.wakeLastHeard}\"",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = ElectricCyan
+                                        color = theme.primaryAccent
                                     )
                                 }
                             }
@@ -261,7 +251,8 @@ fun WakeWordScreen(
                                 !uiState.isWakeServiceRunning -> {
                                     Button(
                                         onClick = { onToggleAlwaysActive(true) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = PulseEmerald, contentColor = ObsidianVoid),
+                                        shape = theme.buttonShape,
+                                        colors = ButtonDefaults.buttonColors(containerColor = theme.successColor, contentColor = theme.onPrimaryAccent),
                                         modifier = Modifier
                                             .weight(1f)
                                             .testTag("wake_start_button")
@@ -274,7 +265,8 @@ fun WakeWordScreen(
                                 isPaused -> {
                                     Button(
                                         onClick = onResumeAlwaysActive,
-                                        colors = ButtonDefaults.buttonColors(containerColor = PulseEmerald, contentColor = ObsidianVoid),
+                                        shape = theme.buttonShape,
+                                        colors = ButtonDefaults.buttonColors(containerColor = theme.successColor, contentColor = theme.onPrimaryAccent),
                                         modifier = Modifier
                                             .weight(1f)
                                             .testTag("wake_resume_button")
@@ -287,14 +279,15 @@ fun WakeWordScreen(
                                 else -> {
                                     OutlinedButton(
                                         onClick = onPauseAlwaysActive,
-                                        border = BorderStroke(1.dp, AmberTelemetry.copy(alpha = 0.7f)),
+                                        shape = theme.buttonShape,
+                                        border = BorderStroke(1.dp, theme.warningColor.copy(alpha = 0.7f)),
                                         modifier = Modifier
                                             .weight(1f)
                                             .testTag("wake_pause_button")
                                     ) {
-                                        Icon(Icons.Rounded.Pause, contentDescription = null, tint = AmberTelemetry, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Rounded.Pause, contentDescription = null, tint = theme.warningColor, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Pause Mic", color = AmberTelemetry)
+                                        Text("Pause Mic", color = theme.warningColor)
                                     }
                                 }
                             }
@@ -302,14 +295,15 @@ fun WakeWordScreen(
                             OutlinedButton(
                                 onClick = onStopAlwaysActive,
                                 enabled = isActiveOrPaused,
-                                border = BorderStroke(1.dp, AlertCoral.copy(alpha = 0.6f)),
+                                shape = theme.buttonShape,
+                                border = BorderStroke(1.dp, theme.errorColor.copy(alpha = 0.6f)),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("wake_stop_button")
                             ) {
-                                Icon(Icons.Rounded.Stop, contentDescription = null, tint = AlertCoral, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Stop, contentDescription = null, tint = theme.errorColor, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Stop Service", color = AlertCoral)
+                                Text("Stop Service", color = theme.errorColor)
                             }
                         }
                     }
@@ -333,17 +327,17 @@ fun WakeWordScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = BrightGold)
+                                Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = theme.secondaryAccent)
                                 Column {
                                     Text(
                                         text = "Voice Greeting on Ready / Unlock",
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = FrostWhite
+                                        color = theme.textPrimary
                                     )
                                     Text(
                                         text = "\"${KhizrAlwaysActivePolicy.VOICE_GREETING_MESSAGE}\"",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = BrushedSilver
+                                        color = theme.textSecondary
                                     )
                                 }
                             }
@@ -352,10 +346,10 @@ fun WakeWordScreen(
                                 checked = uiState.preferences.alwaysActiveGreetingEnabled,
                                 onCheckedChange = onToggleGreeting,
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = ObsidianVoid,
-                                    checkedTrackColor = BrightGold,
-                                    uncheckedThumbColor = TelemetrySlate,
-                                    uncheckedTrackColor = TacticalNavy
+                                    checkedThumbColor = theme.onSecondaryAccent,
+                                    checkedTrackColor = theme.secondaryAccent,
+                                    uncheckedThumbColor = theme.textMuted,
+                                    uncheckedTrackColor = theme.surfaceContainer
                                 ),
                                 modifier = Modifier.testTag("always_active_greeting_switch")
                             )
@@ -363,10 +357,10 @@ fun WakeWordScreen(
                         Text(
                             text = "Speaks once when Always Active connects online after activation, device unlock, or reconnect (90s cooldown).",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TelemetrySlate
+                            color = theme.textMuted
                         )
 
-                        HorizontalDivider(color = CyanBorderSubtle.copy(alpha = 0.25f))
+                        HorizontalDivider(color = theme.borderSubtle.copy(alpha = 0.25f))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -378,12 +372,12 @@ fun WakeWordScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Rounded.Bedtime, contentDescription = null, tint = IceCyan)
+                                Icon(Icons.Rounded.Bedtime, contentDescription = null, tint = theme.primaryAccent)
                                 Column {
                                     Text(
                                         text = "Greeting Quiet Hours",
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = FrostWhite
+                                        color = theme.textPrimary
                                     )
                                     val windowLabel = KhizrAlwaysActivePolicy.formatHourWindow(
                                         uiState.preferences.quietHoursStartHour,
@@ -396,7 +390,7 @@ fun WakeWordScreen(
                                             "Off • Unlock greeting allowed anytime ($windowLabel)"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = BrushedSilver
+                                        color = theme.textSecondary
                                     )
                                 }
                             }
@@ -405,10 +399,10 @@ fun WakeWordScreen(
                                 checked = uiState.preferences.quietHoursEnabled,
                                 onCheckedChange = onToggleQuietHours,
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = ObsidianVoid,
-                                    checkedTrackColor = ElectricCyan,
-                                    uncheckedThumbColor = TelemetrySlate,
-                                    uncheckedTrackColor = TacticalNavy
+                                    checkedThumbColor = theme.onPrimaryAccent,
+                                    checkedTrackColor = theme.primaryAccent,
+                                    uncheckedThumbColor = theme.textMuted,
+                                    uncheckedTrackColor = theme.surfaceContainer
                                 ),
                                 modifier = Modifier.testTag("quiet_hours_switch")
                             )
@@ -451,23 +445,24 @@ fun WakeWordScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Rounded.Mic, contentDescription = null, tint = ElectricCyan)
+                            Icon(Icons.Rounded.Mic, contentDescription = null, tint = theme.primaryAccent)
                             Text(
                                 text = "Manual Microphone Mode (Zero Background Drain)",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = FrostWhite
+                                color = theme.textPrimary
                             )
                         }
                         Text(
                             text = "You can always pause Always Active or tap the glowing KHIZR mic core manually whenever you want to speak.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TelemetrySlate
+                            color = theme.textMuted
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (!uiState.hasMicPermission) {
                                 Button(
                                     onClick = onRequestMicPermission,
-                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid),
+                                    shape = theme.buttonShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent, contentColor = theme.onPrimaryAccent),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("wake_allow_mic_button")
@@ -477,12 +472,13 @@ fun WakeWordScreen(
                             } else {
                                 OutlinedButton(
                                     onClick = onTestManualListening,
-                                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.6f)),
+                                    shape = theme.buttonShape,
+                                    border = BorderStroke(1.dp, theme.primaryAccent.copy(alpha = 0.6f)),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("wake_manual_speak_button")
                                 ) {
-                                    Text("Speak Manually Now", color = IceCyan)
+                                    Text("Speak Manually Now", color = theme.primaryAccent)
                                 }
                             }
                         }
@@ -501,34 +497,34 @@ fun WakeWordScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = PulseEmerald, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = theme.successColor, modifier = Modifier.size(20.dp))
                             Text(
                                 text = "Privacy & Explicit Activation Lock",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = FrostWhite
+                                color = theme.textPrimary
                             )
                         }
                         Text(
                             text = "KHIZR never records or sends conversations to Gemini until you explicitly say \"Hey KHIZR\" or tap a mic button. Tapping Pause immediately releases the microphone hardware.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = BrushedSilver
+                            color = theme.textSecondary
                         )
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = BrightGold, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = theme.secondaryAccent, modifier = Modifier.size(20.dp))
                             Text(
                                 text = "Boot & Android 14/15/16 Security Rules",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = FrostWhite
+                                color = theme.textPrimary
                             )
                         }
                         Text(
                             text = "Android 14+ prohibits apps from auto-starting a background microphone service directly on reboot without user interaction. After phone reboot, KHIZR posts a one-tap \"Resume KHIZR\" standby notification (and auto-resumes as soon as you open KHIZR after unlock).",
                             style = MaterialTheme.typography.bodySmall,
-                            color = BrushedSilver
+                            color = theme.textSecondary
                         )
 
                         val batteryState = uiState.batteryOemReadiness
@@ -536,11 +532,11 @@ fun WakeWordScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Rounded.BatteryAlert, contentDescription = null, tint = AmberTelemetry, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Rounded.BatteryAlert, contentDescription = null, tint = theme.warningColor, modifier = Modifier.size(20.dp))
                             Text(
                                 text = "Battery & ${batteryState.manufacturerLabel} Background Readiness",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = FrostWhite
+                                color = theme.textPrimary
                             )
                         }
                         Text(
@@ -559,27 +555,29 @@ fun WakeWordScreen(
                                 append(batteryState.oemGuidance)
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (batteryState.isIgnoringBatteryOptimizations) PulseEmerald else TelemetrySlate
+                            color = if (batteryState.isIgnoringBatteryOptimizations) theme.successColor else theme.textMuted
                         )
 
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
                                 onClick = onOpenBatterySettings,
-                                border = BorderStroke(1.dp, AmberTelemetry.copy(alpha = 0.65f)),
+                                shape = theme.buttonShape,
+                                border = BorderStroke(1.dp, theme.warningColor.copy(alpha = 0.65f)),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("wake_battery_settings_button")
                             ) {
-                                Text("Battery Optimization", color = AmberTelemetry)
+                                Text("Battery Optimization", color = theme.warningColor)
                             }
                             OutlinedButton(
                                 onClick = onOpenAppSettings,
-                                border = BorderStroke(1.dp, CyanBorderSubtle),
+                                shape = theme.buttonShape,
+                                border = BorderStroke(1.dp, theme.borderSubtle),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("wake_open_settings_button")
                             ) {
-                                Text("App Info", color = SilverChrome)
+                                Text("App Info", color = theme.textPrimary)
                             }
                         }
                     }
@@ -597,10 +595,11 @@ private fun QuietHourStepper(
     onIncrement: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val theme = LocalKhizrTheme.current
     Surface(
-        color = TacticalNavy.copy(alpha = 0.65f),
-        border = BorderStroke(1.dp, CyanBorderSubtle.copy(alpha = 0.45f)),
-        shape = RoundedCornerShape(12.dp),
+        color = theme.surfaceContainer.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, theme.borderSubtle.copy(alpha = 0.45f)),
+        shape = theme.tileShape,
         modifier = modifier
     ) {
         Row(
@@ -610,12 +609,14 @@ private fun QuietHourStepper(
         ) {
             IconButton(
                 onClick = onDecrement,
-                modifier = Modifier.testTag("quiet_${label.lowercase(Locale.ROOT)}_minus")
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("quiet_${label.lowercase(Locale.ROOT)}_minus")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Remove,
                     contentDescription = "Decrease $label hour",
-                    tint = IceCyan,
+                    tint = theme.primaryAccent,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -623,22 +624,24 @@ private fun QuietHourStepper(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = TelemetrySlate
+                    color = theme.textMuted
                 )
                 Text(
                     text = String.format(Locale.US, "%02d:00", hour),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = FrostWhite
+                    color = theme.textPrimary
                 )
             }
             IconButton(
                 onClick = onIncrement,
-                modifier = Modifier.testTag("quiet_${label.lowercase(Locale.ROOT)}_plus")
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("quiet_${label.lowercase(Locale.ROOT)}_plus")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = "Increase $label hour",
-                    tint = IceCyan,
+                    tint = theme.primaryAccent,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -652,6 +655,7 @@ private fun StatusPill(
     label: String,
     tint: Color
 ) {
+    val theme = LocalKhizrTheme.current
     Surface(
         color = tint.copy(alpha = 0.14f),
         border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
@@ -666,7 +670,7 @@ private fun StatusPill(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = FrostWhite
+                color = theme.textPrimary
             )
         }
     }

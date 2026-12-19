@@ -20,7 +20,9 @@ import com.example.data.local.KhizrDatabase
 import com.example.data.local.KhizrHistoryRepository
 import com.example.data.local.KhizrNotesRepository
 import com.example.data.local.KhizrPreferencesRepository
+import com.example.data.remote.KhizrEntitlementRepository
 import com.example.data.remote.KhizrProfileRepository
+import com.example.ui.theme.KhizrEntitlementState
 import com.example.intelligence.KhizrIntelligenceHub
 import com.example.intelligence.SecurityActionOutcome
 import com.example.model.BuilderStudioState
@@ -32,15 +34,24 @@ import com.example.smart.AppMatchResolution
 import com.example.smart.AutomationActionType
 import com.example.smart.AutomationRunSummary
 import com.example.smart.AutomationStep
+import com.example.smart.AutomationStepOutcome
 import com.example.smart.ClarificationResolution
+import com.example.smart.ContactDisambiguationPurpose
+import com.example.smart.ContactResolution
 import com.example.smart.DeviceTelemetryState
 import com.example.smart.InstalledAppInfo
 import com.example.smart.KhizrAppCommandEngine
 import com.example.smart.KhizrAutomationEngine
+import com.example.smart.KhizrContactResolver
 import com.example.smart.KhizrSmartActionsHelper
 import com.example.smart.PendingActionClarification
+import com.example.smart.PendingContactDisambiguation
+import com.example.smart.ResolvedContact
 import com.example.smart.SmartActionCoordinator
 import com.example.smart.SmartActionReportFormatter
+import com.example.smart.VoiceActionHistoryEntry
+import com.example.vision.KhizrScreenCaptureManager
+import com.example.vision.ScreenUnderstandingUiState
 import com.example.voice.AlwaysActiveGreetingPolicy
 import com.example.voice.AlwaysActivePhase
 import com.example.voice.AudioCaptureResult
@@ -49,6 +60,8 @@ import com.example.voice.KhizrAlwaysActivePolicy
 import com.example.voice.KhizrAudioRecorder
 import com.example.voice.KhizrBatteryOemHelper
 import com.example.voice.KhizrBootUnlockReceiver
+import com.example.voice.KhizrNotificationReaderService
+import com.example.voice.KhizrNotificationStore
 import com.example.voice.KhizrSpeechRecognizer
 import com.example.voice.KhizrTtsEngine
 import com.example.voice.KhizrWakeWordService
@@ -56,6 +69,11 @@ import com.example.voice.TrailingCommandCompleteness
 import com.example.voice.UnlockAction
 import com.example.voice.VoiceConfirmationDecision
 import com.example.voice.VoiceConfirmationMatcher
+import com.example.weather.KhizrWeatherRepository
+import com.example.weather.WeatherIntentQuery
+import com.example.weather.WeatherUiState
+import java.text.SimpleDateFormat
+import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -93,13 +111,15 @@ class KhizrAssistantRuntime private constructor(context: Context) {
     val historyRepo = KhizrHistoryRepository(database.khizrDao())
     val notesRepo = KhizrNotesRepository(database.khizrDao())
     val prefsRepo = KhizrPreferencesRepository(appContext)
-    val profileRepo = KhizrProfileRepository(appContext)
+    val profileRepo: KhizrProfileRepository by lazy { KhizrProfileRepository(appContext) }
+    val entitlementRepo: KhizrEntitlementRepository by lazy { KhizrEntitlementRepository(appContext) }
     val aiRepo = KhizrAiRepository()
     val imageRepo = KhizrImageRepository()
     val networkMonitor = KhizrNetworkMonitor(appContext)
     val audioRecorder = KhizrAudioRecorder()
     val speechRecognizer = KhizrSpeechRecognizer(appContext)
     val automationEngine = KhizrAutomationEngine(appContext)
+    val weatherRepo = KhizrWeatherRepository()
     val greetingPolicy = AlwaysActiveGreetingPolicy()
 
     val errorMessage = MutableStateFlow<String?>(null)
@@ -167,7 +187,14 @@ class KhizrAssistantRuntime private constructor(context: Context) {
     val deviceTelemetry = MutableStateFlow(DeviceTelemetryState())
     val activeControlTask = MutableStateFlow<String?>(null)
     val pendingAppDisambiguation = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
+    val pendingContactDisambiguation = MutableStateFlow<PendingContactDisambiguation?>(null)
     val pendingActionClarification = MutableStateFlow<PendingActionClarification?>(null)
+    val continuousVoiceMode = MutableStateFlow(false)
+    val voiceActionHistory = MutableStateFlow<List<VoiceActionHistoryEntry>>(emptyList())
+    val weatherState = MutableStateFlow(WeatherUiState())
+    val screenCaptureState: StateFlow<ScreenUnderstandingUiState> = KhizrScreenCaptureManager.state
+    val needsScreenShareConsentPrompt = MutableStateFlow<String?>(null)
+    val needsContactsPermissionPrompt = MutableStateFlow<String?>(null)
     val isTorchOn = MutableStateFlow(false)
 
     fun dismissPendingActionClarification() {
@@ -207,6 +234,12 @@ class KhizrAssistantRuntime private constructor(context: Context) {
     private val _isProfileLoading = MutableStateFlow(false)
     val isProfileLoading: StateFlow<Boolean> = _isProfileLoading.asStateFlow()
 
+    private val _entitlementState = MutableStateFlow(KhizrEntitlementState())
+    val entitlementState: StateFlow<KhizrEntitlementState> = _entitlementState.asStateFlow()
+
+    private val _activeDeviceCount = MutableStateFlow(1)
+    val activeDeviceCount: StateFlow<Int> = _activeDeviceCount.asStateFlow()
+
     var activeGenerationJob: Job? = null
     var activeTranscriptionJob: Job? = null
     var activeImageJob: Job? = null
@@ -214,6 +247,7 @@ class KhizrAssistantRuntime private constructor(context: Context) {
     var voiceStartJob: Job? = null
     private var confirmationVoiceJob: Job? = null
     private var profileObserverJob: Job? = null
+    private var entitlementObserverJob: Job? = null
 
     var inMemorySessionId: Long? = null
     val inMemoryMessages = mutableListOf<ChatMessageEntity>()
@@ -291,12 +325,36 @@ class KhizrAssistantRuntime private constructor(context: Context) {
         if (_activeUserId.value == uid && profileObserverJob?.isActive == true) return
 
         profileObserverJob?.cancel()
+        entitlementObserverJob?.cancel()
         if (_activeUserId.value != null && _activeUserId.value != uid) {
             resetTransientConversationState()
         }
         _activeUserId.value = uid
         _activeProfile.value = null
         _isProfileLoading.value = true
+        _entitlementState.value = KhizrEntitlementState(isLoading = true)
+
+        entitlementObserverJob = runtimeScope.launch {
+            entitlementRepo.observeEntitlement(uid).collect { entitlement ->
+                _entitlementState.value = entitlement.copy(activeDeviceCount = _activeDeviceCount.value)
+                // Enforce server-side gating on cached local theme if entitlement revoked or expired
+                val currentTheme = preferences.value.themeCustomization
+                if (!entitlement.isThemeUnlocked(currentTheme.themeId)) {
+                    prefsRepo.saveThemeCustomization(
+                        currentTheme.copy(
+                            themeId = com.example.ui.theme.KhizrThemeId.CLASSIC_BLUE,
+                            preferLightSurface = false
+                        )
+                    )
+                }
+            }
+        }
+        runtimeScope.launch {
+            entitlementRepo.syncCurrentDevice(appContext, uid).onSuccess { count ->
+                _activeDeviceCount.value = count
+                _entitlementState.value = _entitlementState.value.copy(activeDeviceCount = count)
+            }
+        }
 
         profileObserverJob = runtimeScope.launch {
             prefsRepo.prepareUserSession(uid)
@@ -311,7 +369,13 @@ class KhizrAssistantRuntime private constructor(context: Context) {
                     _activeProfile.value = remoteProfile
                     _isProfileLoading.value = false
                     if (remoteProfile != null) {
-                        prefsRepo.syncFromCloudProfile(remoteProfile)
+                        val cloudTheme = remoteProfile.resolvedThemeCustomization()
+                        val safeProfile = if (_entitlementState.value.isThemeUnlocked(cloudTheme.themeId)) {
+                            remoteProfile
+                        } else {
+                            remoteProfile.copy(themeConfig = null)
+                        }
+                        prefsRepo.syncFromCloudProfile(safeProfile)
                         ttsEngine.warmUp(remoteProfile.resolvedVoiceOption())
                     }
                 }
@@ -324,14 +388,31 @@ class KhizrAssistantRuntime private constructor(context: Context) {
         }
     }
 
+    suspend fun refreshEntitlement(uid: String): Result<KhizrEntitlementState> {
+        _entitlementState.value = _entitlementState.value.copy(isLoading = true, errorMessage = null)
+        return entitlementRepo.refreshEntitlement(uid)
+            .onSuccess { updated ->
+                _entitlementState.value = updated
+            }
+            .onFailure { err ->
+                _entitlementState.value = _entitlementState.value.copy(
+                    isLoading = false,
+                    errorMessage = err.localizedMessage
+                )
+            }
+    }
+
     suspend fun clearSessionForSignOut() {
         profileObserverJob?.cancel()
         profileObserverJob = null
+        entitlementObserverJob?.cancel()
+        entitlementObserverJob = null
         stopAlwaysActiveCompletely(notifyService = true)
         resetTransientConversationState()
         _activeUserId.value = null
         _activeProfile.value = null
         _isProfileLoading.value = false
+        _entitlementState.value = KhizrEntitlementState()
         prefsRepo.clearSessionOnSignOut()
     }
 
@@ -350,7 +431,11 @@ class KhizrAssistantRuntime private constructor(context: Context) {
         streamingReply.value = ""
         lastUserUtterance.value = ""
         pendingAppDisambiguation.value = emptyList()
+        pendingContactDisambiguation.value = null
         pendingActionClarification.value = null
+        needsScreenShareConsentPrompt.value = null
+        needsContactsPermissionPrompt.value = null
+        continuousVoiceMode.value = false
         pendingAttachment.value = null
         activeControlTask.value = null
         errorMessage.value = null
@@ -554,6 +639,7 @@ class KhizrAssistantRuntime private constructor(context: Context) {
 
     fun stopAlwaysActiveCompletely(notifyService: Boolean = true) {
         pendingAlwaysActiveOptIn = false
+        continuousVoiceMode.value = false
         _isPausedByUser.value = false
         voiceStartJob?.cancel()
         confirmationVoiceJob?.cancel()
@@ -576,6 +662,61 @@ class KhizrAssistantRuntime private constructor(context: Context) {
             KhizrWakeWordService.stop(appContext)
         }
         _alwaysActivePhase.value = AlwaysActivePhase.STOPPED
+    }
+
+    fun startContinuousVoiceMode() {
+        if (!checkMicPermissionSync()) {
+            errorMessage.value = "Microphone permission is required for Continuous Voice Mode."
+            return
+        }
+        continuousVoiceMode.value = true
+        _isPausedByUser.value = false
+        startCompleteCommandListening(fromHandsFreeWake = false)
+    }
+
+    fun pauseContinuousVoiceMode() {
+        _isPausedByUser.value = true
+        voiceStartJob?.cancel()
+        confirmationVoiceJob?.cancel()
+        audioRecorder.cancel()
+        speechRecognizer.cancel()
+        ttsEngine.stop()
+        updateActivePhase(AlwaysActivePhase.PAUSED, "Continuous voice paused.")
+    }
+
+    fun resumeContinuousVoiceMode() {
+        if (!checkMicPermissionSync()) {
+            errorMessage.value = "Microphone permission is required to resume Continuous Voice Mode."
+            return
+        }
+        continuousVoiceMode.value = true
+        _isPausedByUser.value = false
+        startCompleteCommandListening(fromHandsFreeWake = false)
+    }
+
+    fun stopContinuousVoiceMode() {
+        continuousVoiceMode.value = false
+        _isPausedByUser.value = false
+        voiceStartJob?.cancel()
+        confirmationVoiceJob?.cancel()
+        audioRecorder.cancel()
+        speechRecognizer.cancel()
+        ttsEngine.stop()
+        automationEngine.cancelImmediately()
+        resumeWakeServiceIfEnabled()
+    }
+
+    fun recordVoiceHistory(command: String, summary: String, status: String) {
+        val cleanCmd = command.trim()
+        if (cleanCmd.isEmpty()) return
+        val entry = VoiceActionHistoryEntry(
+            id = System.nanoTime(),
+            commandText = cleanCmd.take(120),
+            actionSummary = summary.trim().take(200),
+            status = status,
+            timestampMillis = System.currentTimeMillis()
+        )
+        voiceActionHistory.value = (listOf(entry) + voiceActionHistory.value).take(25)
     }
 
     fun maybeAnnounceGreeting() {
@@ -928,6 +1069,15 @@ class KhizrAssistantRuntime private constructor(context: Context) {
 
                 KhizrLatencyTracker.markEnd(LatencyStage.COMMAND_SUBMISSION)
 
+                val pendingContact = pendingContactDisambiguation.value
+                val selectedContact = if (pendingContact != null) {
+                    KhizrContactResolver.parseDisambiguationReply(prompt, pendingContact.candidates)
+                } else {
+                    null
+                }
+                val isCancelDisambiguation = pendingContact != null &&
+                    prompt.trim().lowercase(Locale.ROOT) in setOf("cancel", "stop", "nahi", "abort", "نہیں", "منسوخ")
+
                 val pendingClarification = pendingActionClarification.value
                 val pendingCandidates = pendingAppDisambiguation.value
                 val clarifiedApp = explicitAppChoice ?: if (pendingCandidates.isNotEmpty()) {
@@ -940,6 +1090,36 @@ class KhizrAssistantRuntime private constructor(context: Context) {
                 }
 
                 val handledLocally = when {
+                    isCancelDisambiguation && pendingContact != null -> {
+                        pendingContactDisambiguation.value = null
+                        commitLocalAssistantTurn(
+                            prompt = prompt,
+                            assistantReply = "Cancelled contact selection for \"${pendingContact.query}\".",
+                            priorHistory = priorHistory,
+                            existingSessionId = existingSessionId,
+                            sessionPersistDeferred = sessionPersistDeferred,
+                            currentPrefs = currentPrefs,
+                            fromVoice = fromVoice
+                        )
+                        true
+                    }
+
+                    selectedContact != null && pendingContact != null -> {
+                        pendingContactDisambiguation.value = null
+                        val resumedSteps = buildDisambiguatedSteps(selectedContact, pendingContact)
+                        executeSmartAutomationPlan(
+                            goal = pendingContact.originalGoal.ifBlank { prompt },
+                            steps = resumedSteps,
+                            priorHistory = priorHistory,
+                            existingSessionId = existingSessionId,
+                            sessionPersistDeferred = sessionPersistDeferred,
+                            currentPrefs = currentPrefs,
+                            fromVoice = fromVoice,
+                            fromHandsFreeWake = fromHandsFreeWake
+                        )
+                        true
+                    }
+
                     clarifiedApp != null -> {
                         pendingActionClarification.value = null
                         executeResolvedAppLaunch(
@@ -1221,6 +1401,13 @@ class KhizrAssistantRuntime private constructor(context: Context) {
                         )
                     }
 
+                    if (fromVoice || continuousVoiceMode.value) {
+                        recordVoiceHistory(
+                            command = prompt,
+                            summary = finalResponse.take(160),
+                            status = "AI Reply"
+                        )
+                    }
                     speakReplyOrStandby(finalResponse, currentPrefs, fromVoice)
                 }
             } catch (e: TimeoutCancellationException) {
@@ -1351,6 +1538,23 @@ class KhizrAssistantRuntime private constructor(context: Context) {
             postCallback.invoke()
             return
         }
+        if (continuousVoiceMode.value && !_isPausedByUser.value && checkMicPermissionSync()) {
+            runtimeScope.launch {
+                delay(380L)
+                if (continuousVoiceMode.value &&
+                    !_isPausedByUser.value &&
+                    !isGenerating.value &&
+                    !isTranscribing.value &&
+                    !audioRecorder.isRecording.value &&
+                    !speechRecognizer.isListening.value &&
+                    !ttsEngine.isSpeaking.value &&
+                    !ttsEngine.isPreparingSpeech.value
+                ) {
+                    startCompleteCommandListening(fromHandsFreeWake = false)
+                }
+            }
+            return
+        }
         resumeWakeServiceIfEnabled()
     }
 
@@ -1477,7 +1681,428 @@ class KhizrAssistantRuntime private constructor(context: Context) {
                 languageTag = currentLang.code
             )
         }
+        if (fromVoice || continuousVoiceMode.value) {
+            recordVoiceHistory(
+                command = prompt,
+                summary = assistantReply,
+                status = if (pendingContactDisambiguation.value != null) "Waiting Selection" else "Completed"
+            )
+        }
         speakReplyOrStandby(assistantReply, currentPrefs, fromVoice)
+    }
+
+    fun selectContactDisambiguation(contact: ResolvedContact) {
+        val pending = pendingContactDisambiguation.value ?: return
+        pendingContactDisambiguation.value = null
+        val steps = buildDisambiguatedSteps(contact, pending)
+        submitResolvedSteps(
+            goal = pending.originalGoal.ifBlank { "${pending.query} (${contact.displayName})" },
+            steps = steps
+        )
+    }
+
+    fun dismissContactDisambiguation() {
+        pendingContactDisambiguation.value = null
+    }
+
+    fun dismissScreenShareConsentPrompt() {
+        needsScreenShareConsentPrompt.value = null
+    }
+
+    fun dismissContactsPermissionPrompt() {
+        needsContactsPermissionPrompt.value = null
+    }
+
+    fun retryAfterContactsPermissionGranted() {
+        val queuedGoal = needsContactsPermissionPrompt.value ?: return
+        needsContactsPermissionPrompt.value = null
+        submitMessageInternal(
+            rawPrompt = queuedGoal,
+            fromVoice = false,
+            fromHandsFreeWake = false,
+            explicitAppChoice = null
+        )
+    }
+
+    fun startScreenCaptureFromConsent(context: Context, resultCode: Int, data: android.content.Intent?) {
+        val queuedQuestion = needsScreenShareConsentPrompt.value
+        needsScreenShareConsentPrompt.value = null
+        KhizrScreenCaptureManager.startWithConsentResult(context, resultCode, data)
+        if (!queuedQuestion.isNullOrBlank()) {
+            runtimeScope.launch {
+                delay(700L)
+                if (KhizrScreenCaptureManager.state.value.isSessionActive) {
+                    submitMessageInternal(
+                        rawPrompt = queuedQuestion,
+                        fromVoice = false,
+                        fromHandsFreeWake = false,
+                        explicitAppChoice = null
+                    )
+                }
+            }
+        }
+    }
+
+    fun stopScreenCapture(context: Context) {
+        KhizrScreenCaptureManager.stopSession(context)
+    }
+
+    fun requestScreenQuestion(question: String) {
+        val clean = question.trim().ifBlank { "Meri screen ko samjho" }
+        if (!KhizrScreenCaptureManager.state.value.isSessionActive) {
+            needsScreenShareConsentPrompt.value = clean
+            return
+        }
+        submitMessageInternal(
+            rawPrompt = clean,
+            fromVoice = false,
+            fromHandsFreeWake = false,
+            explicitAppChoice = null
+        )
+    }
+
+    fun loadWeatherForCity(cityQuery: String) {
+        val clean = cityQuery.trim()
+        if (clean.isEmpty()) return
+        runtimeScope.launch {
+            weatherState.value = weatherState.value.copy(isLoading = true, errorMessage = null)
+            weatherRepo.fetchWeatherForCity(clean).fold(
+                onSuccess = { report ->
+                    val spoken = KhizrWeatherRepository.formatSpokenWeatherBrief(
+                        report = report,
+                        languageMode = preferences.value.languageMode
+                    )
+                    val recents = (listOf(report.location.name) + weatherState.value.recentCities)
+                        .distinctBy { it.lowercase(Locale.ROOT) }
+                        .take(8)
+                    weatherState.value = weatherState.value.copy(
+                        isLoading = false,
+                        report = report,
+                        recentCities = recents,
+                        errorMessage = null,
+                        spokenSummary = spoken
+                    )
+                },
+                onFailure = { err ->
+                    weatherState.value = weatherState.value.copy(
+                        isLoading = false,
+                        errorMessage = err.localizedMessage ?: "Failed to load weather for \"$clean\"."
+                    )
+                }
+            )
+        }
+    }
+
+    fun loadWeatherForMyArea() {
+        runtimeScope.launch {
+            weatherState.value = weatherState.value.copy(isLoading = true, errorMessage = null)
+            weatherRepo.fetchWeatherForCurrentArea(appContext).fold(
+                onSuccess = { report ->
+                    val spoken = KhizrWeatherRepository.formatSpokenWeatherBrief(
+                        report = report,
+                        languageMode = preferences.value.languageMode
+                    )
+                    weatherState.value = weatherState.value.copy(
+                        isLoading = false,
+                        report = report,
+                        errorMessage = null,
+                        spokenSummary = spoken
+                    )
+                },
+                onFailure = { err ->
+                    weatherState.value = weatherState.value.copy(
+                        isLoading = false,
+                        errorMessage = err.localizedMessage ?: "Unable to fetch local area weather."
+                    )
+                }
+            )
+        }
+    }
+
+    fun compareWeatherCities(firstCity: String, secondCity: String) {
+        val c1 = firstCity.trim()
+        val c2 = secondCity.trim()
+        if (c1.isEmpty() || c2.isEmpty()) return
+        runtimeScope.launch {
+            weatherState.value = weatherState.value.copy(isLoading = true, errorMessage = null)
+            val r1 = weatherRepo.fetchWeatherForCity(c1)
+            val r2 = weatherRepo.fetchWeatherForCity(c2)
+            if (r1.isSuccess && r2.isSuccess) {
+                val rep1 = r1.getOrThrow()
+                val rep2 = r2.getOrThrow()
+                val brief = KhizrWeatherRepository.formatComparisonBrief(
+                    first = rep1,
+                    second = rep2,
+                    languageMode = preferences.value.languageMode
+                )
+                weatherState.value = weatherState.value.copy(
+                    isLoading = false,
+                    report = rep1,
+                    comparisonReport = rep2,
+                    errorMessage = null,
+                    spokenSummary = brief
+                )
+            } else {
+                val err = r1.exceptionOrNull() ?: r2.exceptionOrNull()
+                weatherState.value = weatherState.value.copy(
+                    isLoading = false,
+                    errorMessage = err?.localizedMessage ?: "Unable to compare $c1 and $c2 weather."
+                )
+            }
+        }
+    }
+
+    private fun buildDisambiguatedSteps(
+        selected: ResolvedContact,
+        pending: PendingContactDisambiguation
+    ): List<AutomationStep> {
+        val firstStep = when (pending.purpose) {
+            ContactDisambiguationPurpose.OPEN_WHATSAPP_CHAT -> AutomationStep(
+                id = 1,
+                type = AutomationActionType.OPEN_CONTACT_WHATSAPP,
+                description = "Open WhatsApp chat with ${selected.displayName}",
+                argument = "${selected.displayName}|${selected.phoneNumber}"
+            )
+            ContactDisambiguationPurpose.CALL_CONTACT -> AutomationStep(
+                id = 1,
+                type = AutomationActionType.CALL_CONTACT,
+                description = "Call ${selected.displayName} (${selected.phoneNumber}) via Android Dialer",
+                argument = "${selected.displayName}|${selected.phoneNumber}",
+                requiresConfirmation = true
+            )
+            ContactDisambiguationPurpose.PREPARE_WHATSAPP_REPLY -> AutomationStep(
+                id = 1,
+                type = AutomationActionType.PREPARE_CONTACT_REPLY,
+                description = "Prepare WhatsApp reply to ${selected.displayName} (${selected.phoneNumber}): \"${pending.draftMessage}\"",
+                argument = "WA|${selected.displayName}|${selected.phoneNumber}|${pending.draftMessage}",
+                requiresConfirmation = true
+            )
+        }
+        val tail = pending.remainingSteps.mapIndexed { idx, step -> step.copy(id = idx + 2) }
+        return listOf(firstStep) + tail
+    }
+
+    private fun submitResolvedSteps(goal: String, steps: List<AutomationStep>) {
+        val currentPrefs = preferences.value
+        val existingSessionId = activeSessionId.value
+        val activeUid = _activeUserId.value ?: currentPrefs.activeUserId
+        activeGenerationJob?.cancel()
+        activeGenerationJob = runtimeScope.launch {
+            isGenerating.value = true
+            try {
+                val priorHistory = if (existingSessionId == null) {
+                    emptyList()
+                } else {
+                    withContext(Dispatchers.IO) { historyRepo.getMessagesOnce(existingSessionId) }
+                }
+                val sessionPersistDeferred = async(Dispatchers.IO) {
+                    val resolvedId = existingSessionId ?: historyRepo.createSession(
+                        firstUserMessage = goal,
+                        languageMode = currentPrefs.languageMode,
+                        ownerUid = activeUid
+                    )
+                    historyRepo.appendMessage(
+                        sessionId = resolvedId,
+                        role = ChatMessageEntity.ROLE_USER,
+                        content = goal,
+                        languageTag = currentPrefs.languageMode.code
+                    )
+                    resolvedId
+                }
+                executeSmartAutomationPlan(
+                    goal = goal,
+                    steps = steps,
+                    priorHistory = priorHistory,
+                    existingSessionId = existingSessionId,
+                    sessionPersistDeferred = sessionPersistDeferred,
+                    currentPrefs = currentPrefs,
+                    fromVoice = false,
+                    fromHandsFreeWake = false
+                )
+            } finally {
+                activeControlTask.value = null
+                isGenerating.value = false
+            }
+        }
+    }
+
+    private suspend fun executeLiveScreenAnalysis(question: String): AutomationStepOutcome {
+        if (!KhizrScreenCaptureManager.state.value.isSessionActive) {
+            needsScreenShareConsentPrompt.value = question
+            return AutomationStepOutcome(
+                success = false,
+                message = "Screen sharing is not active yet. Approve the screen-sharing consent dialog so KHIZR can view and explain your screen."
+            )
+        }
+        if (!networkMonitor.isOnline.value) {
+            return AutomationStepOutcome(
+                success = false,
+                message = "Internet is offline. Screen visual analysis requires a live Gemini connection."
+            )
+        }
+        activeControlTask.value = "Inspecting current screen via Gemini Vision…"
+        val frameResult = KhizrScreenCaptureManager.captureSingleFrame()
+        val bitmap = frameResult.getOrElse { err ->
+            return AutomationStepOutcome(
+                success = false,
+                message = err.localizedMessage ?: "Could not capture a live frame from your screen."
+            )
+        }
+        return try {
+            val prefs = preferences.value
+            val prompt = KhizrScreenCaptureManager.buildScreenQuestionPrompt(question)
+            val answer = aiRepo.analyzeImageWithGemini(
+                bitmap = bitmap,
+                question = prompt,
+                languageMode = prefs.languageMode,
+                responseStyle = prefs.responseStyle,
+                onPartialUpdate = { partial -> streamingReply.value = partial }
+            )
+            if (answer.isBlank()) {
+                AutomationStepOutcome(false, "Gemini returned an empty screen analysis. Please try again.")
+            } else {
+                AutomationStepOutcome(true, answer)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val msg = e.localizedMessage ?: "Screen analysis failed."
+            KhizrScreenCaptureManager.reportError(msg)
+            AutomationStepOutcome(false, msg)
+        } finally {
+            runCatching { if (!bitmap.isRecycled) bitmap.recycle() }
+        }
+    }
+
+    private suspend fun executeWeatherQueryOutcome(rawQuery: String): AutomationStepOutcome {
+        if (!networkMonitor.isOnline.value) {
+            return AutomationStepOutcome(
+                success = false,
+                message = "Internet is offline. Connect to Wi-Fi or mobile data to fetch live weather forecasts."
+            )
+        }
+        val parsed = KhizrWeatherRepository.parseWeatherCommand(rawQuery)
+        val lang = preferences.value.languageMode
+        activeControlTask.value = "Fetching live Open-Meteo weather…"
+        weatherState.value = weatherState.value.copy(isLoading = true, errorMessage = null)
+
+        val result = when (parsed) {
+            is WeatherIntentQuery.UseCurrentArea -> weatherRepo.fetchWeatherForCurrentArea(appContext)
+            is WeatherIntentQuery.SingleCity -> {
+                val targetCity = parsed.cityQuery?.takeIf { it.isNotBlank() }
+                    ?: weatherState.value.report?.location?.name
+                    ?: "Lahore"
+                weatherRepo.fetchWeatherForCity(targetCity)
+            }
+            is WeatherIntentQuery.CompareCities -> {
+                return executeWeatherCompareOutcome(parsed.firstCity, parsed.secondCity)
+            }
+            null -> weatherRepo.fetchWeatherForCity(rawQuery)
+        }
+
+        return result.fold(
+            onSuccess = { report ->
+                val brief = KhizrWeatherRepository.formatSpokenWeatherBrief(
+                    report = report,
+                    languageMode = lang,
+                    askTomorrow = (parsed as? WeatherIntentQuery.SingleCity)?.askTomorrow == true,
+                    askWeekly = (parsed as? WeatherIntentQuery.SingleCity)?.askWeekly == true ||
+                        (parsed as? WeatherIntentQuery.UseCurrentArea)?.askWeekly == true,
+                    askRain = (parsed as? WeatherIntentQuery.SingleCity)?.askRain == true ||
+                        (parsed as? WeatherIntentQuery.UseCurrentArea)?.askRain == true
+                )
+                val recents = (listOf(report.location.name) + weatherState.value.recentCities)
+                    .distinctBy { it.lowercase(Locale.ROOT) }
+                    .take(8)
+                weatherState.value = weatherState.value.copy(
+                    isLoading = false,
+                    report = report,
+                    recentCities = recents,
+                    errorMessage = null,
+                    spokenSummary = brief
+                )
+                AutomationStepOutcome(true, brief)
+            },
+            onFailure = { err ->
+                val msg = err.localizedMessage ?: "Unable to fetch live weather."
+                weatherState.value = weatherState.value.copy(isLoading = false, errorMessage = msg)
+                AutomationStepOutcome(false, msg)
+            }
+        )
+    }
+
+    private suspend fun executeWeatherCompareOutcome(
+        firstCity: String,
+        secondCity: String
+    ): AutomationStepOutcome {
+        if (!networkMonitor.isOnline.value) {
+            return AutomationStepOutcome(
+                success = false,
+                message = "Internet is offline. Connect to compare live city forecasts."
+            )
+        }
+        activeControlTask.value = "Comparing $firstCity vs $secondCity weather…"
+        weatherState.value = weatherState.value.copy(isLoading = true, errorMessage = null)
+        val r1 = weatherRepo.fetchWeatherForCity(firstCity)
+        val r2 = weatherRepo.fetchWeatherForCity(secondCity)
+        return if (r1.isSuccess && r2.isSuccess) {
+            val rep1 = r1.getOrThrow()
+            val rep2 = r2.getOrThrow()
+            val brief = KhizrWeatherRepository.formatComparisonBrief(
+                first = rep1,
+                second = rep2,
+                languageMode = preferences.value.languageMode
+            )
+            weatherState.value = weatherState.value.copy(
+                isLoading = false,
+                report = rep1,
+                comparisonReport = rep2,
+                errorMessage = null,
+                spokenSummary = brief
+            )
+            AutomationStepOutcome(true, brief)
+        } else {
+            val msg = (r1.exceptionOrNull() ?: r2.exceptionOrNull())?.localizedMessage
+                ?: "Unable to compare $firstCity and $secondCity weather."
+            weatherState.value = weatherState.value.copy(isLoading = false, errorMessage = msg)
+            AutomationStepOutcome(false, msg)
+        }
+    }
+
+    private fun readLatestNotificationOutcome(filter: String): AutomationStepOutcome {
+        if (!KhizrNotificationReaderService.isListenerEnabled(appContext)) {
+            return AutomationStepOutcome(
+                success = false,
+                message = "Notification Reader access is off. Enable 'KHIZR Notification Reader' in Android Notification Access (Privacy & Security) to let KHIZR read incoming messages."
+            )
+        }
+        val latest = KhizrNotificationStore.findLatestMessage(senderFilter = filter.takeIf { it.isNotBlank() })
+            ?: return AutomationStepOutcome(
+                success = true,
+                message = if (filter.isNotBlank()) {
+                    "No recent messages from \"$filter\" were received while Notification Reader was active."
+                } else {
+                    "No recent message notifications were received while Notification Reader was active."
+                }
+            )
+        val timeLabel = runCatching {
+            SimpleDateFormat("h:mm a", Locale.US).format(Date(latest.timestampMillis))
+        }.getOrDefault("")
+        val lang = preferences.value.languageMode
+        val msg = if (latest.isHiddenOrSummaryOnly) {
+            when (lang) {
+                LanguageMode.URDU -> "${latest.appLabel} پر ${latest.senderTitle} کا نوٹیفکیشن ($timeLabel) چھپا ہوا ہے: \"${latest.messageBody}\""
+                LanguageMode.ROMAN_URDU -> "${latest.appLabel} par ${latest.senderTitle} ka notification ($timeLabel) summary/hidden hai: \"${latest.messageBody}\"."
+                else -> "Latest ${latest.appLabel} notification from ${latest.senderTitle} ($timeLabel) hides its body: \"${latest.messageBody}\"."
+            }
+        } else {
+            when (lang) {
+                LanguageMode.URDU -> "${latest.appLabel} پر ${latest.senderTitle} کا تازہ پیغام ($timeLabel): \"${latest.messageBody}\""
+                LanguageMode.ROMAN_URDU -> "${latest.appLabel} par ${latest.senderTitle} ka latest message ($timeLabel): \"${latest.messageBody}\""
+                else -> "Latest ${latest.appLabel} message from ${latest.senderTitle} ($timeLabel): \"${latest.messageBody}\""
+            }
+        }
+        return AutomationStepOutcome(true, msg)
     }
 
     private suspend fun executeSmartAutomationPlan(
@@ -1491,7 +2116,7 @@ class KhizrAssistantRuntime private constructor(context: Context) {
         fromHandsFreeWake: Boolean
     ) {
         val appsNow = ensureInstalledAppsLoaded()
-        val observerJob = if (fromVoice || fromHandsFreeWake) {
+        val observerJob = if (fromVoice || fromHandsFreeWake || continuousVoiceMode.value) {
             launchVoiceConfirmationWatcher(currentPrefs)
         } else {
             null
@@ -1502,7 +2127,29 @@ class KhizrAssistantRuntime private constructor(context: Context) {
                 steps = steps,
                 installedApps = appsNow,
                 ownerUid = _activeUserId.value ?: currentPrefs.activeUserId,
-                onTorchStateChanged = { isTorchOn.value = it }
+                onTorchStateChanged = { isTorchOn.value = it },
+                onResolveContact = { query ->
+                    val res = KhizrContactResolver.lookupAndResolve(appContext, query)
+                    if (res is ContactResolution.PermissionMissing) {
+                        needsContactsPermissionPrompt.value = goal
+                    }
+                    res
+                },
+                onAmbiguousContact = { disambig ->
+                    pendingContactDisambiguation.value = disambig
+                },
+                onReadLatestMessage = { filter ->
+                    readLatestNotificationOutcome(filter)
+                },
+                onUnderstandScreen = { question ->
+                    executeLiveScreenAnalysis(question)
+                },
+                onWeatherQuery = { rawQ ->
+                    executeWeatherQueryOutcome(rawQ)
+                },
+                onWeatherCompare = { c1, c2 ->
+                    executeWeatherCompareOutcome(c1, c2)
+                }
             )
         } finally {
             observerJob?.cancel()
@@ -1510,11 +2157,15 @@ class KhizrAssistantRuntime private constructor(context: Context) {
         }
         val telemetryAfter = intelligenceHub.androidControl.readTelemetry()
         deviceTelemetry.value = telemetryAfter
-        val replyText = SmartActionReportFormatter.formatSummaryReply(
-            summary = summary,
-            telemetry = telemetryAfter,
-            isOnline = networkMonitor.isOnline.value
-        )
+        val replyText = if (summary.pausedForDisambiguation) {
+            summary.outputMessages.lastOrNull() ?: "Multiple matching contacts found. Please select one."
+        } else {
+            SmartActionReportFormatter.formatSummaryReply(
+                summary = summary,
+                telemetry = telemetryAfter,
+                isOnline = networkMonitor.isOnline.value
+            )
+        }
         commitLocalAssistantTurn(
             prompt = goal,
             assistantReply = replyText,

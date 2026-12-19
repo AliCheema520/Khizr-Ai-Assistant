@@ -36,15 +36,23 @@ import com.example.model.VoiceGender
 import com.example.model.VoiceInputEngine
 import com.example.intelligence.SecurityActionAuditEntry
 import com.example.smart.AutomationExecutionState
+import com.example.smart.AutomationTaskRecord
 import com.example.smart.DeviceTelemetryState
 import com.example.smart.InstalledAppInfo
+import com.example.smart.KhizrContactResolver
 import com.example.smart.KhizrSmartActionsHelper
 import com.example.smart.PendingActionClarification
+import com.example.smart.PendingContactDisambiguation
+import com.example.smart.ResolvedContact
+import com.example.smart.VoiceActionHistoryEntry
+import com.example.vision.ScreenUnderstandingUiState
 import com.example.voice.AlwaysActivePhase
 import com.example.voice.BatteryOemReadinessState
 import com.example.voice.KhizrBatteryOemHelper
+import com.example.voice.KhizrNotificationReaderService
 import com.example.voice.KhizrWakeWordService
 import com.example.voice.SpeechRecognitionPhase
+import com.example.weather.WeatherUiState
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
@@ -91,6 +99,7 @@ class KhizrViewModel(
     private val _isSavingProfile = MutableStateFlow(false)
     private val _profileSaveError = MutableStateFlow<String?>(null)
     private val _voicePreviewId = MutableStateFlow<String?>(null)
+    private val _previewThemeCustomization = MutableStateFlow<com.example.ui.theme.KhizrThemeCustomization?>(null)
 
     private val activeSessionId = runtime.activeSessionId
     private val streamingReply = runtime.streamingReply
@@ -107,9 +116,12 @@ class KhizrViewModel(
     private val deviceTelemetry = runtime.deviceTelemetry
     private val activeControlTask = runtime.activeControlTask
     private val pendingAppDisambiguation = runtime.pendingAppDisambiguation
+    private val pendingContactDisambiguation = runtime.pendingContactDisambiguation
     private val pendingActionClarification = runtime.pendingActionClarification
     private val actionHistory = runtime.intelligenceHub.security.actionHistory
     private val isTorchOn = runtime.isTorchOn
+    private val hasContactsPermissionState = MutableStateFlow(KhizrContactResolver.hasContactsPermission(application))
+    private val notificationReaderEnabledState = MutableStateFlow(KhizrNotificationReaderService.isListenerEnabled(application))
 
     init {
         if (currentUserId.isNotBlank()) {
@@ -227,7 +239,17 @@ class KhizrViewModel(
         val pendingClarification: PendingActionClarification?,
         val recentAudit: List<SecurityActionAuditEntry>,
         val automation: AutomationExecutionState,
-        val torchOn: Boolean
+        val torchOn: Boolean,
+        val pendingContactDisambiguation: PendingContactDisambiguation?,
+        val taskHistory: List<AutomationTaskRecord>,
+        val weatherState: WeatherUiState,
+        val screenCaptureState: ScreenUnderstandingUiState,
+        val continuousVoiceMode: Boolean,
+        val voiceActionHistory: List<VoiceActionHistoryEntry>,
+        val pendingScreenConsentQuestion: String?,
+        val pendingContactsPermissionPrompt: String?,
+        val hasContactsPermission: Boolean,
+        val isNotificationReaderEnabled: Boolean
     )
 
     private data class ProfileSlice(
@@ -235,7 +257,9 @@ class KhizrViewModel(
         val isProfileLoading: Boolean,
         val isSavingProfile: Boolean,
         val profileSaveError: String?,
-        val voicePreviewId: String?
+        val voicePreviewId: String?,
+        val entitlementState: com.example.ui.theme.KhizrEntitlementState,
+        val previewThemeCustomization: com.example.ui.theme.KhizrThemeCustomization?
     )
 
     private data class WorkspaceSlice(
@@ -325,13 +349,34 @@ class KhizrViewModel(
         )
     }
 
+    private val extendedFeatureSliceA = combine(
+        pendingContactDisambiguation,
+        automationEngine.taskHistory,
+        runtime.weatherState,
+        runtime.screenCaptureState,
+        runtime.continuousVoiceMode
+    ) { contactDisambig, tasks, weather, screen, continuous ->
+        listOf<Any?>(contactDisambig, tasks, weather, screen, continuous)
+    }
+
+    private val extendedFeatureSliceB = combine(
+        runtime.voiceActionHistory,
+        runtime.needsScreenShareConsentPrompt,
+        runtime.needsContactsPermissionPrompt,
+        hasContactsPermissionState,
+        notificationReaderEnabledState
+    ) { voiceHist, screenPrompt, contactsPrompt, contactsGranted, notifEnabled ->
+        listOf<Any?>(voiceHist, screenPrompt, contactsPrompt, contactsGranted, notifEnabled)
+    }
+
     private val hardwareControlSlice = combine(
         automationEngine.state,
         isTorchOn,
         pendingActionClarification,
-        actionHistory
-    ) { auto, torch, clarification, audit ->
-        listOf<Any?>(auto, torch, clarification, audit)
+        actionHistory,
+        combine(extendedFeatureSliceA, extendedFeatureSliceB) { a, b -> a + b }
+    ) { auto, torch, clarification, audit, ext ->
+        listOf<Any?>(auto, torch, clarification, audit) + ext
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -350,7 +395,17 @@ class KhizrViewModel(
             pendingClarification = hw[2] as PendingActionClarification?,
             recentAudit = hw[3] as List<SecurityActionAuditEntry>,
             automation = hw[0] as AutomationExecutionState,
-            torchOn = hw[1] as Boolean
+            torchOn = hw[1] as Boolean,
+            pendingContactDisambiguation = hw[4] as PendingContactDisambiguation?,
+            taskHistory = hw[5] as List<AutomationTaskRecord>,
+            weatherState = hw[6] as WeatherUiState,
+            screenCaptureState = hw[7] as ScreenUnderstandingUiState,
+            continuousVoiceMode = hw[8] as Boolean,
+            voiceActionHistory = hw[9] as List<VoiceActionHistoryEntry>,
+            pendingScreenConsentQuestion = hw[10] as String?,
+            pendingContactsPermissionPrompt = hw[11] as String?,
+            hasContactsPermission = hw[12] as Boolean,
+            isNotificationReaderEnabled = hw[13] as Boolean
         )
     }
 
@@ -364,14 +419,31 @@ class KhizrViewModel(
         listOf(reply, lastUtt, gen, trans, mic)
     }
 
-    private val profileSlice = combine(
+    private val profileBaseSlice = combine(
         runtime.activeProfile,
         runtime.isProfileLoading,
         _isSavingProfile,
         _profileSaveError,
-        _voicePreviewId,
-        ::ProfileSlice
-    )
+        _voicePreviewId
+    ) { profile, loading, saving, saveErr, previewId ->
+        listOf<Any?>(profile, loading, saving, saveErr, previewId)
+    }
+
+    private val profileSlice = combine(
+        profileBaseSlice,
+        runtime.entitlementState,
+        _previewThemeCustomization
+    ) { base, entitlement, previewTheme ->
+        ProfileSlice(
+            activeProfile = base[0] as KhizrUserProfile?,
+            isProfileLoading = base[1] as Boolean,
+            isSavingProfile = base[2] as Boolean,
+            profileSaveError = base[3] as String?,
+            voicePreviewId = base[4] as String?,
+            entitlementState = entitlement,
+            previewThemeCustomization = previewTheme
+        )
+    }
 
     private val workspaceSlice = combine(
         allNotes,
@@ -474,6 +546,8 @@ class KhizrViewModel(
             isSavingProfile = inf.workspace.profile.isSavingProfile,
             profileSaveError = inf.workspace.profile.profileSaveError,
             voicePreviewId = inf.workspace.profile.voicePreviewId,
+            entitlementState = inf.workspace.profile.entitlementState,
+            previewThemeCustomization = inf.workspace.profile.previewThemeCustomization,
             activeVoiceName = tts.activeVoiceName,
             isListening = listening,
             isTranscribing = inf.isTranscribing,
@@ -492,6 +566,8 @@ class KhizrViewModel(
             alwaysActivePhase = aa.phase,
             isAlwaysActivePaused = aa.isPaused,
             batteryOemReadiness = aa.batteryOem,
+            continuousVoiceMode = inf.device.continuousVoiceMode,
+            voiceActionHistory = inf.device.voiceActionHistory,
             imageState = inf.wakeAndMedia.imgState,
             selectedSourceBitmap = inf.wakeAndMedia.sourceBitmap,
             pendingAttachment = inf.workspace.pendingAttachment,
@@ -500,9 +576,17 @@ class KhizrViewModel(
             deviceTelemetry = inf.device.telemetry,
             activeControlTask = inf.device.activeControlTask,
             pendingAppDisambiguation = inf.device.pendingDisambiguation,
+            pendingContactDisambiguation = inf.device.pendingContactDisambiguation,
             pendingActionClarification = inf.device.pendingClarification,
             recentActionHistory = inf.device.recentAudit,
             automationState = inf.device.automation,
+            taskHistory = inf.device.taskHistory,
+            weatherState = inf.device.weatherState,
+            screenCaptureState = inf.device.screenCaptureState,
+            pendingScreenConsentQuestion = inf.device.pendingScreenConsentQuestion,
+            pendingContactsPermissionPrompt = inf.device.pendingContactsPermissionPrompt,
+            hasContactsPermission = inf.device.hasContactsPermission,
+            isNotificationReaderEnabled = inf.device.isNotificationReaderEnabled,
             isTorchOn = inf.device.torchOn,
             errorMessage = inf.errorMessage
         )
@@ -577,6 +661,16 @@ class KhizrViewModel(
         runtime.onAppResumed()
         runtime.refreshBatteryOemStatus()
         refreshSmartTelemetry(context)
+        refreshPrivacyPermissionStates(context)
+    }
+
+    fun refreshPrivacyPermissionStates(context: Context) {
+        hasContactsPermissionState.value = KhizrContactResolver.hasContactsPermission(context)
+        notificationReaderEnabledState.value = KhizrNotificationReaderService.isListenerEnabled(context)
+        runtime.updateMicPermission(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        )
     }
 
     fun onAppBackgrounded() {
@@ -1448,7 +1542,8 @@ class KhizrViewModel(
             voicePitch = adjustedPitch.toDouble(),
             autoSpeak = currentPrefs.autoSpeak,
             responseStyle = currentPrefs.responseStyle.code,
-            profileCompleted = true
+            profileCompleted = true,
+            themeConfig = existingProfile?.themeConfig
         )
 
         viewModelScope.launch {
@@ -1479,7 +1574,67 @@ class KhizrViewModel(
         }
     }
 
+    fun previewThemeCustomization(customization: com.example.ui.theme.KhizrThemeCustomization) {
+        val sanitized = customization.copy(
+            preferLightSurface = customization.preferLightSurface && customization.themeId.supportsLightMode,
+            fontScale = customization.fontScale.coerceIn(0.85f, 1.25f)
+        )
+        _previewThemeCustomization.value = sanitized
+    }
+
+    fun cancelThemePreview() {
+        _previewThemeCustomization.value = null
+    }
+
+    fun applyThemeCustomization(
+        customization: com.example.ui.theme.KhizrThemeCustomization,
+        onApplied: () -> Unit = {}
+    ) {
+        val entitlement = runtime.entitlementState.value
+        val sanitized = customization.copy(
+            preferLightSurface = customization.preferLightSurface && customization.themeId.supportsLightMode,
+            fontScale = customization.fontScale.coerceIn(0.85f, 1.25f)
+        )
+        if (!entitlement.isThemeUnlocked(sanitized.themeId)) {
+            errorMessage.value = "${sanitized.themeId.displayName} is a Premium theme. Active server entitlement is required to save it."
+            return
+        }
+        viewModelScope.launch {
+            prefsRepo.saveThemeCustomization(sanitized)
+            _previewThemeCustomization.value = null
+            val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+            if (uid.isNotBlank() && Firebase.auth.currentUser?.uid == uid) {
+                profileRepo.updateThemeCustomization(uid, sanitized, entitlement)
+                    .onFailure { err ->
+                        Log.w(TAG, "Cloud theme sync failed: ${err.message}")
+                    }
+            }
+            onApplied()
+        }
+    }
+
+    fun resetThemeCustomization() {
+        val currentId = runtime.entitlementState.value.resolvedActiveTheme(
+            preferences.value.themeCustomization.themeId
+        )
+        val defaults = com.example.ui.theme.KhizrThemeCustomization(themeId = currentId)
+        _previewThemeCustomization.value = null
+        applyThemeCustomization(defaults)
+    }
+
+    fun refreshEntitlement() {
+        val uid = currentUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+        if (uid.isBlank()) return
+        viewModelScope.launch {
+            runtime.refreshEntitlement(uid)
+                .onFailure { err ->
+                    errorMessage.value = err.localizedMessage ?: "Unable to verify theme entitlement right now."
+                }
+        }
+    }
+
     fun signOut(credentialManager: CredentialManager, onSignOutComplete: () -> Unit = {}) {
+        _previewThemeCustomization.value = null
         KhizrAuthManager.signOut(
             credentialManager = credentialManager,
             scope = runtime.runtimeScope,
@@ -1666,5 +1821,39 @@ class KhizrViewModel(
     fun stopAutomationImmediately() {
         automationEngine.cancelImmediately()
         activeControlTask.value = null
+    }
+
+    // Continuous Voice Mode (Part 2)
+    fun startContinuousVoiceMode() = runtime.startContinuousVoiceMode()
+    fun pauseContinuousVoiceMode() = runtime.pauseContinuousVoiceMode()
+    fun resumeContinuousVoiceMode() = runtime.resumeContinuousVoiceMode()
+    fun stopContinuousVoiceMode() = runtime.stopContinuousVoiceMode()
+
+    // Contact Disambiguation & Permission Prompts (Part 1 & 13)
+    fun selectContactDisambiguation(contact: ResolvedContact) = runtime.selectContactDisambiguation(contact)
+    fun dismissContactDisambiguation() = runtime.dismissContactDisambiguation()
+    fun dismissContactsPermissionPrompt() = runtime.dismissContactsPermissionPrompt()
+    fun retryAfterContactsPermissionGranted() {
+        refreshPrivacyPermissionStates(getApplication())
+        runtime.retryAfterContactsPermissionGranted()
+    }
+
+    // Live Screen Understanding (Part 3)
+    fun startScreenCaptureFromConsent(context: Context, resultCode: Int, data: android.content.Intent?) {
+        runtime.startScreenCaptureFromConsent(context, resultCode, data)
+    }
+    fun stopScreenCapture(context: Context) = runtime.stopScreenCapture(context)
+    fun requestScreenUnderstanding(question: String = "Meri screen ko samjho") = runtime.requestScreenQuestion(question)
+    fun dismissScreenShareConsentPrompt() = runtime.dismissScreenShareConsentPrompt()
+
+    // Live Weather Intelligence (Part 6)
+    fun loadWeatherForCity(city: String) = runtime.loadWeatherForCity(city)
+    fun loadWeatherForMyArea() = runtime.loadWeatherForMyArea()
+    fun compareWeatherCities(firstCity: String, secondCity: String) = runtime.compareWeatherCities(firstCity, secondCity)
+    fun speakActiveWeatherBrief() {
+        val brief = runtime.weatherState.value.spokenSummary.orEmpty()
+        if (brief.isNotBlank()) {
+            speakMessage(brief)
+        }
     }
 }

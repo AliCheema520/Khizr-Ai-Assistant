@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AirplanemodeActive
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
@@ -33,7 +34,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,19 +68,7 @@ import com.example.smart.AutomationStepStatus
 import com.example.smart.KhizrSmartActionsHelper
 import com.example.ui.KhizrUiState
 import com.example.ui.components.KhizrGlassCard
-import com.example.ui.theme.AlertCoral
-import com.example.ui.theme.BrightGold
-import com.example.ui.theme.BrushedSilver
-import com.example.ui.theme.CyanBorderSubtle
-import com.example.ui.theme.DeepNavy
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.FrostWhite
-import com.example.ui.theme.IceCyan
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PulseEmerald
-import com.example.ui.theme.SilverChrome
-import com.example.ui.theme.TacticalNavy
-import com.example.ui.theme.TelemetrySlate
+import com.example.ui.theme.LocalKhizrTheme
 import kotlin.math.roundToInt
 
 @Composable
@@ -90,6 +78,7 @@ fun AutomationLiveBannerCard(
     onConfirmStep: (Boolean) -> Unit,
     onDismissClarification: () -> Unit = {}
 ) {
+    val theme = LocalKhizrTheme.current
     val auto = uiState.automationState
     val clarification = uiState.pendingActionClarification
     if (!auto.isRunning && auto.steps.isEmpty() && auto.pendingConfirmationStep == null && clarification == null) return
@@ -120,21 +109,21 @@ fun AutomationLiveBannerCard(
                     if (auto.isRunning) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
-                            color = ElectricCyan,
+                            color = theme.primaryAccent,
                             strokeWidth = 2.dp
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            tint = BrightGold,
+                            tint = theme.secondaryAccent,
                             modifier = Modifier.size(18.dp)
                         )
                     }
                     Text(
                         text = auto.statusNote.ifBlank { "Assistant Automation" },
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = FrostWhite,
+                        color = theme.textPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -143,7 +132,8 @@ fun AutomationLiveBannerCard(
                 if (auto.isRunning || auto.pendingConfirmationStep != null) {
                     Button(
                         onClick = onStopAutomation,
-                        colors = ButtonDefaults.buttonColors(containerColor = AlertCoral, contentColor = FrostWhite),
+                        shape = theme.buttonShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = theme.errorColor, contentColor = theme.textPrimary),
                         modifier = Modifier.testTag("automation_stop_button")
                     ) {
                         Icon(Icons.Rounded.Stop, contentDescription = "Stop Automation", modifier = Modifier.size(16.dp))
@@ -157,7 +147,7 @@ fun AutomationLiveBannerCard(
                 Text(
                     text = "Command: ${auto.currentGoal}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = BrushedSilver,
+                    color = theme.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -165,11 +155,11 @@ fun AutomationLiveBannerCard(
 
             auto.steps.forEach { step ->
                 val stepColor = when (step.status) {
-                    AutomationStepStatus.COMPLETED -> PulseEmerald
-                    AutomationStepStatus.RUNNING -> ElectricCyan
-                    AutomationStepStatus.WAITING_CONFIRMATION -> BrightGold
-                    AutomationStepStatus.FAILED, AutomationStepStatus.CANCELLED -> AlertCoral
-                    AutomationStepStatus.PENDING -> TelemetrySlate
+                    AutomationStepStatus.COMPLETED -> theme.successColor
+                    AutomationStepStatus.RUNNING -> theme.primaryAccent
+                    AutomationStepStatus.WAITING_CONFIRMATION -> theme.secondaryAccent
+                    AutomationStepStatus.FAILED, AutomationStepStatus.CANCELLED -> theme.errorColor
+                    AutomationStepStatus.PENDING -> theme.textMuted
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -184,7 +174,7 @@ fun AutomationLiveBannerCard(
                     Text(
                         text = step.description,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (step.status == AutomationStepStatus.PENDING) BrushedSilver else FrostWhite,
+                        color = if (step.status == AutomationStepStatus.PENDING) theme.textSecondary else theme.textPrimary,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
@@ -196,11 +186,11 @@ fun AutomationLiveBannerCard(
             }
 
             auto.pendingConfirmationStep?.let { pending ->
-                HorizontalDivider(color = CyanBorderSubtle)
+                HorizontalDivider(color = theme.borderSubtle)
                 Text(
                     text = "Confirmation required before executing: ${pending.description}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = BrightGold
+                    color = theme.secondaryAccent
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -208,7 +198,8 @@ fun AutomationLiveBannerCard(
                 ) {
                     Button(
                         onClick = { onConfirmStep(true) },
-                        colors = ButtonDefaults.buttonColors(containerColor = PulseEmerald, contentColor = ObsidianVoid),
+                        shape = theme.buttonShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = theme.successColor, contentColor = theme.onPrimaryAccent),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("automation_confirm_step_button")
@@ -217,17 +208,18 @@ fun AutomationLiveBannerCard(
                     }
                     OutlinedButton(
                         onClick = { onConfirmStep(false) },
-                        border = BorderStroke(1.dp, AlertCoral),
+                        shape = theme.buttonShape,
+                        border = BorderStroke(1.dp, theme.errorColor),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("automation_cancel_step_button")
                     ) {
-                        Text("Cancel", color = AlertCoral)
+                        Text("Cancel", color = theme.errorColor)
                     }
                 }
             }
             clarification?.let { pending ->
-                HorizontalDivider(color = CyanBorderSubtle)
+                HorizontalDivider(color = theme.borderSubtle)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -237,27 +229,28 @@ fun AutomationLiveBannerCard(
                         Text(
                             text = "Clarification Needed (${pending.actionType.name})",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = BrightGold
+                            color = theme.secondaryAccent
                         )
                         Text(
                             text = pending.question,
                             style = MaterialTheme.typography.bodySmall,
-                            color = FrostWhite
+                            color = theme.textPrimary
                         )
                         if (pending.exampleHint.isNotBlank()) {
                             Text(
                                 text = "Reply e.g. \"${pending.exampleHint}\" or \"Cancel\"",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TelemetrySlate
+                                color = theme.textMuted
                             )
                         }
                     }
                     OutlinedButton(
                         onClick = onDismissClarification,
-                        border = BorderStroke(1.dp, AlertCoral.copy(alpha = 0.7f)),
+                        shape = theme.buttonShape,
+                        border = BorderStroke(1.dp, theme.errorColor.copy(alpha = 0.7f)),
                         modifier = Modifier.testTag("cancel_action_clarification_button")
                     ) {
-                        Text("Cancel", color = AlertCoral)
+                        Text("Cancel", color = theme.errorColor)
                     }
                 }
             }
@@ -278,6 +271,7 @@ fun DeviceControlSection(
     onOpenAppSettings: () -> Unit,
     onNotify: (String) -> Unit
 ) {
+    val theme = LocalKhizrTheme.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val telemetry = uiState.deviceTelemetry
 
@@ -313,7 +307,7 @@ fun DeviceControlSection(
                     Text(
                         text = "Live System Health Telemetry",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = IceCyan
+                        color = theme.primaryAccent
                     )
                     IconButton(
                         onClick = onRefreshTelemetry,
@@ -324,7 +318,7 @@ fun DeviceControlSection(
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "Refresh device telemetry",
-                            tint = ElectricCyan
+                            tint = theme.primaryAccent
                         )
                     }
                 }
@@ -350,11 +344,11 @@ fun DeviceControlSection(
                     Icon(
                         imageVector = if (telemetry.isBatteryCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
                         contentDescription = null,
-                        tint = if (telemetry.batteryPercent in 0..20) AlertCoral else PulseEmerald,
+                        tint = if (telemetry.batteryPercent in 0..20) theme.errorColor else theme.successColor,
                         modifier = Modifier.size(18.dp)
                     )
-                    Text("Battery", style = MaterialTheme.typography.bodySmall, color = BrushedSilver, modifier = Modifier.weight(1f))
-                    Text(batteryLabel, style = MaterialTheme.typography.labelMedium, color = FrostWhite)
+                    Text("Battery", style = MaterialTheme.typography.bodySmall, color = theme.textSecondary, modifier = Modifier.weight(1f))
+                    Text(batteryLabel, style = MaterialTheme.typography.labelMedium, color = theme.textPrimary)
                 }
 
                 Row(
@@ -362,9 +356,9 @@ fun DeviceControlSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.SdStorage, contentDescription = null, tint = BrightGold, modifier = Modifier.size(18.dp))
-                    Text("Internal Storage", style = MaterialTheme.typography.bodySmall, color = BrushedSilver, modifier = Modifier.weight(1f))
-                    Text(storageLabel, style = MaterialTheme.typography.labelMedium, color = FrostWhite)
+                    Icon(Icons.Rounded.SdStorage, contentDescription = null, tint = theme.secondaryAccent, modifier = Modifier.size(18.dp))
+                    Text("Internal Storage", style = MaterialTheme.typography.bodySmall, color = theme.textSecondary, modifier = Modifier.weight(1f))
+                    Text(storageLabel, style = MaterialTheme.typography.labelMedium, color = theme.textPrimary)
                 }
 
                 Row(
@@ -372,9 +366,9 @@ fun DeviceControlSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Wifi, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp))
-                    Text("Network", style = MaterialTheme.typography.bodySmall, color = BrushedSilver, modifier = Modifier.weight(1f))
-                    Text(telemetry.networkStatusLabel, style = MaterialTheme.typography.labelMedium, color = FrostWhite)
+                    Icon(Icons.Rounded.Wifi, contentDescription = null, tint = theme.primaryAccent, modifier = Modifier.size(18.dp))
+                    Text("Network", style = MaterialTheme.typography.bodySmall, color = theme.textSecondary, modifier = Modifier.weight(1f))
+                    Text(telemetry.networkStatusLabel, style = MaterialTheme.typography.labelMedium, color = theme.textPrimary)
                 }
             }
         }
@@ -393,15 +387,15 @@ fun DeviceControlSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Security, contentDescription = null, tint = ElectricCyan)
+                        Icon(Icons.Rounded.Security, contentDescription = null, tint = theme.primaryAccent)
                         Text(
                             text = "Permissions & Active Services",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = FrostWhite
+                            color = theme.textPrimary
                         )
                     }
-                    OutlinedButton(onClick = onOpenAppSettings, border = BorderStroke(1.dp, CyanBorderSubtle)) {
-                        Text("App Info", color = IceCyan, style = MaterialTheme.typography.labelMedium)
+                    OutlinedButton(onClick = onOpenAppSettings, shape = theme.buttonShape, border = BorderStroke(1.dp, theme.borderSubtle)) {
+                        Text("App Info", color = theme.primaryAccent, style = MaterialTheme.typography.labelMedium)
                     }
                 }
                 StatusBadgeLine("App Discovery (<queries>)", if (uiState.installedApps.isNotEmpty()) "GRANTED" else "CHECKING", uiState.installedApps.isNotEmpty())
@@ -424,24 +418,24 @@ fun DeviceControlSection(
                 Text(
                     text = "Volume & Display Controls",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = BrightGold
+                    color = theme.secondaryAccent
                 )
 
                 Column {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.VolumeUp, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp))
+                            Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = theme.primaryAccent, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Media Volume", style = MaterialTheme.typography.bodyMedium, color = FrostWhite)
+                            Text("Media Volume", style = MaterialTheme.typography.bodyMedium, color = theme.textPrimary)
                         }
-                        Text("${mediaSlider.roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = ElectricCyan)
+                        Text("${mediaSlider.roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = theme.primaryAccent)
                     }
                     Slider(
                         value = mediaSlider,
                         onValueChange = { mediaSlider = it },
                         onValueChangeFinished = { onMediaVolumeChange(mediaSlider.roundToInt()) },
                         valueRange = 0f..100f,
-                        colors = SliderDefaults.colors(thumbColor = IceCyan, activeTrackColor = ElectricCyan, inactiveTrackColor = TacticalNavy),
+                        colors = SliderDefaults.colors(thumbColor = theme.primaryAccent, activeTrackColor = theme.primaryAccent, inactiveTrackColor = theme.surfaceContainer),
                         modifier = Modifier.testTag("smart_media_volume_slider")
                     )
                 }
@@ -449,35 +443,35 @@ fun DeviceControlSection(
                 Column {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = BrightGold, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = theme.secondaryAccent, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Ring Volume", style = MaterialTheme.typography.bodyMedium, color = FrostWhite)
+                            Text("Ring Volume", style = MaterialTheme.typography.bodyMedium, color = theme.textPrimary)
                         }
-                        Text("${ringSlider.roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = BrightGold)
+                        Text("${ringSlider.roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = theme.secondaryAccent)
                     }
                     Slider(
                         value = ringSlider,
                         onValueChange = { ringSlider = it },
                         onValueChangeFinished = { onRingVolumeChange(ringSlider.roundToInt()) },
                         valueRange = 0f..100f,
-                        colors = SliderDefaults.colors(thumbColor = BrightGold, activeTrackColor = BrightGold, inactiveTrackColor = TacticalNavy),
+                        colors = SliderDefaults.colors(thumbColor = theme.secondaryAccent, activeTrackColor = theme.secondaryAccent, inactiveTrackColor = theme.surfaceContainer),
                         modifier = Modifier.testTag("smart_ring_volume_slider")
                     )
                 }
 
-                HorizontalDivider(color = CyanBorderSubtle)
+                HorizontalDivider(color = theme.borderSubtle)
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Brightness6, contentDescription = null, tint = SilverChrome, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Brightness6, contentDescription = null, tint = theme.textSecondary, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("System Brightness", style = MaterialTheme.typography.bodyMedium, color = FrostWhite)
+                            Text("System Brightness", style = MaterialTheme.typography.bodyMedium, color = theme.textPrimary)
                         }
                         Text(
                             text = if (telemetry.canWriteSystemSettings) "${brightnessSlider.roundToInt()}%" else "Permission Needed",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (telemetry.canWriteSystemSettings) PulseEmerald else BrightGold
+                            color = if (telemetry.canWriteSystemSettings) theme.successColor else theme.secondaryAccent
                         )
                     }
                     if (telemetry.canWriteSystemSettings) {
@@ -486,15 +480,16 @@ fun DeviceControlSection(
                             onValueChange = { brightnessSlider = it },
                             onValueChangeFinished = { onBrightnessChange(brightnessSlider.roundToInt()) },
                             valueRange = 5f..100f,
-                            colors = SliderDefaults.colors(thumbColor = SilverChrome, activeTrackColor = ElectricCyan, inactiveTrackColor = TacticalNavy),
+                            colors = SliderDefaults.colors(thumbColor = theme.textPrimary, activeTrackColor = theme.primaryAccent, inactiveTrackColor = theme.surfaceContainer),
                             modifier = Modifier.testTag("smart_brightness_slider")
                         )
                     } else {
                         OutlinedButton(
                             onClick = { KhizrSmartActionsHelper.openModifyWriteSettings(context) },
-                            border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.6f))
+                            shape = theme.buttonShape,
+                            border = BorderStroke(1.dp, theme.secondaryAccent.copy(alpha = 0.6f))
                         ) {
-                            Text("Allow Modify System Settings", color = BrightGold)
+                            Text("Allow Modify System Settings", color = theme.secondaryAccent)
                         }
                     }
                 }
@@ -512,12 +507,12 @@ fun DeviceControlSection(
                 Text(
                     text = "Hardware & System Panels (Android APIs)",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = FrostWhite
+                    color = theme.textPrimary
                 )
                 Text(
                     text = "Flashlight & DND use direct Android APIs; Wi-Fi, Bluetooth, Location, and Airplane Mode open official Android panels (required on Android 10+).",
                     style = MaterialTheme.typography.bodySmall,
-                    color = TelemetrySlate
+                    color = theme.textMuted
                 )
 
                 FlowRow(
@@ -528,9 +523,10 @@ fun DeviceControlSection(
                     if (telemetry.hasFlashlight) {
                         Button(
                             onClick = { onToggleTorch(!uiState.isTorchOn) },
+                            shape = theme.buttonShape,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (uiState.isTorchOn) BrightGold else TacticalNavy,
-                                contentColor = if (uiState.isTorchOn) ObsidianVoid else FrostWhite
+                                containerColor = if (uiState.isTorchOn) theme.secondaryAccent else theme.surfaceContainer,
+                                contentColor = if (uiState.isTorchOn) theme.onSecondaryAccent else theme.textPrimary
                             ),
                             modifier = Modifier.testTag("device_torch_toggle")
                         ) {
@@ -549,9 +545,10 @@ fun DeviceControlSection(
                                     .onFailure { onNotify(it.localizedMessage ?: "Cannot open DND settings.") }
                             }
                         },
+                        shape = theme.buttonShape,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (telemetry.isDndActive) ElectricCyan else TacticalNavy,
-                            contentColor = if (telemetry.isDndActive) ObsidianVoid else FrostWhite
+                            containerColor = if (telemetry.isDndActive) theme.primaryAccent else theme.surfaceContainer,
+                            contentColor = if (telemetry.isDndActive) theme.onPrimaryAccent else theme.textPrimary
                         ),
                         modifier = Modifier.testTag("device_dnd_toggle")
                     ) {
@@ -571,12 +568,13 @@ fun DeviceControlSection(
                             KhizrSmartActionsHelper.openWifiPanel(context)
                                 .onFailure { onNotify(it.localizedMessage ?: "Cannot open Wi-Fi panel.") }
                         },
-                        border = BorderStroke(1.dp, CyanBorderSubtle),
+                        shape = theme.buttonShape,
+                        border = BorderStroke(1.dp, theme.borderSubtle),
                         modifier = Modifier.testTag("device_wifi_panel")
                     ) {
-                        Icon(Icons.Rounded.Wifi, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Wifi, contentDescription = null, tint = theme.primaryAccent, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Wi-Fi (${if (telemetry.isWifiEnabled) "ON" else "OFF"})", color = IceCyan)
+                        Text("Wi-Fi (${if (telemetry.isWifiEnabled) "ON" else "OFF"})", color = theme.primaryAccent)
                     }
 
                     OutlinedButton(
@@ -584,12 +582,13 @@ fun DeviceControlSection(
                             KhizrSmartActionsHelper.openBluetoothSettings(context)
                                 .onFailure { onNotify(it.localizedMessage ?: "Cannot open Bluetooth settings.") }
                         },
-                        border = BorderStroke(1.dp, CyanBorderSubtle),
+                        shape = theme.buttonShape,
+                        border = BorderStroke(1.dp, theme.borderSubtle),
                         modifier = Modifier.testTag("device_bluetooth_panel")
                     ) {
-                        Icon(Icons.Rounded.Bluetooth, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Bluetooth, contentDescription = null, tint = theme.primaryAccent, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Bluetooth (${if (telemetry.isBluetoothEnabled) "ON" else "OFF"})", color = IceCyan)
+                        Text("Bluetooth (${if (telemetry.isBluetoothEnabled) "ON" else "OFF"})", color = theme.primaryAccent)
                     }
 
                     OutlinedButton(
@@ -597,11 +596,12 @@ fun DeviceControlSection(
                             KhizrSmartActionsHelper.openLocationSettings(context)
                                 .onFailure { onNotify(it.localizedMessage ?: "Cannot open Location settings.") }
                         },
-                        border = BorderStroke(1.dp, CyanBorderSubtle)
+                        shape = theme.buttonShape,
+                        border = BorderStroke(1.dp, theme.borderSubtle)
                     ) {
-                        Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = BrightGold, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = theme.secondaryAccent, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Location", color = SilverChrome)
+                        Text("Location", color = theme.textPrimary)
                     }
 
                     OutlinedButton(
@@ -609,11 +609,12 @@ fun DeviceControlSection(
                             KhizrSmartActionsHelper.openAirplaneModeSettings(context)
                                 .onFailure { onNotify(it.localizedMessage ?: "Cannot open Airplane settings.") }
                         },
-                        border = BorderStroke(1.dp, CyanBorderSubtle)
+                        shape = theme.buttonShape,
+                        border = BorderStroke(1.dp, theme.borderSubtle)
                     ) {
-                        Icon(Icons.Rounded.AirplanemodeActive, contentDescription = null, tint = SilverChrome, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.AirplanemodeActive, contentDescription = null, tint = theme.textSecondary, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Airplane Mode", color = SilverChrome)
+                        Text("Airplane Mode", color = theme.textSecondary)
                     }
                 }
             }
@@ -627,6 +628,7 @@ fun IntentAutomationSection(
     uiState: KhizrUiState,
     onRunCommand: (String) -> Unit
 ) {
+    val theme = LocalKhizrTheme.current
     var commandDraft by rememberSaveable { mutableStateOf("KHIZR, YouTube kholo aur Naat search karo") }
 
     val quickExamples = remember {
@@ -662,22 +664,22 @@ fun IntentAutomationSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Security, contentDescription = null, tint = PulseEmerald)
+                        Icon(Icons.Rounded.Security, contentDescription = null, tint = theme.successColor)
                         Text(
                             text = "Intent-Based Smart Automation",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = FrostWhite
+                            color = theme.textPrimary
                         )
                     }
                     Surface(
-                        color = PulseEmerald.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, PulseEmerald.copy(alpha = 0.6f)),
+                        color = theme.successColor.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, theme.successColor.copy(alpha = 0.6f)),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
                             text = "PLAY-SAFE",
                             style = MaterialTheme.typography.labelSmall,
-                            color = PulseEmerald,
+                            color = theme.successColor,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
@@ -686,7 +688,7 @@ fun IntentAutomationSection(
                 Text(
                     text = "Executes multi-step voice or text commands using official Android Intents (Alarms, Timers, Calendar, Spotify/Music, YouTube, Maps, Play Store, Email/SMS/WhatsApp/Dialer drafts) plus Notes/To-Do and live Hardware Telemetry — with zero Accessibility, SMS, or Notification Listener permissions.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = BrushedSilver
+                    color = theme.textSecondary
                 )
             }
         }
@@ -699,11 +701,11 @@ fun IntentAutomationSection(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = BrightGold)
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = theme.secondaryAccent)
                     Text(
                         text = "Multi-Step Command Runner",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = FrostWhite
+                        color = theme.textPrimary
                     )
                 }
 
@@ -718,16 +720,16 @@ fun IntentAutomationSection(
                             onClick = { commandDraft = cmd },
                             label = { Text(label, maxLines = 1) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ElectricCyan,
-                                selectedLabelColor = ObsidianVoid,
-                                containerColor = DeepNavy.copy(alpha = 0.85f),
-                                labelColor = IceCyan
+                                selectedContainerColor = theme.primaryAccent,
+                                selectedLabelColor = theme.onPrimaryAccent,
+                                containerColor = theme.surfaceContainer.copy(alpha = 0.85f),
+                                labelColor = theme.primaryAccent
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = commandDraft == cmd,
-                                borderColor = CyanBorderSubtle,
-                                selectedBorderColor = ElectricCyan
+                                borderColor = theme.borderSubtle,
+                                selectedBorderColor = theme.primaryAccent
                             )
                         )
                     }
@@ -738,10 +740,10 @@ fun IntentAutomationSection(
                     onValueChange = { commandDraft = it },
                     label = { Text("Smart command (English / Roman Urdu / Urdu)") },
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ElectricCyan,
-                        unfocusedBorderColor = CyanBorderSubtle,
-                        focusedTextColor = FrostWhite,
-                        unfocusedTextColor = FrostWhite
+                        focusedBorderColor = theme.primaryAccent,
+                        unfocusedBorderColor = theme.borderSubtle,
+                        focusedTextColor = theme.textPrimary,
+                        unfocusedTextColor = theme.textPrimary
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -751,7 +753,8 @@ fun IntentAutomationSection(
                 Button(
                     onClick = { if (commandDraft.isNotBlank()) onRunCommand(commandDraft) },
                     enabled = commandDraft.isNotBlank() && !uiState.automationState.isRunning,
-                    colors = ButtonDefaults.buttonColors(containerColor = BrightGold, contentColor = ObsidianVoid),
+                    shape = theme.buttonShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = theme.secondaryAccent, contentColor = theme.onSecondaryAccent),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("automation_run_command_button")
@@ -771,7 +774,8 @@ private fun StatusBadgeLine(
     status: String,
     granted: Boolean
 ) {
-    val badgeColor = if (granted) PulseEmerald else BrightGold
+    val theme = LocalKhizrTheme.current
+    val badgeColor = if (granted) theme.successColor else theme.secondaryAccent
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -783,7 +787,7 @@ private fun StatusBadgeLine(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = badgeColor, modifier = Modifier.size(14.dp))
-            Text(label, style = MaterialTheme.typography.bodySmall, color = BrushedSilver, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, style = MaterialTheme.typography.bodySmall, color = theme.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Surface(
             color = badgeColor.copy(alpha = 0.14f),

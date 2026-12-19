@@ -16,6 +16,13 @@ import com.example.model.LanguageMode
 import com.example.model.ResponseStyle
 import com.example.model.VoiceGender
 import com.example.model.VoiceInputEngine
+import com.example.ui.theme.AccentOverride
+import com.example.ui.theme.ChatBubbleStyle
+import com.example.ui.theme.InterfaceDensity
+import com.example.ui.theme.KhizrThemeCustomization
+import com.example.ui.theme.KhizrThemeId
+import com.example.ui.theme.VisualizerStyle
+import com.example.ui.theme.WallpaperOverride
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -45,6 +52,17 @@ class KhizrPreferencesRepository(private val context: Context) {
         val QUIET_HOURS_START_HOUR = intPreferencesKey("quiet_hours_start_hour")
         val QUIET_HOURS_END_HOUR = intPreferencesKey("quiet_hours_end_hour")
         val ALLOWED_NOTIFICATION_PACKAGES = stringSetPreferencesKey("allowed_notification_packages")
+
+        // Theme & UI customization keys (per authenticated user session)
+        val THEME_ID = stringPreferencesKey("theme_id")
+        val THEME_ACCENT_OVERRIDE = stringPreferencesKey("theme_accent_override")
+        val THEME_WALLPAPER_OVERRIDE = stringPreferencesKey("theme_wallpaper_override")
+        val THEME_BUBBLE_STYLE = stringPreferencesKey("theme_bubble_style")
+        val THEME_VISUALIZER_STYLE = stringPreferencesKey("theme_visualizer_style")
+        val THEME_FONT_SCALE = floatPreferencesKey("theme_font_scale")
+        val THEME_DENSITY = stringPreferencesKey("theme_density")
+        val THEME_LIGHT_SURFACE = booleanPreferencesKey("theme_light_surface")
+        val THEME_REDUCED_MOTION = booleanPreferencesKey("theme_reduced_motion")
     }
 
     val preferencesFlow: Flow<KhizrUserPreferences> = context.khizrDataStore.data.map { prefs ->
@@ -56,6 +74,23 @@ class KhizrPreferencesRepository(private val context: Context) {
         } else {
             resolvedVoice.gender
         }
+
+        val themeId = KhizrThemeId.fromCode(prefs[Keys.THEME_ID])
+        val themeCustomization = KhizrThemeCustomization(
+            themeId = themeId,
+            accentOverride = AccentOverride.fromCode(prefs[Keys.THEME_ACCENT_OVERRIDE]),
+            wallpaperOverride = WallpaperOverride.fromCode(prefs[Keys.THEME_WALLPAPER_OVERRIDE]),
+            bubbleStyleOverride = prefs[Keys.THEME_BUBBLE_STYLE]?.let { code ->
+                ChatBubbleStyle.entries.firstOrNull { it.code == code }
+            },
+            visualizerStyleOverride = prefs[Keys.THEME_VISUALIZER_STYLE]?.let { code ->
+                VisualizerStyle.entries.firstOrNull { it.code == code }
+            },
+            fontScale = (prefs[Keys.THEME_FONT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.25f),
+            density = InterfaceDensity.fromCode(prefs[Keys.THEME_DENSITY]),
+            preferLightSurface = (prefs[Keys.THEME_LIGHT_SURFACE] ?: false) && themeId.supportsLightMode,
+            reducedMotion = prefs[Keys.THEME_REDUCED_MOTION] ?: false
+        )
 
         KhizrUserPreferences(
             activeUserId = prefs[Keys.ACTIVE_USER_ID].orEmpty(),
@@ -77,13 +112,14 @@ class KhizrPreferencesRepository(private val context: Context) {
             quietHoursEnabled = prefs[Keys.QUIET_HOURS_ENABLED] ?: false,
             quietHoursStartHour = (prefs[Keys.QUIET_HOURS_START_HOUR] ?: 22).coerceIn(0, 23),
             quietHoursEndHour = (prefs[Keys.QUIET_HOURS_END_HOUR] ?: 7).coerceIn(0, 23),
-            allowedNotificationPackages = prefs[Keys.ALLOWED_NOTIFICATION_PACKAGES] ?: emptySet()
+            allowedNotificationPackages = prefs[Keys.ALLOWED_NOTIFICATION_PACKAGES] ?: emptySet(),
+            themeCustomization = themeCustomization
         )
     }
 
     /**
      * Switches DataStore to [uid], resetting user-specific personal preferences whenever a
-     * different Firebase account signs in so User B never inherits User A's identity or voice.
+     * different Firebase account signs in so User B never inherits User A's identity, voice, or theme.
      */
     suspend fun prepareUserSession(uid: String) {
         if (uid.isBlank()) return
@@ -103,15 +139,12 @@ class KhizrPreferencesRepository(private val context: Context) {
                 prefs.remove(Keys.VOICE_RATE)
                 prefs[Keys.WAKE_WORD_ENABLED] = false
                 prefs[Keys.ALWAYS_ACTIVE_ENABLED] = false
+                clearThemeKeys(prefs)
             }
             prefs[Keys.ACTIVE_USER_ID] = uid
         }
     }
 
-    /**
-     * Returns true for the very first signed-in user on this install so any pre-upgrade
-     * unowned Room conversations/notes are preserved safely without ever leaking to later users.
-     */
     suspend fun claimLegacyDataIfUnclaimed(uid: String): Boolean {
         if (uid.isBlank()) return false
         var shouldClaim = false
@@ -150,6 +183,10 @@ class KhizrPreferencesRepository(private val context: Context) {
             prefs[Keys.VOICE_PITCH] = profile.voicePitch.toFloat().coerceIn(0.55f, 1.20f)
             prefs[Keys.AUTO_SPEAK] = profile.autoSpeak
             prefs[Keys.PROFILE_COMPLETED] = profile.profileCompleted
+
+            if (profile.themeConfig != null) {
+                writeThemeKeys(prefs, profile.resolvedThemeCustomization())
+            }
         }
     }
 
@@ -166,7 +203,47 @@ class KhizrPreferencesRepository(private val context: Context) {
             prefs.remove(Keys.RESPONSE_STYLE)
             prefs[Keys.WAKE_WORD_ENABLED] = false
             prefs[Keys.ALWAYS_ACTIVE_ENABLED] = false
+            clearThemeKeys(prefs)
         }
+    }
+
+    suspend fun saveThemeCustomization(customization: KhizrThemeCustomization) {
+        context.khizrDataStore.edit { prefs ->
+            writeThemeKeys(prefs, customization)
+        }
+    }
+
+    suspend fun resetThemeCustomization(themeId: KhizrThemeId = KhizrThemeId.CLASSIC_BLUE) {
+        saveThemeCustomization(KhizrThemeCustomization(themeId = themeId))
+    }
+
+    private fun writeThemeKeys(
+        prefs: androidx.datastore.preferences.core.MutablePreferences,
+        customization: KhizrThemeCustomization
+    ) {
+        prefs[Keys.THEME_ID] = customization.themeId.code
+        prefs[Keys.THEME_ACCENT_OVERRIDE] = customization.accentOverride.code
+        prefs[Keys.THEME_WALLPAPER_OVERRIDE] = customization.wallpaperOverride.code
+        val bubble = customization.bubbleStyleOverride
+        if (bubble != null) prefs[Keys.THEME_BUBBLE_STYLE] = bubble.code else prefs.remove(Keys.THEME_BUBBLE_STYLE)
+        val vis = customization.visualizerStyleOverride
+        if (vis != null) prefs[Keys.THEME_VISUALIZER_STYLE] = vis.code else prefs.remove(Keys.THEME_VISUALIZER_STYLE)
+        prefs[Keys.THEME_FONT_SCALE] = customization.fontScale.coerceIn(0.85f, 1.25f)
+        prefs[Keys.THEME_DENSITY] = customization.density.code
+        prefs[Keys.THEME_LIGHT_SURFACE] = customization.preferLightSurface && customization.themeId.supportsLightMode
+        prefs[Keys.THEME_REDUCED_MOTION] = customization.reducedMotion
+    }
+
+    private fun clearThemeKeys(prefs: androidx.datastore.preferences.core.MutablePreferences) {
+        prefs.remove(Keys.THEME_ID)
+        prefs.remove(Keys.THEME_ACCENT_OVERRIDE)
+        prefs.remove(Keys.THEME_WALLPAPER_OVERRIDE)
+        prefs.remove(Keys.THEME_BUBBLE_STYLE)
+        prefs.remove(Keys.THEME_VISUALIZER_STYLE)
+        prefs.remove(Keys.THEME_FONT_SCALE)
+        prefs.remove(Keys.THEME_DENSITY)
+        prefs.remove(Keys.THEME_LIGHT_SURFACE)
+        prefs.remove(Keys.THEME_REDUCED_MOTION)
     }
 
     suspend fun setLanguageMode(mode: LanguageMode) {

@@ -66,19 +66,7 @@ import com.example.smart.KhizrSmartActionsHelper
 import com.example.ui.KhizrUiState
 import com.example.ui.components.KhizrGlassCard
 import com.example.ui.components.KhizrTopBar
-import com.example.ui.theme.AlertCoral
-import com.example.ui.theme.BrightGold
-import com.example.ui.theme.BrushedSilver
-import com.example.ui.theme.CyanBorderSubtle
-import com.example.ui.theme.DeepNavy
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.FrostWhite
-import com.example.ui.theme.IceCyan
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PulseEmerald
-import com.example.ui.theme.SilverChrome
-import com.example.ui.theme.SolarOrange
-import com.example.ui.theme.TelemetrySlate
+import com.example.ui.theme.LocalKhizrTheme
 
 private enum class SmartFeatureDialog {
     WEATHER, CALENDAR, WEB_SEARCH, LOCATION_MAPS, ALARM_TIMER, SPOTIFY_MUSIC, EMAIL_SMS_DRAFT
@@ -96,6 +84,7 @@ fun SmartFeaturesScreen(
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val theme = LocalKhizrTheme.current
 
     var activeDialog by remember { mutableStateOf<SmartFeatureDialog?>(null) }
     var dialogInput by remember { mutableStateOf("") }
@@ -110,9 +99,9 @@ fun SmartFeaturesScreen(
         val current = activeDialog!!
         AlertDialog(
             onDismissRequest = { activeDialog = null },
-            containerColor = DeepNavy,
-            titleContentColor = SilverChrome,
-            textContentColor = BrushedSilver,
+            containerColor = theme.surfaceElevated,
+            titleContentColor = theme.textPrimary,
+            textContentColor = theme.textSecondary,
             title = {
                 Text(
                     when (current) {
@@ -137,7 +126,7 @@ fun SmartFeaturesScreen(
                             Text(
                                 text = "You can run a real live weather web search in your browser right now:",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = IceCyan
+                                color = theme.primaryAccent
                             )
                         }
                         SmartFeatureDialog.CALENDAR -> {
@@ -156,16 +145,16 @@ fun SmartFeaturesScreen(
                             Text(
                                 text = "Current location status: ${uiState.deviceTelemetry.locationLabel}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (uiState.deviceTelemetry.hasCoarseLocation) PulseEmerald else BrightGold
+                                color = if (uiState.deviceTelemetry.hasCoarseLocation) theme.successColor else theme.secondaryAccent
                             )
                             Text(
                                 text = "Coarse location is optional — you can search any place manually in Maps without granting location access.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = TelemetrySlate
+                                color = theme.textMuted
                             )
                             if (!uiState.deviceTelemetry.hasCoarseLocation) {
                                 TextButton(onClick = onRequestLocationPermission) {
-                                    Text("Grant Optional Coarse Location", color = ElectricCyan)
+                                    Text("Grant Optional Coarse Location", color = theme.primaryAccent)
                                 }
                             }
                         }
@@ -176,10 +165,10 @@ fun SmartFeaturesScreen(
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton(onClick = { draftIsAlarm = true; dialogInput = "06:30" }) {
-                                    Text("Alarm 6:30 AM", color = if (draftIsAlarm) BrightGold else BrushedSilver)
+                                    Text("Alarm 6:30 AM", color = if (draftIsAlarm) theme.secondaryAccent else theme.textSecondary)
                                 }
                                 TextButton(onClick = { draftIsAlarm = false; dialogInput = "5" }) {
-                                    Text("5 Min Timer", color = if (!draftIsAlarm) ElectricCyan else BrushedSilver)
+                                    Text("5 Min Timer", color = if (!draftIsAlarm) theme.primaryAccent else theme.textSecondary)
                                 }
                             }
                         }
@@ -196,10 +185,10 @@ fun SmartFeaturesScreen(
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton(onClick = { draftIsEmail = true }) {
-                                    Text("Email (mailto:)", color = if (draftIsEmail) ElectricCyan else BrushedSilver)
+                                    Text("Email (mailto:)", color = if (draftIsEmail) theme.primaryAccent else theme.textSecondary)
                                 }
                                 TextButton(onClick = { draftIsEmail = false }) {
-                                    Text("SMS (smsto:)", color = if (!draftIsEmail) BrightGold else BrushedSilver)
+                                    Text("SMS (smsto:)", color = if (!draftIsEmail) theme.secondaryAccent else theme.textSecondary)
                                 }
                             }
                         }
@@ -223,10 +212,10 @@ fun SmartFeaturesScreen(
                         },
                         singleLine = current != SmartFeatureDialog.EMAIL_SMS_DRAFT,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ElectricCyan,
-                            unfocusedBorderColor = CyanBorderSubtle,
-                            focusedTextColor = FrostWhite,
-                            unfocusedTextColor = FrostWhite
+                            focusedBorderColor = theme.primaryAccent,
+                            unfocusedBorderColor = theme.borderSubtle,
+                            focusedTextColor = theme.textPrimary,
+                            unfocusedTextColor = theme.textPrimary
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -287,7 +276,8 @@ fun SmartFeaturesScreen(
                         activeDialog = null
                         dialogInput = ""
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid)
+                    shape = theme.buttonShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent, contentColor = theme.onPrimaryAccent)
                 ) {
                     Text(
                         when (current) {
@@ -301,7 +291,7 @@ fun SmartFeaturesScreen(
             },
             dismissButton = {
                 TextButton(onClick = { activeDialog = null }) {
-                    Text(stringResource(R.string.action_cancel), color = BrushedSilver)
+                    Text(stringResource(R.string.action_cancel), color = theme.textSecondary)
                 }
             }
         )
@@ -335,7 +325,7 @@ fun SmartFeaturesScreen(
                     title = "App, Game & Website Builder",
                     subtitle = "Generate interactive websites, playable HTML5 games & Kotlin Compose UI",
                     icon = Icons.Rounded.Code,
-                    iconTint = BrightGold,
+                    iconTint = theme.secondaryAccent,
                     trailingCheck = uiState.builderState.generatedCode.isNotBlank(),
                     onClick = { onNavigate(KhizrDestination.BUILDER_STUDIO) },
                     testTag = "smart_feature_builder_studio"
@@ -344,7 +334,7 @@ fun SmartFeaturesScreen(
                     title = "Video, Photo & Document Analyzer",
                     subtitle = "Pick videos (<18 MB), photos, PDFs, TXT or CSV with zero storage permissions",
                     icon = Icons.Rounded.MovieCreation,
-                    iconTint = IceCyan,
+                    iconTint = theme.primaryAccent,
                     onClick = { onNavigate(KhizrDestination.AI_TOOLS) },
                     testTag = "smart_feature_media_doc_analyzer"
                 )
@@ -352,7 +342,7 @@ fun SmartFeaturesScreen(
                     title = "Notes & To-Do List",
                     subtitle = "${uiState.notes.size} saved items in Room DB • Also works via voice & Share-to-KHIZR",
                     icon = Icons.Rounded.EditNote,
-                    iconTint = ElectricCyan,
+                    iconTint = theme.primaryAccent,
                     trailingCheck = uiState.notes.isNotEmpty(),
                     onClick = { onNavigate(KhizrDestination.NOTES) },
                     testTag = "smart_feature_notes_todo"
@@ -361,7 +351,7 @@ fun SmartFeaturesScreen(
                     title = "Alarms & Countdown Timers",
                     subtitle = "Set Clock alarms & timers cleanly via Android AlarmClock intent",
                     icon = Icons.Rounded.Alarm,
-                    iconTint = BrightGold,
+                    iconTint = theme.secondaryAccent,
                     onClick = {
                         draftIsAlarm = true
                         dialogInput = "06:30"
@@ -373,7 +363,7 @@ fun SmartFeaturesScreen(
                     title = "Spotify & Music Search",
                     subtitle = "Launch Spotify or media search directly via Intent",
                     icon = Icons.Rounded.MusicNote,
-                    iconTint = PulseEmerald,
+                    iconTint = theme.successColor,
                     onClick = {
                         dialogInput = ""
                         activeDialog = SmartFeatureDialog.SPOTIFY_MUSIC
@@ -384,7 +374,7 @@ fun SmartFeaturesScreen(
                     title = "Email & SMS Drafts",
                     subtitle = "Compose pre-filled mailto: & smsto: drafts safely without SMS permissions",
                     icon = Icons.Rounded.Email,
-                    iconTint = IceCyan,
+                    iconTint = theme.primaryAccent,
                     onClick = {
                         dialogInput = ""
                         activeDialog = SmartFeatureDialog.EMAIL_SMS_DRAFT
@@ -395,7 +385,7 @@ fun SmartFeaturesScreen(
                     title = "Open Apps",
                     subtitle = "(With Permission • ${uiState.installedApps.size} launchable apps discovered)",
                     icon = Icons.Rounded.Apps,
-                    iconTint = PulseEmerald,
+                    iconTint = theme.successColor,
                     trailingCheck = uiState.installedApps.isNotEmpty(),
                     onClick = { onNavigate(KhizrDestination.SMART_ACTIONS) },
                     testTag = "smart_feature_open_apps"
@@ -404,7 +394,7 @@ fun SmartFeaturesScreen(
                     title = "Weather Updates",
                     subtitle = "External API disclosure • Browser search supported",
                     icon = Icons.Rounded.WbSunny,
-                    iconTint = BrightGold,
+                    iconTint = theme.secondaryAccent,
                     onClick = {
                         dialogInput = ""
                         activeDialog = SmartFeatureDialog.WEATHER
@@ -415,7 +405,7 @@ fun SmartFeaturesScreen(
                     title = "Calendar & Reminders",
                     subtitle = "Android Calendar intent (no storage permission needed)",
                     icon = Icons.Rounded.CalendarMonth,
-                    iconTint = ElectricCyan,
+                    iconTint = theme.primaryAccent,
                     onClick = {
                         dialogInput = ""
                         activeDialog = SmartFeatureDialog.CALENDAR
@@ -426,7 +416,7 @@ fun SmartFeaturesScreen(
                     title = "Web Search",
                     subtitle = "Real-time search via Android browser / Search intent",
                     icon = Icons.Rounded.Search,
-                    iconTint = IceCyan,
+                    iconTint = theme.primaryAccent,
                     onClick = {
                         dialogInput = ""
                         activeDialog = SmartFeatureDialog.WEB_SEARCH
@@ -444,7 +434,7 @@ fun SmartFeaturesScreen(
                         append("Volume, Brightness, Torch, DND & Panels")
                     },
                     icon = Icons.Rounded.Settings,
-                    iconTint = SilverChrome,
+                    iconTint = theme.textSecondary,
                     onClick = { onNavigate(KhizrDestination.SMART_ACTIONS) },
                     testTag = "smart_feature_device_control"
                 )
@@ -452,7 +442,7 @@ fun SmartFeaturesScreen(
                     title = "Location & Maps",
                     subtitle = uiState.deviceTelemetry.locationLabel,
                     icon = Icons.Rounded.LocationOn,
-                    iconTint = AlertCoral,
+                    iconTint = theme.errorColor,
                     onClick = {
                         dialogInput = ""
                         activeDialog = SmartFeatureDialog.LOCATION_MAPS
@@ -474,8 +464,9 @@ private fun SmartFeatureRowCard(
     onClick: () -> Unit,
     testTag: String
 ) {
+    val theme = LocalKhizrTheme.current
     KhizrGlassCard(
-        cornerRadius = 18.dp,
+        cornerRadius = theme.cardCornerRadius,
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
@@ -491,9 +482,9 @@ private fun SmartFeatureRowCard(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(theme.tileShape)
                     .background(iconTint.copy(alpha = 0.16f))
-                    .border(1.dp, iconTint.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                    .border(1.dp, iconTint.copy(alpha = 0.45f), theme.tileShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(icon, contentDescription = title, tint = iconTint, modifier = Modifier.size(22.dp))
@@ -503,12 +494,12 @@ private fun SmartFeatureRowCard(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = FrostWhite
+                    color = theme.textPrimary
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = TelemetrySlate
+                    color = theme.textMuted
                 )
             }
 
@@ -516,14 +507,14 @@ private fun SmartFeatureRowCard(
                 Icon(
                     imageVector = Icons.Rounded.CheckCircle,
                     contentDescription = "Ready",
-                    tint = PulseEmerald,
+                    tint = theme.successColor,
                     modifier = Modifier.size(22.dp)
                 )
             } else {
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = null,
-                    tint = BrushedSilver
+                    tint = theme.textSecondary
                 )
             }
         }

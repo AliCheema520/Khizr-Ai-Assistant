@@ -83,23 +83,7 @@ import com.example.model.KhizrDestination
 import com.example.ui.KhizrUiState
 import com.example.ui.components.KhizrGlassCard
 import com.example.ui.components.KhizrTopBar
-import com.example.ui.theme.AmberTelemetry
-import com.example.ui.theme.ArcBlue
-import com.example.ui.theme.BrightGold
-import com.example.ui.theme.BrushedSilver
-import com.example.ui.theme.CyanBorderSubtle
-import com.example.ui.theme.DeepNavy
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.FrostWhite
-import com.example.ui.theme.GoldBorderBright
-import com.example.ui.theme.IceCyan
-import com.example.ui.theme.MetallicGold
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PulseEmerald
-import com.example.ui.theme.SilverChrome
-import com.example.ui.theme.SolarOrange
-import com.example.ui.theme.TacticalNavy
-import com.example.ui.theme.TelemetrySlate
+import com.example.ui.theme.LocalKhizrTheme
 
 @Composable
 fun AiToolsScreen(
@@ -119,6 +103,7 @@ fun AiToolsScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+    val theme = LocalKhizrTheme.current
 
     var activeStudioTool by remember(initialSelectedTool) {
         mutableStateOf(
@@ -166,9 +151,9 @@ fun AiToolsScreen(
         val tool = unavailableToolDialog!!
         AlertDialog(
             onDismissRequest = { unavailableToolDialog = null },
-            containerColor = DeepNavy,
-            titleContentColor = BrightGold,
-            textContentColor = BrushedSilver,
+            containerColor = theme.surfaceElevated,
+            titleContentColor = theme.secondaryAccent,
+            textContentColor = theme.textSecondary,
             title = { Text("${tool.title} • ${tool.statusBadge}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -177,7 +162,7 @@ fun AiToolsScreen(
                         Text(
                             text = "Tip: You can use Photo Editing with Gemini Nano Banana 2.1 and type \"Remove the background\" on a picked photo.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = IceCyan
+                            color = theme.primaryAccent
                         )
                     }
                 }
@@ -190,20 +175,21 @@ fun AiToolsScreen(
                             activeStudioTool = AiToolId.PHOTO_EDITING
                             photoEditInstruction = "Cleanly remove the background and place subject on solid dark obsidian"
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid)
+                        shape = theme.buttonShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent, contentColor = theme.onPrimaryAccent)
                     ) {
                         Text("Try Photo Edit")
                     }
                 } else {
                     TextButton(onClick = { unavailableToolDialog = null }) {
-                        Text("Understood", color = ElectricCyan)
+                        Text("Understood", color = theme.primaryAccent)
                     }
                 }
             },
             dismissButton = {
                 if (tool.id == AiToolId.BG_REMOVER) {
                     TextButton(onClick = { unavailableToolDialog = null }) {
-                        Text(stringResource(R.string.action_cancel), color = BrushedSilver)
+                        Text(stringResource(R.string.action_cancel), color = theme.textSecondary)
                     }
                 }
             }
@@ -277,22 +263,22 @@ fun AiToolsScreen(
                                 Text(
                                     text = "AI Image Generation • Gemini Nano Banana 2.1",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = BrightGold
+                                    color = theme.secondaryAccent
                                 )
                                 Text(
                                     text = "Creates live 1:1 images via Firebase AI Logic (takes ~30–60s; requires active Firebase Blaze quota).",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = BrushedSilver
+                                    color = theme.textSecondary
                                 )
                                 OutlinedTextField(
                                     value = imagePrompt,
                                     onValueChange = { imagePrompt = it },
                                     placeholder = { Text("e.g., Futuristic Mars base at sunset, photorealistic") },
                                     maxLines = 3,
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = FrostWhite),
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = theme.textPrimary),
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = BrightGold,
-                                        unfocusedBorderColor = CyanBorderSubtle
+                                        focusedBorderColor = theme.secondaryAccent,
+                                        unfocusedBorderColor = theme.borderSubtle
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -302,7 +288,8 @@ fun AiToolsScreen(
                                     Button(
                                         onClick = { onGenerateImage(imagePrompt, false) },
                                         enabled = imagePrompt.isNotBlank() && uiState.imageState !is KhizrImageState.Loading,
-                                        colors = ButtonDefaults.buttonColors(containerColor = BrightGold, contentColor = ObsidianVoid),
+                                        shape = theme.buttonShape,
+                                        colors = ButtonDefaults.buttonColors(containerColor = theme.secondaryAccent, contentColor = theme.onSecondaryAccent),
                                         modifier = Modifier
                                             .weight(1f)
                                             .testTag("tools_generate_image_button")
@@ -315,10 +302,11 @@ fun AiToolsScreen(
                                             onNavigate(KhizrDestination.AI_CHAT)
                                         },
                                         enabled = imagePrompt.isNotBlank() && uiState.imageState !is KhizrImageState.Loading,
-                                        border = BorderStroke(1.dp, CyanBorderSubtle),
+                                        shape = theme.buttonShape,
+                                        border = BorderStroke(1.dp, theme.borderSubtle),
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text("Send to Chat", color = IceCyan)
+                                        Text("Send to Chat", color = theme.primaryAccent)
                                     }
                                 }
                             }
@@ -327,12 +315,12 @@ fun AiToolsScreen(
                                 Text(
                                     text = "Photo Vision Q&A & AI Editing • Gemini",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = IceCyan
+                                    color = theme.primaryAccent
                                 )
                                 Text(
                                     text = "Select a photo or document privately via Android Photo Picker (no storage permissions requested) to ask Gemini Vision questions or transform the image.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = BrushedSilver
+                                    color = theme.textSecondary
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     OutlinedButton(
@@ -341,21 +329,22 @@ fun AiToolsScreen(
                                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                             )
                                         },
-                                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.6f)),
+                                        shape = theme.buttonShape,
+                                        border = BorderStroke(1.dp, theme.primaryAccent.copy(alpha = 0.6f)),
                                         modifier = Modifier
                                             .weight(1f)
                                             .testTag("tools_pick_photo_button")
                                     ) {
-                                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = ElectricCyan)
+                                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = theme.primaryAccent)
                                         Spacer(Modifier.width(8.dp))
                                         Text(
                                             if (uiState.selectedSourceBitmap == null) "Pick Photo" else "Change Photo",
-                                            color = IceCyan
+                                            color = theme.primaryAccent
                                         )
                                     }
                                     if (uiState.selectedSourceBitmap != null) {
                                         TextButton(onClick = onClearPickedPhoto) {
-                                            Text("Clear", color = TelemetrySlate)
+                                            Text("Clear", color = theme.textMuted)
                                         }
                                     }
                                 }
@@ -367,7 +356,7 @@ fun AiToolsScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(150.dp)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(theme.tileShape)
                                     )
                                 }
                                 OutlinedTextField(
@@ -375,10 +364,10 @@ fun AiToolsScreen(
                                     onValueChange = { photoEditInstruction = it },
                                     placeholder = { Text("Ask a question OR enter edit prompt (e.g., Translate this receipt / Golden hour lighting)") },
                                     maxLines = 3,
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = FrostWhite),
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = theme.textPrimary),
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = ElectricCyan,
-                                        unfocusedBorderColor = CyanBorderSubtle
+                                        focusedBorderColor = theme.primaryAccent,
+                                        unfocusedBorderColor = theme.borderSubtle
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -389,7 +378,8 @@ fun AiToolsScreen(
                                     enabled = uiState.selectedSourceBitmap != null &&
                                         photoEditInstruction.isNotBlank() &&
                                         uiState.imageState !is KhizrImageState.Loading,
-                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid),
+                                    shape = theme.buttonShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent, contentColor = theme.onPrimaryAccent),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("tools_apply_photo_edit_button")
@@ -404,12 +394,13 @@ fun AiToolsScreen(
                                         onAskVisionPhoto(q)
                                     },
                                     enabled = uiState.selectedSourceBitmap != null && !uiState.isGenerating,
-                                    border = BorderStroke(1.dp, GoldBorderBright),
+                                    shape = theme.buttonShape,
+                                    border = BorderStroke(1.dp, theme.borderBright),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("tools_ask_vision_button")
                                 ) {
-                                    Text("Ask KHIZR About Photo (Vision Q&A)", color = BrightGold)
+                                    Text("Ask KHIZR About Photo (Vision Q&A)", color = theme.secondaryAccent)
                                 }
                             }
 
@@ -417,22 +408,22 @@ fun AiToolsScreen(
                                 Text(
                                     text = "KHIZR Voice Studio • ${uiState.activeVoiceName}",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = ElectricCyan
+                                    color = theme.primaryAccent
                                 )
                                 Text(
                                     text = "Type any English, Roman Urdu, or Urdu script line to synthesize live audio using ${uiState.selectedVoiceOption.labelWithGender} (or gender-matched offline fallback).",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = BrushedSilver
+                                    color = theme.textSecondary
                                 )
                                 OutlinedTextField(
                                     value = ttsPrompt,
                                     onValueChange = { ttsPrompt = it },
                                     placeholder = { Text("Type text for KHIZR to speak…") },
                                     maxLines = 4,
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = FrostWhite),
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = theme.textPrimary),
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = ElectricCyan,
-                                        unfocusedBorderColor = CyanBorderSubtle
+                                        focusedBorderColor = theme.primaryAccent,
+                                        unfocusedBorderColor = theme.borderSubtle
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -442,13 +433,14 @@ fun AiToolsScreen(
                                 Button(
                                     onClick = { if (busy) onStopSpeaking() else onSpeakText(ttsPrompt) },
                                     enabled = busy || ttsPrompt.isNotBlank(),
-                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid),
+                                    shape = theme.buttonShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent, contentColor = theme.onPrimaryAccent),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("tools_tts_speak_button")
                                 ) {
                                     if (uiState.isPreparingSpeech) {
-                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = ObsidianVoid, strokeWidth = 2.dp)
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = theme.onPrimaryAccent, strokeWidth = 2.dp)
                                     } else {
                                         Icon(if (busy) Icons.Rounded.Stop else Icons.Rounded.GraphicEq, contentDescription = null)
                                     }
@@ -466,14 +458,14 @@ fun AiToolsScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(DeepNavy.copy(alpha = 0.85f))
+                                        .clip(theme.tileShape)
+                                        .background(theme.surfaceContainer.copy(alpha = 0.85f))
                                         .padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = BrightGold, strokeWidth = 2.dp)
-                                    Text("Generating image with Gemini (30–60s)…", style = MaterialTheme.typography.bodySmall, color = BrightGold)
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = theme.secondaryAccent, strokeWidth = 2.dp)
+                                    Text("Generating image with Gemini (30–60s)…", style = MaterialTheme.typography.bodySmall, color = theme.secondaryAccent)
                                 }
                             }
                             is KhizrImageState.Success -> {
@@ -485,26 +477,26 @@ fun AiToolsScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 180.dp, max = 300.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .border(1.dp, GoldBorderBright, RoundedCornerShape(14.dp))
+                                            .clip(theme.tileShape)
+                                            .border(1.dp, theme.borderBright, theme.tileShape)
                                     )
                                     Text(
                                         text = "Saved locally: ${imgState.caption}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = PulseEmerald
+                                        color = theme.successColor
                                     )
                                 }
                             }
                             is KhizrImageState.Error -> {
                                 Surface(
-                                    color = MaterialTheme.colorScheme.errorContainer,
-                                    shape = RoundedCornerShape(12.dp),
+                                    color = theme.errorContainerColor,
+                                    shape = theme.tileShape,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
                                         text = imgState.message,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = FrostWhite,
+                                        color = theme.textPrimary,
                                         modifier = Modifier.padding(12.dp)
                                     )
                                 }
@@ -517,7 +509,7 @@ fun AiToolsScreen(
                 // Video & Document AI Analyzer Card (Zero-Permission Pickers)
                 KhizrGlassCard(
                     highlighted = true,
-                    cornerRadius = 18.dp,
+                    cornerRadius = theme.cardCornerRadius,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -529,12 +521,12 @@ fun AiToolsScreen(
                         Text(
                             text = "Video & Document AI Analyzer",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = IceCyan
+                            color = theme.primaryAccent
                         )
                         Text(
                             text = "Upload any video clip (< 18 MB) or PDF / TXT / CSV / JSON document via Play-safe Android pickers and ask KHIZR questions in Chat.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = BrushedSilver
+                            color = theme.textSecondary
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -546,14 +538,15 @@ fun AiToolsScreen(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                                     )
                                 },
-                                border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.65f)),
+                                shape = theme.buttonShape,
+                                border = BorderStroke(1.dp, theme.secondaryAccent.copy(alpha = 0.65f)),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("tools_upload_video_button")
                             ) {
-                                Icon(Icons.Rounded.MovieCreation, contentDescription = null, tint = BrightGold, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.MovieCreation, contentDescription = null, tint = theme.secondaryAccent, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Analyze Video", color = BrightGold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Analyze Video", color = theme.secondaryAccent, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             OutlinedButton(
                                 onClick = {
@@ -561,14 +554,15 @@ fun AiToolsScreen(
                                         arrayOf("application/pdf", "text/*", "application/json", "application/xml")
                                     )
                                 },
-                                border = BorderStroke(1.dp, PulseEmerald.copy(alpha = 0.65f)),
+                                shape = theme.buttonShape,
+                                border = BorderStroke(1.dp, theme.successColor.copy(alpha = 0.65f)),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("tools_upload_document_button")
                             ) {
-                                Icon(Icons.Rounded.Description, contentDescription = null, tint = PulseEmerald, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Description, contentDescription = null, tint = theme.successColor, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Analyze Doc", color = PulseEmerald, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Analyze Doc", color = theme.successColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -578,7 +572,7 @@ fun AiToolsScreen(
                 KhizrGlassCard(
                     highlighted = true,
                     accentGold = true,
-                    cornerRadius = 20.dp,
+                    cornerRadius = theme.cardCornerRadius,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onNavigate(KhizrDestination.BUILDER_STUDIO) }
@@ -589,7 +583,11 @@ fun AiToolsScreen(
                             .fillMaxWidth()
                             .background(
                                 Brush.horizontalGradient(
-                                    colors = listOf(DeepNavy, ArcBlue.copy(alpha = 0.25f), BrightGold.copy(alpha = 0.16f))
+                                    colors = listOf(
+                                        theme.surfacePrimary,
+                                        theme.primaryAccent.copy(alpha = 0.14f),
+                                        theme.secondaryAccent.copy(alpha = 0.16f)
+                                    )
                                 )
                             )
                             .padding(horizontal = 18.dp, vertical = 14.dp),
@@ -599,26 +597,26 @@ fun AiToolsScreen(
                         Box(
                             modifier = Modifier
                                 .size(42.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(BrightGold.copy(alpha = 0.16f))
-                                .border(1.dp, GoldBorderBright, RoundedCornerShape(12.dp)),
+                                .clip(theme.tileShape)
+                                .background(theme.secondaryAccent.copy(alpha = 0.16f))
+                                .border(1.dp, theme.borderBright, theme.tileShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Code, contentDescription = null, tint = BrightGold, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Rounded.Code, contentDescription = null, tint = theme.secondaryAccent, modifier = Modifier.size(22.dp))
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "App, Game & Website Builder",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = FrostWhite
+                                color = theme.textPrimary
                             )
                             Text(
                                 text = "Build websites, playable HTML5 games & Kotlin Compose screens",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = IceCyan
+                                color = theme.primaryAccent
                             )
                         }
-                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = BrightGold)
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = theme.secondaryAccent)
                     }
                 }
 
@@ -637,7 +635,11 @@ fun AiToolsScreen(
                             .fillMaxWidth()
                             .background(
                                 Brush.horizontalGradient(
-                                    colors = listOf(DeepNavy, TacticalNavy, SolarOrange.copy(alpha = 0.25f))
+                                    colors = listOf(
+                                        theme.surfacePrimary,
+                                        theme.surfaceContainer,
+                                        theme.tertiaryAccent.copy(alpha = 0.18f)
+                                    )
                                 )
                             )
                             .padding(horizontal = 20.dp, vertical = 14.dp),
@@ -648,15 +650,15 @@ fun AiToolsScreen(
                             Text(
                                 text = "Create • Edit • Generate",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = SilverChrome
+                                color = theme.textPrimary
                             )
                             Text(
                                 text = "Explore Smart Features & Voice Tools",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = BrightGold
+                                color = theme.secondaryAccent
                             )
                         }
-                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = BrightGold)
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = theme.secondaryAccent)
                     }
                 }
             }
@@ -671,11 +673,12 @@ private fun AiToolGridCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val theme = LocalKhizrTheme.current
     val (icon, tint) = toolIconAndTint(tool.id)
     KhizrGlassCard(
         highlighted = selected,
         accentGold = selected && tool.isSupported,
-        cornerRadius = 16.dp,
+        cornerRadius = theme.tileCornerRadius,
         modifier = modifier
             .height(126.dp)
             .clickable(onClick = onClick)
@@ -690,9 +693,9 @@ private fun AiToolGridCard(
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(theme.tileShape)
                     .background(tint.copy(alpha = 0.16f))
-                    .border(1.dp, tint.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                    .border(1.dp, tint.copy(alpha = 0.45f), theme.tileShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(icon, contentDescription = tool.title, tint = tint, modifier = Modifier.size(22.dp))
@@ -701,20 +704,21 @@ private fun AiToolGridCard(
             Text(
                 text = tool.title,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                color = SilverChrome,
+                color = theme.textPrimary,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
 
+            val badgeTint = if (tool.isSupported) theme.successColor else theme.warningColor
             Surface(
                 shape = RoundedCornerShape(50),
-                color = (if (tool.isSupported) PulseEmerald else AmberTelemetry).copy(alpha = 0.14f)
+                color = badgeTint.copy(alpha = 0.14f)
             ) {
                 Text(
                     text = tool.statusBadge,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (tool.isSupported) PulseEmerald else AmberTelemetry,
+                    color = badgeTint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -724,14 +728,18 @@ private fun AiToolGridCard(
     }
 }
 
-private fun toolIconAndTint(id: AiToolId): Pair<ImageVector, Color> = when (id) {
-    AiToolId.AI_VIDEO_GEN -> Icons.Rounded.MovieCreation to SolarOrange
-    AiToolId.AI_IMAGE_GEN -> Icons.Rounded.Image to PulseEmerald
-    AiToolId.VIDEO_EDITING -> Icons.Rounded.VideoCall to ArcBlue
-    AiToolId.PHOTO_EDITING -> Icons.Rounded.AutoFixHigh to ElectricCyan
-    AiToolId.VOICE_GEN -> Icons.Rounded.Mic to SolarOrange
-    AiToolId.TEXT_TO_SPEECH -> Icons.Rounded.RecordVoiceOver to IceCyan
-    AiToolId.BG_REMOVER -> Icons.Rounded.ContentCut to MetallicGold
-    AiToolId.VIDEO_EFFECTS -> Icons.Rounded.AutoAwesome to BrightGold
-    AiToolId.MORE_TOOLS -> Icons.Rounded.GridView to ElectricCyan
+@Composable
+private fun toolIconAndTint(id: AiToolId): Pair<ImageVector, Color> {
+    val theme = LocalKhizrTheme.current
+    return when (id) {
+        AiToolId.AI_VIDEO_GEN -> Icons.Rounded.MovieCreation to theme.tertiaryAccent
+        AiToolId.AI_IMAGE_GEN -> Icons.Rounded.Image to theme.successColor
+        AiToolId.VIDEO_EDITING -> Icons.Rounded.VideoCall to theme.primaryAccent
+        AiToolId.PHOTO_EDITING -> Icons.Rounded.AutoFixHigh to theme.primaryAccent
+        AiToolId.VOICE_GEN -> Icons.Rounded.Mic to theme.warningColor
+        AiToolId.TEXT_TO_SPEECH -> Icons.Rounded.RecordVoiceOver to theme.primaryAccent
+        AiToolId.BG_REMOVER -> Icons.Rounded.ContentCut to theme.secondaryAccent
+        AiToolId.VIDEO_EFFECTS -> Icons.Rounded.AutoAwesome to theme.secondaryAccent
+        AiToolId.MORE_TOOLS -> Icons.Rounded.GridView to theme.primaryAccent
+    }
 }

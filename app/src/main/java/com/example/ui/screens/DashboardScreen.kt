@@ -5,14 +5,18 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,7 +38,11 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.VideoCall
+import androidx.compose.material.icons.rounded.ScreenShare
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,27 +70,20 @@ import com.example.R
 import com.example.model.AiToolId
 import com.example.model.KhizrDestination
 import com.example.model.LanguageMode
+import com.example.smart.InstalledAppInfo
+import com.example.smart.ResolvedContact
 import com.example.ui.KhizrUiState
 import com.example.ui.components.KhizrGlassCard
 import com.example.ui.components.KhizrHorizontalWaveform
 import com.example.ui.components.KhizrVoiceCore
 import com.example.ui.components.LanguageModeSelectorRow
+import com.example.ui.components.PendingContactDisambiguationCard
+import com.example.ui.components.ScreenSharingHudBanner
 import com.example.ui.components.StatusTelemetryPill
-import com.example.ui.theme.ArcBlue
-import com.example.ui.theme.BrightGold
-import com.example.ui.theme.BrushedSilver
-import com.example.ui.theme.CyanBorderSubtle
-import com.example.ui.theme.DeepNavy
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.FrostWhite
-import com.example.ui.theme.GoldBorderBright
-import com.example.ui.theme.GoldBorderSubtle
-import com.example.ui.theme.MetallicGold
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PulseEmerald
-import com.example.ui.theme.SilverChrome
-import com.example.ui.theme.SolarOrange
-import com.example.ui.theme.TacticalNavy
+import com.example.ui.components.TaskManagerSection
+import com.example.ui.theme.DashboardLayoutMode
+import com.example.ui.theme.KhizrThemeSpec
+import com.example.ui.theme.LocalKhizrTheme
 
 @Composable
 fun DashboardScreen(
@@ -94,11 +95,16 @@ fun DashboardScreen(
     onSelectLanguage: (LanguageMode) -> Unit,
     onNavigate: (KhizrDestination) -> Unit,
     onOpenQuickTool: (AiToolId) -> Unit,
-    onSelectDisambiguationApp: (com.example.smart.InstalledAppInfo) -> Unit = {},
+    onSelectDisambiguationApp: (InstalledAppInfo) -> Unit = {},
     onStopAutomation: () -> Unit = {},
     onConfirmAutomationStep: (Boolean) -> Unit = {},
+    onSelectContactDisambiguation: (ResolvedContact) -> Unit = {},
+    onDismissContactDisambiguation: () -> Unit = {},
+    onRequestScreenUnderstanding: () -> Unit = {},
+    onStopScreenSharing: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val theme = LocalKhizrTheme.current
     val scrollState = rememberScrollState()
 
     Box(
@@ -113,129 +119,46 @@ fun DashboardScreen(
                 .padding(horizontal = 18.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top bar with Menu, Centered Crowned K Brand, and Alerts/Status icon
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onOpenDrawer,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(TacticalNavy.copy(alpha = 0.72f))
-                        .border(1.dp, CyanBorderSubtle, CircleShape)
-                        .testTag("dashboard_menu_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Menu,
-                        contentDescription = stringResource(R.string.nav_menu_desc),
-                        tint = SilverChrome
-                    )
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_launcher_emblem),
-                        contentDescription = stringResource(R.string.brand_title),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .border(1.5.dp, GoldBorderBright, CircleShape)
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = stringResource(R.string.brand_title),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = SilverChrome
-                    )
-                    Text(
-                        text = stringResource(R.string.brand_subtitle),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MetallicGold
-                    )
-                }
-
-                IconButton(
-                    onClick = onOpenNotificationsOrIntegrations,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(TacticalNavy.copy(alpha = 0.72f))
-                        .border(1.dp, GoldBorderSubtle, CircleShape)
-                        .testTag("dashboard_alerts_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Notifications,
-                        contentDescription = stringResource(R.string.nav_alerts_desc),
-                        tint = BrightGold
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Dual Gold/Cyan Glowing Core
-            KhizrVoiceCore(
-                status = uiState.status,
-                rmsLevel = uiState.rmsLevel,
-                onMicClick = onCentralMicClick,
-                minSize = 196.dp,
-                maxSize = 236.dp,
-                buttonSize = 84.dp
+            DashboardTopBar(
+                theme = theme,
+                onOpenDrawer = onOpenDrawer,
+                onOpenThemes = { onNavigate(KhizrDestination.THEME_CUSTOMIZER) },
+                onOpenNotificationsOrIntegrations = onOpenNotificationsOrIntegrations
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(theme.sectionGap * 0.65f))
 
-            Text(
-                text = "Hello ${uiState.preferences.userName}!",
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                color = FrostWhite,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "How can I help you today?",
-                style = MaterialTheme.typography.bodyMedium,
-                color = BrushedSilver,
-                textAlign = TextAlign.Center
+            DashboardHeroSection(
+                uiState = uiState,
+                theme = theme,
+                onCentralMicClick = onCentralMicClick,
+                onNavigate = onNavigate
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                StatusTelemetryPill(status = uiState.status)
-                if (uiState.isWakeServiceRunning) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = PulseEmerald.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, PulseEmerald.copy(alpha = 0.55f)),
-                        modifier = Modifier.clickable { onNavigate(KhizrDestination.WAKE_WORD) }
-                    ) {
-                        Text(
-                            text = "HEY KHIZR ON",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PulseEmerald,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(theme.sectionGap * 0.8f))
 
             LanguageModeSelectorRow(
                 selectedMode = uiState.preferences.languageMode,
                 onSelectMode = onSelectLanguage
             )
+
+            if (uiState.screenCaptureState.isSessionActive || uiState.screenCaptureState.isCapturingFrame) {
+                Spacer(modifier = Modifier.height(theme.sectionGap))
+                ScreenSharingHudBanner(
+                    screenState = uiState.screenCaptureState,
+                    onAnalyzeNow = onRequestScreenUnderstanding,
+                    onStopSharing = onStopScreenSharing
+                )
+            }
+
+            uiState.pendingContactDisambiguation?.let { pendingContact ->
+                Spacer(modifier = Modifier.height(theme.sectionGap))
+                PendingContactDisambiguationCard(
+                    pending = pendingContact,
+                    onSelect = onSelectContactDisambiguation,
+                    onDismiss = onDismissContactDisambiguation
+                )
+            }
 
             val showLiveCard = uiState.isListening ||
                 uiState.isTranscribing ||
@@ -247,9 +170,10 @@ fun DashboardScreen(
                 uiState.pendingAppDisambiguation.isNotEmpty()
 
             if (showLiveCard) {
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(theme.sectionGap))
                 DashboardLiveStatusCard(
                     uiState = uiState,
+                    theme = theme,
                     onStopOrCancel = onCentralMicClick,
                     onOpenChat = { onNavigate(KhizrDestination.AI_CHAT) },
                     onSelectDisambiguationApp = onSelectDisambiguationApp
@@ -257,200 +181,534 @@ fun DashboardScreen(
             }
 
             if (uiState.automationState.isRunning || uiState.automationState.pendingConfirmationStep != null) {
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(theme.sectionGap))
                 AutomationLiveBannerCard(
                     uiState = uiState,
                     onStopAutomation = onStopAutomation,
                     onConfirmStep = onConfirmAutomationStep
                 )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // 4 Primary Hub Tiles: Chat, Voice, Tools, Explore
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                PrimaryHubTile(
-                    title = "Chat",
-                    icon = Icons.AutoMirrored.Rounded.Chat,
-                    accentColor = ElectricCyan,
-                    onClick = { onNavigate(KhizrDestination.AI_CHAT) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("dashboard_tile_chat")
-                )
-                PrimaryHubTile(
-                    title = "Voice",
-                    icon = Icons.Rounded.Mic,
-                    accentColor = SolarOrange,
-                    onClick = { onNavigate(KhizrDestination.VOICE_ASSISTANT) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("dashboard_tile_voice")
-                )
-                PrimaryHubTile(
-                    title = "Tools",
-                    icon = Icons.Rounded.GridView,
-                    accentColor = MetallicGold,
-                    onClick = { onNavigate(KhizrDestination.AI_TOOLS) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("dashboard_tile_tools")
-                )
-                PrimaryHubTile(
-                    title = "Explore",
-                    icon = Icons.Rounded.Explore,
-                    accentColor = BrightGold,
-                    onClick = { onNavigate(KhizrDestination.SMART_FEATURES) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("dashboard_tile_explore")
+            } else if (uiState.taskHistory.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(theme.sectionGap))
+                TaskManagerSection(
+                    automationState = uiState.automationState,
+                    taskHistory = uiState.taskHistory,
+                    onStopTask = onStopAutomation,
+                    onConfirmStep = onConfirmAutomationStep
                 )
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(theme.sectionGap))
 
-            // Quick Actions Section
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            DashboardPrimaryHubSection(
+                theme = theme,
+                onNavigate = onNavigate
+            )
+
+            Spacer(modifier = Modifier.height(theme.sectionGap * 1.1f))
+
+            DashboardQuickActionsSection(
+                theme = theme,
+                uiState = uiState,
+                onNavigate = onNavigate,
+                onOpenQuickTool = onOpenQuickTool,
+                onRequestScreenUnderstanding = onRequestScreenUnderstanding
+            )
+
+            Spacer(modifier = Modifier.height(theme.sectionGap))
+
+            HeyKhizrDock(
+                uiState = uiState,
+                theme = theme,
+                onClick = onHeyKhizrClick
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun DashboardTopBar(
+    theme: KhizrThemeSpec,
+    onOpenDrawer: () -> Unit,
+    onOpenThemes: () -> Unit,
+    onOpenNotificationsOrIntegrations: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(
+            onClick = onOpenDrawer,
+            modifier = Modifier
+                .size(48.dp)
+                .clip(theme.tileShape)
+                .background(theme.surfaceContainer.copy(alpha = 0.85f))
+                .border(1.dp, theme.borderSubtle, theme.tileShape)
+                .testTag("dashboard_menu_button")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Menu,
+                contentDescription = stringResource(R.string.nav_menu_desc),
+                tint = theme.textPrimary
+            )
+        }
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(
+                painter = painterResource(id = R.drawable.img_launcher_emblem),
+                contentDescription = stringResource(R.string.brand_title),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(if (theme.layoutMode == DashboardLayoutMode.MINIMAL_ZEN) 34.dp else 42.dp)
+                    .clip(CircleShape)
+                    .border(1.5.dp, theme.borderBright, CircleShape)
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = stringResource(R.string.brand_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = theme.textPrimary
+            )
+            Text(
+                text = "${theme.displayName.uppercase()} • AI",
+                style = MaterialTheme.typography.labelSmall,
+                color = theme.secondaryAccent
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            IconButton(
+                onClick = onOpenThemes,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(theme.tileShape)
+                    .background(theme.surfaceContainer.copy(alpha = 0.85f))
+                    .border(1.dp, theme.primaryAccent.copy(alpha = 0.55f), theme.tileShape)
+                    .testTag("dashboard_themes_button")
             ) {
-                Text(
-                    text = "Quick Actions",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = FrostWhite
+                Icon(
+                    imageVector = Icons.Rounded.Palette,
+                    contentDescription = "Theme Studio",
+                    tint = theme.primaryAccent
                 )
+            }
+            IconButton(
+                onClick = onOpenNotificationsOrIntegrations,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(theme.tileShape)
+                    .background(theme.surfaceContainer.copy(alpha = 0.85f))
+                    .border(1.dp, theme.borderBright.copy(alpha = 0.6f), theme.tileShape)
+                    .testTag("dashboard_alerts_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Notifications,
+                    contentDescription = stringResource(R.string.nav_alerts_desc),
+                    tint = theme.secondaryAccent
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardHeroSection(
+    uiState: KhizrUiState,
+    theme: KhizrThemeSpec,
+    onCentralMicClick: () -> Unit,
+    onNavigate: (KhizrDestination) -> Unit
+) {
+    when (theme.layoutMode) {
+        DashboardLayoutMode.CYBER_COMMAND_SPLIT -> {
+            KhizrGlassCard(highlighted = true, modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onNavigate(KhizrDestination.AI_TOOLS) }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                        .testTag("dashboard_view_all_tools"),
-                    verticalAlignment = Alignment.CenterVertically
+                        .fillMaxWidth()
+                        .padding(theme.cardPad),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "View All",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = BrushedSilver
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = BrushedSilver,
-                        modifier = Modifier.size(18.dp)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StatusTelemetryPill(status = uiState.status)
+                        Text(
+                            text = "Hello ${uiState.preferences.userName}",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = theme.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Cyber command ready",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = theme.secondaryAccent
+                        )
+                        if (uiState.isWakeServiceRunning) {
+                            WakeActiveChip(theme) { onNavigate(KhizrDestination.WAKE_WORD) }
+                        }
+                    }
+                    KhizrVoiceCore(
+                        status = uiState.status,
+                        rmsLevel = uiState.rmsLevel,
+                        onMicClick = onCentralMicClick,
+                        minSize = 152.dp,
+                        maxSize = 166.dp,
+                        buttonSize = 70.dp
                     )
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
+        DashboardLayoutMode.MINIMAL_ZEN -> {
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                QuickActionTile(
-                    title = "AI Video",
-                    icon = Icons.Rounded.MovieCreation,
-                    accent = SolarOrange,
-                    live = false,
-                    onClick = { onOpenQuickTool(AiToolId.AI_VIDEO_GEN) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("quick_action_ai_video")
+                Text(
+                    text = "Hello ${uiState.preferences.userName}",
+                    style = MaterialTheme.typography.displaySmall,
+                    color = theme.textPrimary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                QuickActionTile(
-                    title = "AI Image",
-                    icon = Icons.Rounded.Image,
-                    accent = PulseEmerald,
-                    live = true,
-                    onClick = { onOpenQuickTool(AiToolId.AI_IMAGE_GEN) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("quick_action_ai_image")
+                Text(
+                    text = "How can I assist you?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = theme.textSecondary
                 )
-                QuickActionTile(
-                    title = "AI Voice",
-                    icon = Icons.Rounded.GraphicEq,
-                    accent = ElectricCyan,
-                    live = true,
-                    onClick = { onOpenQuickTool(AiToolId.VOICE_GEN) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("quick_action_ai_voice")
+                KhizrVoiceCore(
+                    status = uiState.status,
+                    rmsLevel = uiState.rmsLevel,
+                    onMicClick = onCentralMicClick,
+                    minSize = 180.dp,
+                    maxSize = 204.dp,
+                    buttonSize = 78.dp
                 )
-                QuickActionTile(
-                    title = "Edit Video",
-                    icon = Icons.Rounded.VideoCall,
-                    accent = ArcBlue,
-                    live = false,
-                    onClick = { onOpenQuickTool(AiToolId.VIDEO_EDITING) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("quick_action_edit_video")
-                )
+                StatusTelemetryPill(status = uiState.status)
             }
+        }
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Hey KHIZR Activation Bar
+        DashboardLayoutMode.ROYAL_PAVILION,
+        DashboardLayoutMode.PRISM_FLOATING_DECK,
+        DashboardLayoutMode.TACTICAL_BATTLE_HUD -> {
             KhizrGlassCard(
                 highlighted = true,
-                accentGold = true,
-                cornerRadius = 22.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onHeyKhizrClick)
-                    .testTag("dashboard_hey_khizr_bar")
+                accentGold = theme.layoutMode == DashboardLayoutMode.ROYAL_PAVILION,
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(
-                                    SolarOrange.copy(alpha = 0.22f),
-                                    DeepNavy.copy(alpha = 0.88f),
-                                    ElectricCyan.copy(alpha = 0.16f)
-                                )
-                            )
-                        )
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                        .padding(theme.cardPad),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = BrightGold,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = if (uiState.isWakeServiceRunning) {
-                                "Hey KHIZR… (Active — Tap to Speak)"
-                            } else {
-                                "Hey KHIZR…"
-                            },
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = SilverChrome
-                        )
-                    }
-
-                    KhizrHorizontalWaveform(
-                        active = uiState.isListening || uiState.isSpeaking || uiState.isWakeServiceRunning,
+                    KhizrVoiceCore(
+                        status = uiState.status,
                         rmsLevel = uiState.rmsLevel,
-                        barHeight = 22.dp
+                        onMicClick = onCentralMicClick,
+                        minSize = 184.dp,
+                        maxSize = 212.dp,
+                        buttonSize = 80.dp
                     )
+                    Text(
+                        text = "Hello ${uiState.preferences.userName}!",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = theme.textPrimary,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = theme.tagline,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = theme.textSecondary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatusTelemetryPill(status = uiState.status)
+                        if (uiState.isWakeServiceRunning) {
+                            WakeActiveChip(theme) { onNavigate(KhizrDestination.WAKE_WORD) }
+                        }
+                    }
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(12.dp))
+        else -> {
+            // CLASSIC_CENTER_HUD, BOTANIC_BENTO, AURORA_FLOW, COSMIC_CONSTELLATION
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                KhizrVoiceCore(
+                    status = uiState.status,
+                    rmsLevel = uiState.rmsLevel,
+                    onMicClick = onCentralMicClick,
+                    minSize = 196.dp,
+                    maxSize = 232.dp,
+                    buttonSize = 84.dp
+                )
+                Text(
+                    text = "Hello ${uiState.preferences.userName}!",
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    color = theme.textPrimary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "How can I help you today?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = theme.textSecondary,
+                    textAlign = TextAlign.Center
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatusTelemetryPill(status = uiState.status)
+                    if (uiState.isWakeServiceRunning) {
+                        WakeActiveChip(theme) { onNavigate(KhizrDestination.WAKE_WORD) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WakeActiveChip(theme: KhizrThemeSpec, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = theme.successColor.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, theme.successColor.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .heightIn(min = 34.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Text(
+            text = "HEY KHIZR ON",
+            style = MaterialTheme.typography.labelSmall,
+            color = theme.successColor,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        )
+    }
+}
+
+@Composable
+private fun DashboardPrimaryHubSection(
+    theme: KhizrThemeSpec,
+    onNavigate: (KhizrDestination) -> Unit
+) {
+    val chatTile = Triple("Chat", Icons.AutoMirrored.Rounded.Chat, theme.primaryAccent)
+    val voiceTile = Triple("Voice", Icons.Rounded.Mic, theme.secondaryAccent)
+    val toolsTile = Triple("Tools", Icons.Rounded.GridView, theme.tertiaryAccent)
+    val exploreTile = Triple("Explore", Icons.Rounded.Explore, theme.secondaryAccent)
+
+    when (theme.layoutMode) {
+        DashboardLayoutMode.CLASSIC_CENTER_HUD,
+        DashboardLayoutMode.TACTICAL_BATTLE_HUD -> {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PrimaryHubTile(chatTile.first, chatTile.second, chatTile.third, theme, { onNavigate(KhizrDestination.AI_CHAT) }, Modifier.weight(1f).testTag("dashboard_tile_chat"))
+                PrimaryHubTile(voiceTile.first, voiceTile.second, voiceTile.third, theme, { onNavigate(KhizrDestination.VOICE_ASSISTANT) }, Modifier.weight(1f).testTag("dashboard_tile_voice"))
+                PrimaryHubTile(toolsTile.first, toolsTile.second, toolsTile.third, theme, { onNavigate(KhizrDestination.AI_TOOLS) }, Modifier.weight(1f).testTag("dashboard_tile_tools"))
+                PrimaryHubTile(exploreTile.first, exploreTile.second, exploreTile.third, theme, { onNavigate(KhizrDestination.SMART_FEATURES) }, Modifier.weight(1f).testTag("dashboard_tile_explore"))
+            }
+        }
+
+        DashboardLayoutMode.PRISM_FLOATING_DECK -> {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PrimaryHubTile(chatTile.first, chatTile.second, chatTile.third, theme, { onNavigate(KhizrDestination.AI_CHAT) }, Modifier.width(126.dp).testTag("dashboard_tile_chat"))
+                PrimaryHubTile(voiceTile.first, voiceTile.second, voiceTile.third, theme, { onNavigate(KhizrDestination.VOICE_ASSISTANT) }, Modifier.width(126.dp).testTag("dashboard_tile_voice"))
+                PrimaryHubTile(toolsTile.first, toolsTile.second, toolsTile.third, theme, { onNavigate(KhizrDestination.AI_TOOLS) }, Modifier.width(126.dp).testTag("dashboard_tile_tools"))
+                PrimaryHubTile(exploreTile.first, exploreTile.second, exploreTile.third, theme, { onNavigate(KhizrDestination.SMART_FEATURES) }, Modifier.width(126.dp).testTag("dashboard_tile_explore"))
+            }
+        }
+
+        DashboardLayoutMode.BOTANIC_BENTO -> {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                WideHubBentoCard(
+                    title = "Neural Chat",
+                    subtitle = "Text, Docs & Vision",
+                    icon = chatTile.second,
+                    accentColor = chatTile.third,
+                    theme = theme,
+                    onClick = { onNavigate(KhizrDestination.AI_CHAT) },
+                    modifier = Modifier
+                        .weight(1.2f)
+                        .fillMaxHeight()
+                        .testTag("dashboard_tile_chat")
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    PrimaryHubTile(voiceTile.first, voiceTile.second, voiceTile.third, theme, { onNavigate(KhizrDestination.VOICE_ASSISTANT) }, Modifier.fillMaxWidth().testTag("dashboard_tile_voice"))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PrimaryHubTile(toolsTile.first, toolsTile.second, toolsTile.third, theme, { onNavigate(KhizrDestination.AI_TOOLS) }, Modifier.weight(1f).testTag("dashboard_tile_tools"))
+                        PrimaryHubTile(exploreTile.first, exploreTile.second, exploreTile.third, theme, { onNavigate(KhizrDestination.SMART_FEATURES) }, Modifier.weight(1f).testTag("dashboard_tile_explore"))
+                    }
+                }
+            }
+        }
+
+        else -> {
+            // MINIMAL_ZEN, CYBER_COMMAND_SPLIT, ROYAL_PAVILION, AURORA_FLOW, COSMIC_CONSTELLATION: 2x2 Matrix
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    WideHubRowTile("AI Chat", chatTile.second, chatTile.third, theme, { onNavigate(KhizrDestination.AI_CHAT) }, Modifier.weight(1f).testTag("dashboard_tile_chat"))
+                    WideHubRowTile("Voice Mode", voiceTile.second, voiceTile.third, theme, { onNavigate(KhizrDestination.VOICE_ASSISTANT) }, Modifier.weight(1f).testTag("dashboard_tile_voice"))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    WideHubRowTile("AI Tools", toolsTile.second, toolsTile.third, theme, { onNavigate(KhizrDestination.AI_TOOLS) }, Modifier.weight(1f).testTag("dashboard_tile_tools"))
+                    WideHubRowTile("Explore", exploreTile.second, exploreTile.third, theme, { onNavigate(KhizrDestination.SMART_FEATURES) }, Modifier.weight(1f).testTag("dashboard_tile_explore"))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardQuickActionsSection(
+    theme: KhizrThemeSpec,
+    uiState: KhizrUiState,
+    onNavigate: (KhizrDestination) -> Unit,
+    onOpenQuickTool: (AiToolId) -> Unit,
+    onRequestScreenUnderstanding: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Quick Actions",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = theme.textPrimary
+        )
+        Row(
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .clip(theme.buttonShape)
+                .clickable { onNavigate(KhizrDestination.AI_TOOLS) }
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .testTag("dashboard_view_all_tools"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "View All",
+                style = MaterialTheme.typography.labelMedium,
+                color = theme.textSecondary
+            )
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = theme.textSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        QuickActionTile("Weather", Icons.Rounded.WbSunny, theme.primaryAccent, true, theme, { onNavigate(KhizrDestination.WEATHER) }, Modifier.weight(1f).testTag("quick_action_weather"))
+        QuickActionTile("Screen AI", Icons.Rounded.ScreenShare, if (uiState.screenCaptureState.isSessionActive) theme.successColor else theme.secondaryAccent, true, theme, onRequestScreenUnderstanding, Modifier.weight(1f).testTag("quick_action_screen_ai"))
+        QuickActionTile("AI Image", Icons.Rounded.Image, theme.successColor, true, theme, { onOpenQuickTool(AiToolId.AI_IMAGE_GEN) }, Modifier.weight(1f).testTag("quick_action_ai_image"))
+        QuickActionTile("My Plan", Icons.Rounded.WorkspacePremium, theme.secondaryAccent, true, theme, { onNavigate(KhizrDestination.SUBSCRIPTION) }, Modifier.weight(1f).testTag("quick_action_subscription"))
+    }
+}
+
+@Composable
+private fun HeyKhizrDock(
+    uiState: KhizrUiState,
+    theme: KhizrThemeSpec,
+    onClick: () -> Unit
+) {
+    KhizrGlassCard(
+        highlighted = true,
+        accentGold = true,
+        cornerRadius = theme.cardCornerRadius + 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag("dashboard_hey_khizr_bar")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            theme.secondaryAccent.copy(alpha = 0.18f),
+                            theme.surfacePrimary.copy(alpha = 0.90f),
+                            theme.primaryAccent.copy(alpha = 0.16f)
+                        )
+                    )
+                )
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = theme.secondaryAccent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = if (uiState.isWakeServiceRunning) {
+                        "Hey KHIZR… (Active — Tap to Speak)"
+                    } else {
+                        "Hey KHIZR…"
+                    },
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = theme.textPrimary
+                )
+            }
+
+            KhizrHorizontalWaveform(
+                active = uiState.isListening || uiState.isSpeaking || uiState.isWakeServiceRunning,
+                rmsLevel = uiState.rmsLevel,
+                barHeight = 22.dp
+            )
         }
     }
 }
@@ -460,13 +718,14 @@ private fun PrimaryHubTile(
     title: String,
     icon: ImageVector,
     accentColor: Color,
+    theme: KhizrThemeSpec,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     KhizrGlassCard(
-        cornerRadius = 16.dp,
+        cornerRadius = theme.tileCornerRadius,
         modifier = modifier
-            .height(78.dp)
+            .height((78f * theme.density.paddingScale).dp)
             .clickable(onClick = onClick)
     ) {
         Column(
@@ -486,10 +745,82 @@ private fun PrimaryHubTile(
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelMedium,
-                color = SilverChrome,
+                color = theme.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@Composable
+private fun WideHubRowTile(
+    title: String,
+    icon: ImageVector,
+    accentColor: Color,
+    theme: KhizrThemeSpec,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    KhizrGlassCard(
+        cornerRadius = theme.tileCornerRadius,
+        modifier = modifier
+            .height((62f * theme.density.paddingScale).dp)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(theme.buttonShape)
+                    .background(accentColor.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = title, tint = accentColor, modifier = Modifier.size(20.dp))
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = theme.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun WideHubBentoCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accentColor: Color,
+    theme: KhizrThemeSpec,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    KhizrGlassCard(
+        highlighted = true,
+        cornerRadius = theme.cardCornerRadius,
+        modifier = modifier.clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Icon(icon, contentDescription = title, tint = accentColor, modifier = Modifier.size(28.dp))
+            Column {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
+                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = theme.textSecondary)
+            }
         }
     }
 }
@@ -500,13 +831,14 @@ private fun QuickActionTile(
     icon: ImageVector,
     accent: Color,
     live: Boolean,
+    theme: KhizrThemeSpec,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     KhizrGlassCard(
-        cornerRadius = 16.dp,
+        cornerRadius = theme.tileCornerRadius,
         modifier = modifier
-            .height(82.dp)
+            .height((82f * theme.density.paddingScale).dp)
             .clickable(onClick = onClick)
     ) {
         Column(
@@ -519,9 +851,9 @@ private fun QuickActionTile(
             Box(
                 modifier = Modifier
                     .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(theme.buttonShape)
                     .background(accent.copy(alpha = 0.16f))
-                    .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                    .border(1.dp, accent.copy(alpha = 0.45f), theme.buttonShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -535,7 +867,7 @@ private fun QuickActionTile(
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (live) SilverChrome else BrushedSilver,
+                color = if (live) theme.textPrimary else theme.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
@@ -547,9 +879,10 @@ private fun QuickActionTile(
 @Composable
 private fun DashboardLiveStatusCard(
     uiState: KhizrUiState,
+    theme: KhizrThemeSpec,
     onStopOrCancel: () -> Unit,
     onOpenChat: () -> Unit,
-    onSelectDisambiguationApp: (com.example.smart.InstalledAppInfo) -> Unit
+    onSelectDisambiguationApp: (InstalledAppInfo) -> Unit
 ) {
     val activeText = when {
         uiState.streamingReply.isNotBlank() -> "${uiState.streamingReply} ▍"
@@ -572,7 +905,7 @@ private fun DashboardLiveStatusCard(
 
     KhizrGlassCard(
         highlighted = uiState.isGenerating || uiState.isListening || uiState.isSpeaking || uiState.isPreparingSpeech,
-        cornerRadius = 18.dp,
+        cornerRadius = theme.cardCornerRadius,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("dashboard_live_response_card")
@@ -596,14 +929,14 @@ private fun DashboardLiveStatusCard(
                     if (showSpinner) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
-                            color = ElectricCyan,
+                            color = theme.primaryAccent,
                             strokeWidth = 2.dp
                         )
                     }
                     Text(
                         text = statusHeadline,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (uiState.isListening) PulseEmerald else ElectricCyan,
+                        color = if (uiState.isListening) theme.successColor else theme.primaryAccent,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -614,13 +947,13 @@ private fun DashboardLiveStatusCard(
                         IconButton(
                             onClick = onStopOrCancel,
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(48.dp)
                                 .testTag("dashboard_live_stop_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = stringResource(R.string.action_cancel),
-                                tint = BrightGold,
+                                tint = theme.secondaryAccent,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -629,7 +962,7 @@ private fun DashboardLiveStatusCard(
                         Text(
                             text = "Open Chat",
                             style = MaterialTheme.typography.labelMedium,
-                            color = ElectricCyan
+                            color = theme.primaryAccent
                         )
                     }
                 }
@@ -639,7 +972,7 @@ private fun DashboardLiveStatusCard(
                 UrduAwareText(
                     text = activeText,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = FrostWhite,
+                    color = theme.textPrimary,
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -653,8 +986,8 @@ private fun DashboardLiveStatusCard(
                     uiState.pendingAppDisambiguation.take(3).forEach { candidate ->
                         OutlinedButton(
                             onClick = { onSelectDisambiguationApp(candidate) },
-                            border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.65f)),
-                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, theme.secondaryAccent.copy(alpha = 0.65f)),
+                            shape = theme.buttonShape,
                             modifier = Modifier
                                 .weight(1f, fill = false)
                                 .testTag("dashboard_disambiguate_${candidate.packageName}")
@@ -662,7 +995,7 @@ private fun DashboardLiveStatusCard(
                             Text(
                                 text = candidate.label,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = BrightGold,
+                                color = theme.secondaryAccent,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

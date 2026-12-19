@@ -202,7 +202,7 @@ class KhizrMultiUserProfileVoiceTest {
                                 `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
                                 `title` TEXT NOT NULL,
                                 `lastMessagePreview` TEXT NOT NULL,
-                                `languageMode` TEXT NOT NULL,
+                                `languageCode` TEXT NOT NULL,
                                 `createdAt` INTEGER NOT NULL,
                                 `updatedAt` INTEGER NOT NULL,
                                 `messageCount` INTEGER NOT NULL
@@ -237,7 +237,9 @@ class KhizrMultiUserProfileVoiceTest {
                             )
                             """.trimIndent()
                         )
-                        db.execSQL("INSERT INTO conversation_sessions VALUES (1, 'Legacy Session', 'Old message', 'ENGLISH', 100, 100, 1)")
+                        db.execSQL(
+                            "INSERT INTO conversation_sessions (`id`, `title`, `lastMessagePreview`, `languageCode`, `createdAt`, `updatedAt`, `messageCount`) VALUES (1, 'Legacy Session', 'Old message', 'ENGLISH', 100, 100, 1)"
+                        )
                         db.execSQL("INSERT INTO khizr_notes VALUES (1, 'Legacy Note', 'Remember backup', 0, 0, 100, 100)")
                     }
 

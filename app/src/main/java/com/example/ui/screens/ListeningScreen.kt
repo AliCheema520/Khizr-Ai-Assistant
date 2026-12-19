@@ -37,13 +37,7 @@ import com.example.ui.KhizrUiState
 import com.example.ui.components.KhizrGlassCard
 import com.example.ui.components.KhizrHorizontalWaveform
 import com.example.ui.components.KhizrVoiceCore
-import com.example.ui.theme.BrushedSilver
-import com.example.ui.theme.CyanBorderSubtle
-import com.example.ui.theme.DeepNavy
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.FrostWhite
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.SilverChrome
+import com.example.ui.theme.LocalKhizrTheme
 
 @Composable
 fun ListeningScreen(
@@ -53,6 +47,8 @@ fun ListeningScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onCancelListening)
+
+    val theme = LocalKhizrTheme.current
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -73,7 +69,7 @@ fun ListeningScreen(
                 Text(
                     text = stringResource(R.string.listening_title),
                     style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
-                    color = FrostWhite
+                    color = theme.textPrimary
                 )
                 Text(
                     text = if (uiState.isTranscribing) {
@@ -82,7 +78,7 @@ fun ListeningScreen(
                         stringResource(R.string.listening_subtitle)
                     },
                     style = MaterialTheme.typography.titleMedium,
-                    color = BrushedSilver
+                    color = theme.textSecondary
                 )
             }
 
@@ -109,14 +105,14 @@ fun ListeningScreen(
                 Text(
                     text = stringResource(R.string.listening_hey_khizr),
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = SilverChrome
+                    color = theme.textPrimary
                 )
                 Text(
                     text = uiState.recognitionStatusText.ifBlank {
                         stringResource(R.string.listening_im_listening)
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = BrushedSilver,
+                    color = theme.textSecondary,
                     textAlign = TextAlign.Center
                 )
 
@@ -129,7 +125,7 @@ fun ListeningScreen(
                         UrduAwareText(
                             text = transcriptPreview,
                             style = MaterialTheme.typography.bodyLarge,
-                            color = FrostWhite,
+                            color = theme.textPrimary,
                             modifier = Modifier.padding(14.dp)
                         )
                     }
@@ -143,8 +139,8 @@ fun ListeningScreen(
                 ) {
                     OutlinedButton(
                         onClick = onCancelListening,
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, CyanBorderSubtle),
+                        shape = theme.buttonShape,
+                        border = BorderStroke(1.dp, theme.borderSubtle),
                         modifier = Modifier
                             .height(50.dp)
                             .testTag("listening_cancel_button")
@@ -152,24 +148,24 @@ fun ListeningScreen(
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = null,
-                            tint = SilverChrome,
+                            tint = theme.textPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = stringResource(R.string.action_cancel),
                             style = MaterialTheme.typography.labelLarge,
-                            color = SilverChrome
+                            color = theme.textPrimary
                         )
                     }
 
                     if (uiState.isListening) {
                         Button(
                             onClick = onFinishListening,
-                            shape = RoundedCornerShape(50),
+                            shape = theme.buttonShape,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = ElectricCyan,
-                                contentColor = ObsidianVoid
+                                containerColor = theme.primaryAccent,
+                                contentColor = theme.onPrimaryAccent
                             ),
                             modifier = Modifier
                                 .height(50.dp)

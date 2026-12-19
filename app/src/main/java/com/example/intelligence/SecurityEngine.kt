@@ -34,7 +34,10 @@ data class KhizrPermissionSnapshot(
     val notificationsGranted: Boolean,
     val coarseLocationGranted: Boolean,
     val canWriteSystemSettings: Boolean,
-    val dndPolicyGranted: Boolean
+    val dndPolicyGranted: Boolean,
+    val contactsGranted: Boolean = false,
+    val notificationReaderEnabled: Boolean = false,
+    val screenCaptureActive: Boolean = false
 ) {
     val missingCorePermissions: List<String>
         get() = buildList {
@@ -53,7 +56,9 @@ object SecurityPolicyEvaluator {
         AutomationActionType.COMPOSE_WHATSAPP,
         AutomationActionType.COMPOSE_EMAIL,
         AutomationActionType.COMPOSE_SMS,
-        AutomationActionType.DIAL_NUMBER_DRAFT
+        AutomationActionType.DIAL_NUMBER_DRAFT,
+        AutomationActionType.PREPARE_CONTACT_REPLY,
+        AutomationActionType.CALL_CONTACT
     )
 
     fun requiresExplicitConfirmation(actionType: AutomationActionType): Boolean {
@@ -109,16 +114,26 @@ class SecurityEngine(
             Manifest.permission.ACCESS_COARSE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
 
+        val contacts = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+
         val canWriteSettings = Settings.System.canWrite(appContext)
         val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         val dndGranted = nm?.isNotificationPolicyAccessGranted ?: false
+        val notifReader = com.example.voice.KhizrNotificationReaderService.isListenerEnabled(appContext)
+        val screenActive = com.example.vision.KhizrScreenCaptureManager.state.value.isSessionActive
 
         return KhizrPermissionSnapshot(
             microphoneGranted = mic,
             notificationsGranted = notifications,
             coarseLocationGranted = location,
             canWriteSystemSettings = canWriteSettings,
-            dndPolicyGranted = dndGranted
+            dndPolicyGranted = dndGranted,
+            contactsGranted = contacts,
+            notificationReaderEnabled = notifReader,
+            screenCaptureActive = screenActive
         )
     }
 

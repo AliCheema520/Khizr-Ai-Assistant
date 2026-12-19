@@ -119,7 +119,16 @@ object KhizrAppCommandEngine {
             .replace(POLITENESS_PREFIX, "")
             .trim()
 
-        if (cleaned.isEmpty() || MULTI_STEP_CONNECTOR.containsMatchIn(cleaned)) {
+        if (cleaned.isEmpty() || MULTI_STEP_CONNECTOR.containsMatchIn(cleaned) || cleaned.contains(",")) {
+            return null
+        }
+
+        // Never treat contact chats, message reading, screen Q&A, or weather queries as bare app-open commands
+        if (parseContactWhatsAppClause(cleaned) != null ||
+            parseReadLatestMessageClause(cleaned) != null ||
+            parseUnderstandScreenClause(cleaned) != null ||
+            com.example.weather.KhizrWeatherRepository.parseWeatherCommand(cleaned) != null
+        ) {
             return null
         }
 
@@ -155,6 +164,10 @@ object KhizrAppCommandEngine {
     fun hasIndirectAppOpenCue(rawInput: String): Boolean {
         val cleaned = rawInput.trim()
         if (cleaned.isEmpty() || MULTI_STEP_CONNECTOR.containsMatchIn(cleaned)) return false
+        if (parseContactWhatsAppClause(cleaned) != null ||
+            parseReadLatestMessageClause(cleaned) != null ||
+            parseUnderstandScreenClause(cleaned) != null
+        ) return false
         return INDIRECT_APP_OPEN_CUE.containsMatchIn(cleaned)
     }
 
@@ -349,8 +362,86 @@ object KhizrAppCommandEngine {
     // -------------------------------------------------------------------------
 
     private val CLAUSE_SPLIT_REGEX = Regex(
-        "(?iu)\\s+(?:aur|and|then|phir|us\\s+ke\\s+baad|اور|پھر)\\s+|\\s*,\\s*(?:then|phir|aur)\\s+"
+        "(?iu)\\s+(?:aur|and|then|phir|us\\s+ke\\s+baad|اور|پھر)\\s+|\\s*,\\s*"
     )
+
+    private val CONTACT_WHATSAPP_CHAT_ROMAN = Regex(
+        "(?iu)^(.+?)\\s+(?:ka|ki|ke)\\s+(?:whatsapp|wa)\\s+(?:chat|message|inbox)?\\s*(?:kholo|khol\\s+do|open\\s*(?:karo)?)$"
+    )
+    private val CONTACT_WHATSAPP_CHAT_EN = Regex(
+        "(?iu)^(?:open|show|launch)\\s+(?:whatsapp\\s+(?:chat|conversation)\\s+(?:with|for|of)\\s+(.+?)|(.+?)(?:'s)?\\s+whatsapp\\s+chat)$"
+    )
+    private val CONTACT_WHATSAPP_GENERIC_CONTEXT = Regex(
+        "(?iu)^(.+?)\\s+(?:ka|ki|ke)\\s+chat\\s*(?:kholo|open\\s*(?:karo)?)$"
+    )
+
+    private val READ_LATEST_MESSAGE_REGEX = Regex(
+        "(?iu)(?:(?:(.+?)\\s+(?:ka|ki)\\s+)?(?:latest|last|newest|recent|naya|aakhri|pehla)\\s+(?:accessible\\s+|readable\\s+|visible\\s+)?(?:whatsapp\\s+|sms\\s+)?(?:message|msg|notification|پیغام)\\s*(?:parh\\s*kar\\s*sunao|parho|read\\s*karo|sunao|batao)?|(?:read|check)\\s+(?:my\\s+)?(?:latest|last|newest|recent)\\s+(?:accessible\\s+|readable\\s+|visible\\s+)?(?:message|notification|whatsapp|sms)(?:\\s+(?:from|by)\\s+(.+?))?)$"
+    )
+
+    private val REPLY_CONTACT_WITH_BODY = Regex(
+        "(?iu)^(.+?)\\s+(?:ko|to)\\s+(?:whatsapp\\s+)?(?:reply|jawab)\\s*(?:likho|draft\\s+karo|bhejo|do|karo|send\\s+karo)?\\s*[:,-]\\s*(.+)$"
+    )
+    private val REPLY_CONTACT_NO_COLON = Regex(
+        "(?iu)^(.+?)\\s+(?:ko|to)\\s+(?:whatsapp\\s+)?(?:reply|jawab)\\s+(?:likho|draft\\s+karo|bhejo|send\\s+karo)\\s+(.+)$"
+    )
+    private val REPLY_ENGLISH_WITH_BODY = Regex(
+        "(?iu)^reply\\s+(?:to\\s+)?(.+?)\\s*[:,-]\\s*(.+)$"
+    )
+    private val REPLY_GENERIC_DRAFT = Regex(
+        "(?iu)^(?:reply|jawab)\\s+(?:draft|likho|compose|tayyar|bhejo)\\s*(?:karo|karen|kr\\s*do)?\\s*(?:[:,-]?\\s*(.*))?$"
+    )
+    private val WHATSAPP_TO_CONTACT_WITH_BODY = Regex(
+        "(?iu)^(.+?)\\s+ko\\s+whatsapp\\s+(?:par|pe|mein|me)?\\s*(?:message|msg)?\\s*(?:likho|bhejo|draft\\s+karo|send\\s+karo)?\\s*[:,-]?\\s*(.+)$"
+    )
+
+    private val CALL_CONTACT_ROMAN = Regex(
+        "(?iu)^(.+?)\\s+(?:ko\\s+)?(?:call|phone)\\s+(?:karo|karen|karein|milao|laga\\s*do|lagao)$"
+    )
+    private val CALL_CONTACT_EN = Regex(
+        "(?iu)^(?:call|dial|phone)\\s+([A-Za-z][A-Za-z\\s.'-]{1,40})$"
+    )
+
+    private val SCREEN_UNDERSTAND_REGEX = Regex(
+        "(?iu)(?:meri\\s+screen\\s+(?:ko\\s+)?(?:samjho|dekh|read|batao)|screen\\s+(?:ko\\s+)?(?:samjho|share\\s+karo|read\\s+karo|explain\\s+karo)|understand\\s+my\\s+screen|(?:is|this|iss)\\s+screen\\s+(?:par|pe|on)\\s+(?:kya\\s+likha|what\\s+is|kya\\s+hai)|(?:is|this)\\s+error\\s+(?:ka\\s+solution|fix|explain)|yahan\\s+next\\s+kya\\s+karna\\s+hai|what\\s+(?:should\\s+i\\s+do\\s+next|is\\s+on\\s+my\\s+screen))"
+    )
+
+    private fun parseContactWhatsAppClause(clause: String, activeAppContext: String? = null): String? {
+        CONTACT_WHATSAPP_CHAT_ROMAN.find(clause)?.groupValues?.getOrNull(1)?.trim()
+            ?.takeIf { it.isNotBlank() }?.let { return it }
+        CONTACT_WHATSAPP_CHAT_EN.find(clause)?.let { m ->
+            val candidate = (m.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() }
+                ?: m.groupValues.getOrNull(2).orEmpty()).trim()
+            if (candidate.isNotBlank()) return candidate
+        }
+        if (activeAppContext?.contains("whatsapp") == true || activeAppContext == "wa") {
+            CONTACT_WHATSAPP_GENERIC_CONTEXT.find(clause)?.groupValues?.getOrNull(1)?.trim()
+                ?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return null
+    }
+
+    private fun parseReadLatestMessageClause(clause: String): String? {
+        val m = READ_LATEST_MESSAGE_REGEX.find(clause.trim())
+        if (m != null) {
+            val fromRoman = m.groupValues.getOrNull(1)?.trim().orEmpty()
+            val fromEn = m.groupValues.getOrNull(2)?.trim().orEmpty()
+            return fromRoman.ifBlank { fromEn }
+        }
+        val lower = clause.lowercase(Locale.ROOT)
+        if ((lower.contains("latest message") || lower.contains("latest accessible message") ||
+                lower.contains("aakhri message") || lower.contains("last message")) &&
+            (lower.contains("parh") || lower.contains("read") || lower.contains("sunao") || lower.contains("batao"))
+        ) {
+            return ""
+        }
+        return null
+    }
+
+    private fun parseUnderstandScreenClause(clause: String): String? {
+        val clean = clause.trim()
+        return if (SCREEN_UNDERSTAND_REGEX.containsMatchIn(clean)) clean else null
+    }
 
     private val SEARCH_CLAUSE_LEADING = Regex(
         "(?iu)^(?:search\\s+(?:for\\s+)?|find\\s+|talash\\s+karo\\s+|search\\s+karo\\s+)(.+)$"
@@ -445,31 +536,48 @@ object KhizrAppCommandEngine {
             .trim()
         if (cleaned.isEmpty()) return null
 
+        val hasConjunction = MULTI_STEP_CONNECTOR.containsMatchIn(cleaned)
+        val hasCommaBeforeColon = cleaned.indexOf(',').let { commaIdx ->
+            val colonIdx = cleaned.indexOf(':')
+            commaIdx >= 0 && (colonIdx < 0 || commaIdx < colonIdx)
+        }
+
         // Single-step assistant actions (excluding pure app-open, which stays in Phase 1 fast path)
-        if (!MULTI_STEP_CONNECTOR.containsMatchIn(cleaned)) {
+        if (!hasConjunction && !hasCommaBeforeColon) {
             val single = parseSingleNonOpenStep(cleaned, id = 1, activeAppContext = null) ?: return null
             return listOf(single)
         }
 
-        val clauses = cleaned
-            .split(CLAUSE_SPLIT_REGEX)
-            .map { it.trim().replace(POLITENESS_PREFIX, "").trim() }
-            .filter { it.isNotEmpty() }
+        val clauses = splitActionClauses(cleaned)
 
         if (clauses.size >= 2) {
             val rawSteps = mutableListOf<AutomationStep>()
             var lastAppContext: String? = null
+            var lastContactContext: String? = null
             var allClausesMatched = true
 
             for ((idx, clause) in clauses.withIndex()) {
-                val step = parseClauseAsAnyStep(clause, id = idx + 1, activeAppContext = lastAppContext)
+                val step = parseClauseAsAnyStep(
+                    clause = clause,
+                    id = idx + 1,
+                    activeAppContext = lastAppContext,
+                    activeContactContext = lastContactContext
+                )
                 if (step == null) {
                     allClausesMatched = false
                     break
                 }
                 // Collapse redundant [OPEN_APP(target), INTENT_FOR_SAME_TARGET] into one direct deep-link Intent
+                // and skip immediately identical duplicate steps.
                 val prev = rawSteps.lastOrNull()
                 if (prev != null &&
+                    prev.type == step.type &&
+                    prev.argument.equals(step.argument, ignoreCase = true) &&
+                    prev.boolArg == step.boolArg &&
+                    prev.numericArg == step.numericArg
+                ) {
+                    // Duplicate step suppressed
+                } else if (prev != null &&
                     prev.type == AutomationActionType.OPEN_APP &&
                     isSamePlatformSearchOrDraft(prev.argument, step.type)
                 ) {
@@ -477,10 +585,26 @@ object KhizrAppCommandEngine {
                 } else {
                     rawSteps.add(step)
                 }
-                lastAppContext = if (step.type == AutomationActionType.OPEN_APP) {
-                    step.argument.lowercase(Locale.ROOT)
-                } else {
-                    null
+
+                when (step.type) {
+                    AutomationActionType.OPEN_APP -> {
+                        lastAppContext = step.argument.lowercase(Locale.ROOT)
+                    }
+                    AutomationActionType.OPEN_CONTACT_WHATSAPP -> {
+                        lastAppContext = "whatsapp"
+                        lastContactContext = step.argument.substringBefore("|").trim().takeIf { it.isNotBlank() }
+                    }
+                    AutomationActionType.READ_LATEST_MESSAGE -> {
+                        if (step.argument.isNotBlank()) {
+                            lastContactContext = step.argument.trim()
+                        }
+                    }
+                    AutomationActionType.CALL_CONTACT -> {
+                        lastContactContext = step.argument.trim().takeIf { it.isNotBlank() }
+                    }
+                    else -> {
+                        lastAppContext = null
+                    }
                 }
             }
 
@@ -489,8 +613,8 @@ object KhizrAppCommandEngine {
             }
         }
 
-        // Fallback when connector ('and' / 'aur') appears inside a single compound command,
-        // e.g. "Battery aur storage check karo" or "To-do add karo Buy milk and bread"
+        // Fallback when connector ('and' / 'aur' / ',') appears inside a single compound command,
+        // e.g. "Battery aur storage check karo" or "Islamabad aur Lahore compare karo" or "Save note: milk, bread"
         val wholeSingle = parseSingleNonOpenStep(cleaned, id = 1, activeAppContext = null)
         if (wholeSingle != null && wholeSingle.type !in setOf(
                 AutomationActionType.OPEN_WIFI_PANEL,
@@ -503,9 +627,25 @@ object KhizrAppCommandEngine {
         return null
     }
 
+    private fun splitActionClauses(cleaned: String): List<String> {
+        val colonIdx = cleaned.indexOf(':')
+        val prefixToSplit = if (colonIdx > 0) cleaned.substring(0, colonIdx) else cleaned
+        val trailingAfterColon = if (colonIdx > 0) cleaned.substring(colonIdx) else ""
+        val parts = prefixToSplit
+            .split(CLAUSE_SPLIT_REGEX)
+            .map { it.trim().replace(POLITENESS_PREFIX, "").trim() }
+            .filter { it.isNotEmpty() }
+            .toMutableList()
+        if (trailingAfterColon.isNotEmpty() && parts.isNotEmpty()) {
+            parts[parts.lastIndex] = parts.last() + trailingAfterColon
+        }
+        return parts
+    }
+
     private fun isSamePlatformSearchOrDraft(appArg: String, nextType: AutomationActionType): Boolean {
         val lower = appArg.lowercase(Locale.ROOT)
         return when (nextType) {
+            AutomationActionType.OPEN_CONTACT_WHATSAPP -> lower.contains("whatsapp") || lower == "wa" || lower.contains("واٹس ایپ")
             AutomationActionType.SEARCH_YOUTUBE -> lower.contains("youtube") || lower == "yt" || lower.contains("یوٹیوب")
             AutomationActionType.SEARCH_MAPS -> lower.contains("map") || lower.contains("میپس") || lower.contains("نقشہ")
             AutomationActionType.SEARCH_PLAY_STORE -> lower.contains("play store") || lower.contains("playstore") || lower.contains("پلے اسٹور")
@@ -520,7 +660,13 @@ object KhizrAppCommandEngine {
         }
     }
 
-    private fun parseClauseAsAnyStep(clause: String, id: Int, activeAppContext: String?): AutomationStep? {
+    private fun parseClauseAsAnyStep(
+        clause: String,
+        id: Int,
+        activeAppContext: String?,
+        activeContactContext: String? = null
+    ): AutomationStep? {
+        parseSingleNonOpenStep(clause, id, activeAppContext, activeContactContext)?.let { return it }
         parseAppOpenCommand(clause)?.let { appCmd ->
             return AutomationStep(
                 id = id,
@@ -529,7 +675,7 @@ object KhizrAppCommandEngine {
                 argument = appCmd.rawQuery
             )
         }
-        return parseSingleNonOpenStep(clause, id, activeAppContext)
+        return null
     }
 
     private fun stripSearchVerbs(text: String): String {
@@ -641,9 +787,102 @@ object KhizrAppCommandEngine {
     private fun parseSingleNonOpenStep(
         clause: String,
         id: Int,
-        activeAppContext: String?
+        activeAppContext: String?,
+        activeContactContext: String? = null
     ): AutomationStep? {
         val lower = clause.lowercase(Locale.ROOT).trim()
+
+        // 00a. Live Screen Understanding (opt-in MediaProjection + Gemini visual Q&A)
+        parseUnderstandScreenClause(clause)?.let { screenQ ->
+            return AutomationStep(
+                id = id,
+                type = AutomationActionType.UNDERSTAND_SCREEN,
+                description = "Understand live screen (${screenQ.take(40)})",
+                argument = screenQ
+            )
+        }
+
+        // 00b. Weather Intelligence & City Comparison
+        com.example.weather.KhizrWeatherRepository.parseWeatherCommand(clause)?.let { weatherQuery ->
+            return when (weatherQuery) {
+                is com.example.weather.WeatherIntentQuery.CompareCities -> AutomationStep(
+                    id = id,
+                    type = AutomationActionType.WEATHER_COMPARE,
+                    description = "Compare live weather: ${weatherQuery.firstCity} vs ${weatherQuery.secondCity}",
+                    argument = "${weatherQuery.firstCity}|${weatherQuery.secondCity}"
+                )
+                else -> AutomationStep(
+                    id = id,
+                    type = AutomationActionType.WEATHER_QUERY,
+                    description = "Fetch live weather: ${clause.take(44)}",
+                    argument = clause
+                )
+            }
+        }
+
+        // 00c. Contact WhatsApp Chat Navigation ("Ali ka WhatsApp chat kholo")
+        parseContactWhatsAppClause(clause, activeAppContext)?.let { contactName ->
+            return AutomationStep(
+                id = id,
+                type = AutomationActionType.OPEN_CONTACT_WHATSAPP,
+                description = "Open WhatsApp chat with $contactName",
+                argument = contactName
+            )
+        }
+
+        // 00d. Read Latest Notification Message ("Latest message parh kar sunao" / "latest accessible message parho")
+        parseReadLatestMessageClause(clause)?.let { rawFilter ->
+            val effectiveFilter = rawFilter.ifBlank { activeContactContext.orEmpty() }
+            return AutomationStep(
+                id = id,
+                type = AutomationActionType.READ_LATEST_MESSAGE,
+                description = if (effectiveFilter.isNotBlank()) "Read latest message from $effectiveFilter" else "Read latest notification message",
+                argument = effectiveFilter
+            )
+        }
+
+        // 00e. Reply Drafting to Contact or Active Message (always confirmed before execution)
+        WHATSAPP_TO_CONTACT_WITH_BODY.find(clause)?.let { m ->
+            val contact = m.groupValues[1].trim()
+            val body = m.groupValues[2].trim().removeSurrounding("\"").removeSurrounding("'")
+            if (contact.isNotBlank() && body.isNotBlank()) {
+                return AutomationStep(
+                    id = id,
+                    type = AutomationActionType.PREPARE_CONTACT_REPLY,
+                    description = "Prepare WhatsApp reply to $contact: \"$body\"",
+                    argument = "$contact|$body",
+                    requiresConfirmation = true
+                )
+            }
+        }
+        REPLY_GENERIC_DRAFT.find(clause)?.let { m ->
+            val body = m.groupValues.getOrNull(1)?.trim().orEmpty().removeSurrounding("\"").removeSurrounding("'")
+            val recipient = activeContactContext.orEmpty()
+            return AutomationStep(
+                id = id,
+                type = AutomationActionType.PREPARE_CONTACT_REPLY,
+                description = buildString {
+                    append("Prepare reply draft")
+                    if (recipient.isNotBlank()) append(" to $recipient")
+                    if (body.isNotBlank()) append(": \"$body\"")
+                },
+                argument = "$recipient|$body",
+                requiresConfirmation = true
+            )
+        }
+        (REPLY_CONTACT_WITH_BODY.find(clause) ?: REPLY_CONTACT_NO_COLON.find(clause) ?: REPLY_ENGLISH_WITH_BODY.find(clause))?.let { m ->
+            val contact = m.groupValues[1].trim()
+            val body = m.groupValues[2].trim().removeSurrounding("\"").removeSurrounding("'")
+            if (contact.isNotBlank() && body.isNotBlank()) {
+                return AutomationStep(
+                    id = id,
+                    type = AutomationActionType.PREPARE_CONTACT_REPLY,
+                    description = "Prepare reply to $contact: \"$body\"",
+                    argument = "$contact|$body",
+                    requiresConfirmation = true
+                )
+            }
+        }
 
         // 0a. Local Room Note or To-Do (Play-safe on-device storage)
         SAVE_TODO_REGEX.find(clause)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }?.let { todoText ->
@@ -791,7 +1030,7 @@ object KhizrAppCommandEngine {
             }
         }
 
-        // 6. Dialer Draft (zero CALL_PHONE permission; opens pre-filled Android Dialer with confirmation)
+        // 6. Dialer Draft & Contact Call (zero CALL_PHONE; opens pre-filled Android Dialer AFTER confirmation)
         DIAL_CLAUSE.find(clause)?.let { match ->
             val number = (match.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() }
                 ?: match.groupValues.getOrNull(2).orEmpty()).trim()
@@ -801,6 +1040,26 @@ object KhizrAppCommandEngine {
                     type = AutomationActionType.DIAL_NUMBER_DRAFT,
                     description = "Open Dialer for $number",
                     argument = number,
+                    requiresConfirmation = true
+                )
+            }
+        }
+        if (clause.count { it.isDigit() } < 3 &&
+            !lower.contains("video call") && !lower.contains("api call")
+        ) {
+            val contactToCall = (CALL_CONTACT_ROMAN.find(clause)?.groupValues?.getOrNull(1)
+                ?: CALL_CONTACT_EN.find(clause)?.groupValues?.getOrNull(1))
+                ?.trim()
+                ?.takeIf {
+                    it.isNotBlank() &&
+                        it.lowercase(Locale.ROOT) !in setOf("kisi", "someone", "number", "phone", "karo")
+                }
+            if (contactToCall != null) {
+                return AutomationStep(
+                    id = id,
+                    type = AutomationActionType.CALL_CONTACT,
+                    description = "Call $contactToCall via Android Dialer",
+                    argument = contactToCall,
                     requiresConfirmation = true
                 )
             }
@@ -979,7 +1238,7 @@ object KhizrAppCommandEngine {
     }
 
     private val INDIRECT_AUTOMATION_CUE = Regex(
-        "(?iu)(?:\\b(?:youtube|maps|play\\s+store|spotify|whatsapp|email|e-?mail|sms|dial|alarm|timer|calendar|reminder|note|todo|to-do|battery|storage|brightness|volume|flashlight|torch|wifi|wi-fi|bluetooth|dnd|disturb|search\\s+karo|aur)\\b|یوٹیوب|میپس|پلے\\s+اسٹور|اسپاٹیفائی|الارم|ٹائمر|کیلنڈر|نوٹ|بیٹری|ٹارچ|سرچ\\s+کرو)"
+        "(?iu)(?:\\b(?:youtube|maps|play\\s+store|spotify|whatsapp|email|e-?mail|sms|dial|call|reply|message|notification|screen|weather|mausam|alarm|timer|calendar|reminder|note|todo|to-do|battery|storage|brightness|volume|flashlight|torch|wifi|wi-fi|bluetooth|dnd|disturb|search\\s+karo|aur)\\b|یوٹیوب|میپس|پلے\\s+اسٹور|اسپاٹیفائی|الارم|ٹائمر|کیلنڈر|نوٹ|بیٹری|ٹارچ|موسم|بارش|سرچ\\s+کرو)"
     )
 
     fun hasIndirectAutomationCue(rawInput: String): Boolean {

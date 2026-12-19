@@ -2,7 +2,8 @@ package com.example.smart
 
 /**
  * Intent-based & hardware-API Smart Automation step and live execution models.
- * Zero AccessibilityService or NotificationListenerService dependencies.
+ * Supports multi-action chains, contact resolution, opt-in notifications,
+ * live screen understanding, and weather intelligence.
  */
 enum class AutomationStepStatus {
     PENDING,
@@ -15,6 +16,13 @@ enum class AutomationStepStatus {
 
 enum class AutomationActionType {
     OPEN_APP,
+    OPEN_CONTACT_WHATSAPP,
+    READ_LATEST_MESSAGE,
+    PREPARE_CONTACT_REPLY,
+    CALL_CONTACT,
+    UNDERSTAND_SCREEN,
+    WEATHER_QUERY,
+    WEATHER_COMPARE,
     SEARCH_YOUTUBE,
     SEARCH_MAPS,
     SEARCH_WEB,
@@ -56,4 +64,38 @@ data class AutomationExecutionState(
     val currentStepIndex: Int = -1,
     val pendingConfirmationStep: AutomationStep? = null,
     val statusNote: String = ""
+)
+
+data class AutomationTaskRecord(
+    val id: Long,
+    val goal: String,
+    val steps: List<AutomationStep>,
+    val completedSteps: Int,
+    val totalSteps: Int,
+    val statusLabel: String,
+    val errorReason: String? = null,
+    val timestampMillis: Long
+)
+
+data class VoiceActionHistoryEntry(
+    val id: Long,
+    val commandText: String,
+    val actionSummary: String,
+    val status: String,
+    val timestampMillis: Long
+)
+
+enum class ContactDisambiguationPurpose {
+    OPEN_WHATSAPP_CHAT,
+    CALL_CONTACT,
+    PREPARE_WHATSAPP_REPLY
+}
+
+data class PendingContactDisambiguation(
+    val query: String,
+    val candidates: List<ResolvedContact>,
+    val purpose: ContactDisambiguationPurpose,
+    val draftMessage: String = "",
+    val remainingSteps: List<AutomationStep> = emptyList(),
+    val originalGoal: String = ""
 )

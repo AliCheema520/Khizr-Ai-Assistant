@@ -33,9 +33,13 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -58,21 +62,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.KhizrDestination
 import com.example.ui.KhizrUiState
-import com.example.ui.theme.AlertCoral
-import com.example.ui.theme.BrightGold
-import com.example.ui.theme.BrushedSilver
-import com.example.ui.theme.CyanBorderSubtle
-import com.example.ui.theme.DeepNavy
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.FrostWhite
-import com.example.ui.theme.GoldBorderBright
-import com.example.ui.theme.GoldBorderSubtle
-import com.example.ui.theme.IceCyan
-import com.example.ui.theme.MetallicGold
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PulseEmerald
-import com.example.ui.theme.SilverChrome
-import com.example.ui.theme.TacticalNavy
+import com.example.ui.theme.KhizrThemeSpec
+import com.example.ui.theme.LocalKhizrTheme
 
 @Composable
 fun KhizrNavigationDrawerContent(
@@ -82,9 +73,11 @@ fun KhizrNavigationDrawerContent(
     onSignOut: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val theme = LocalKhizrTheme.current
+
     ModalDrawerSheet(
-        drawerContainerColor = DeepNavy,
-        drawerContentColor = FrostWhite,
+        drawerContainerColor = theme.surfacePrimary,
+        drawerContentColor = theme.textPrimary,
         modifier = modifier.width(304.dp)
     ) {
         Column(
@@ -92,7 +85,7 @@ fun KhizrNavigationDrawerContent(
                 .fillMaxHeight()
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(ObsidianVoid, DeepNavy, ObsidianVoid)
+                        colors = listOf(theme.voidBackground, theme.surfacePrimary, theme.voidBackground)
                     )
                 )
                 .statusBarsPadding()
@@ -104,7 +97,7 @@ fun KhizrNavigationDrawerContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(theme.tileShape)
                     .clickable { onNavigate(KhizrDestination.PROFILE_EDIT) }
                     .padding(horizontal = 6.dp, vertical = 8.dp)
                     .testTag("drawer_profile_header"),
@@ -115,13 +108,13 @@ fun KhizrNavigationDrawerContent(
                     profilePictureData = uiState.preferences.profilePictureData,
                     displayName = uiState.preferences.userName,
                     size = 54.dp,
-                    borderColor = GoldBorderBright
+                    borderColor = theme.secondaryAccent
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = uiState.preferences.userName,
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = FrostWhite,
+                        color = theme.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -130,7 +123,7 @@ fun KhizrNavigationDrawerContent(
                         Text(
                             text = emailText,
                             style = MaterialTheme.typography.labelSmall,
-                            color = IceCyan,
+                            color = theme.primaryAccent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -142,13 +135,13 @@ fun KhizrNavigationDrawerContent(
                         Icon(
                             imageVector = Icons.Rounded.Star,
                             contentDescription = null,
-                            tint = BrightGold,
+                            tint = theme.secondaryAccent,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = "Voice: ${uiState.selectedVoiceOption.labelWithGender}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = BrightGold,
+                            color = theme.secondaryAccent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -156,19 +149,30 @@ fun KhizrNavigationDrawerContent(
                 }
             }
 
-            HorizontalDivider(color = CyanBorderSubtle, modifier = Modifier.padding(vertical = 6.dp))
+            HorizontalDivider(color = theme.borderSubtle, modifier = Modifier.padding(vertical = 6.dp))
 
             DrawerNavRow(
                 label = stringResource(R.string.nav_dashboard),
                 icon = Icons.Rounded.Dashboard,
                 selected = uiState.currentDestination == KhizrDestination.DASHBOARD,
+                theme = theme,
                 onClick = { onNavigate(KhizrDestination.DASHBOARD) },
                 testTag = "drawer_dashboard"
+            )
+            DrawerNavRow(
+                label = "Theme Studio (9 Themes)",
+                icon = Icons.Rounded.Palette,
+                selected = uiState.currentDestination == KhizrDestination.THEME_CUSTOMIZER,
+                subtitle = "${theme.displayName} • ${theme.tier.badgeLabel}",
+                theme = theme,
+                onClick = { onNavigate(KhizrDestination.THEME_CUSTOMIZER) },
+                testTag = "drawer_themes"
             )
             DrawerNavRow(
                 label = stringResource(R.string.nav_edit_profile),
                 icon = Icons.Rounded.Edit,
                 selected = uiState.currentDestination == KhizrDestination.PROFILE_EDIT,
+                theme = theme,
                 onClick = { onNavigate(KhizrDestination.PROFILE_EDIT) },
                 testTag = "drawer_edit_profile"
             )
@@ -176,6 +180,7 @@ fun KhizrNavigationDrawerContent(
                 label = stringResource(R.string.nav_chat),
                 icon = Icons.AutoMirrored.Rounded.Chat,
                 selected = uiState.currentDestination == KhizrDestination.AI_CHAT,
+                theme = theme,
                 onClick = { onNavigate(KhizrDestination.AI_CHAT) },
                 testTag = "drawer_ai_chat"
             )
@@ -183,13 +188,24 @@ fun KhizrNavigationDrawerContent(
                 label = "Voice Assistant",
                 icon = Icons.Rounded.GraphicEq,
                 selected = uiState.currentDestination == KhizrDestination.VOICE_ASSISTANT,
+                theme = theme,
                 onClick = { onNavigate(KhizrDestination.VOICE_ASSISTANT) },
                 testTag = "drawer_voice_assistant"
+            )
+            DrawerNavRow(
+                label = stringResource(R.string.nav_live_interaction),
+                icon = Icons.Rounded.Visibility,
+                selected = uiState.currentDestination == KhizrDestination.LIVE_INTERACTION,
+                subtitle = "Screen + Voice Agent",
+                theme = theme,
+                onClick = { onNavigate(KhizrDestination.LIVE_INTERACTION) },
+                testTag = "drawer_live_interaction"
             )
             DrawerNavRow(
                 label = "AI Tools",
                 icon = Icons.Rounded.GridView,
                 selected = uiState.currentDestination == KhizrDestination.AI_TOOLS,
+                theme = theme,
                 onClick = { onNavigate(KhizrDestination.AI_TOOLS) },
                 testTag = "drawer_ai_tools"
             )
@@ -197,6 +213,7 @@ fun KhizrNavigationDrawerContent(
                 label = stringResource(R.string.nav_builder_studio),
                 icon = Icons.Rounded.Code,
                 selected = uiState.currentDestination == KhizrDestination.BUILDER_STUDIO,
+                theme = theme,
                 onClick = { onNavigate(KhizrDestination.BUILDER_STUDIO) },
                 testTag = "drawer_builder_studio"
             )
@@ -204,18 +221,19 @@ fun KhizrNavigationDrawerContent(
                 label = stringResource(R.string.nav_voice_language),
                 icon = Icons.Rounded.RecordVoiceOver,
                 selected = uiState.currentDestination == KhizrDestination.VOICE_SETTINGS,
+                theme = theme,
                 onClick = { onNavigate(KhizrDestination.VOICE_SETTINGS) },
                 testTag = "drawer_voice_settings"
             )
 
-            // Wake Word Toggle Item matching Reference Image 1
+            // Wake Word Toggle Item
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(theme.tileShape)
                     .background(
                         if (uiState.currentDestination == KhizrDestination.WAKE_WORD) {
-                            MetallicGold.copy(alpha = 0.16f)
+                            theme.secondaryAccent.copy(alpha = 0.16f)
                         } else {
                             Color.Transparent
                         }
@@ -229,23 +247,23 @@ fun KhizrNavigationDrawerContent(
                 Icon(
                     imageVector = Icons.Rounded.AutoAwesome,
                     contentDescription = null,
-                    tint = BrightGold,
+                    tint = theme.secondaryAccent,
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
                     text = stringResource(R.string.nav_wake_word),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = SilverChrome,
+                    color = theme.textPrimary,
                     modifier = Modifier.weight(1f)
                 )
                 Switch(
                     checked = uiState.isWakeServiceRunning,
                     onCheckedChange = onToggleWakeWord,
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = FrostWhite,
-                        checkedTrackColor = PulseEmerald,
-                        uncheckedThumbColor = BrushedSilver,
-                        uncheckedTrackColor = TacticalNavy
+                        checkedThumbColor = theme.onPrimaryAccent,
+                        checkedTrackColor = theme.successColor,
+                        uncheckedThumbColor = theme.textSecondary,
+                        uncheckedTrackColor = theme.surfaceContainer
                     ),
                     modifier = Modifier.testTag("drawer_wake_switch")
                 )
@@ -255,6 +273,7 @@ fun KhizrNavigationDrawerContent(
                 label = stringResource(R.string.nav_smart_features),
                 icon = Icons.Rounded.AutoAwesome,
                 selected = uiState.currentDestination == KhizrDestination.SMART_FEATURES,
+                theme = theme,
                 onClick = { onNavigate(KhizrDestination.SMART_FEATURES) },
                 testTag = "drawer_smart_features"
             )
@@ -262,13 +281,33 @@ fun KhizrNavigationDrawerContent(
                 label = stringResource(R.string.nav_smart_actions),
                 icon = Icons.Rounded.Bolt,
                 selected = uiState.currentDestination == KhizrDestination.SMART_ACTIONS,
+                theme = theme,
                 onClick = { onNavigate(KhizrDestination.SMART_ACTIONS) },
                 testTag = "drawer_smart_actions"
+            )
+            DrawerNavRow(
+                label = stringResource(R.string.nav_weather),
+                icon = Icons.Rounded.WbSunny,
+                selected = uiState.currentDestination == KhizrDestination.WEATHER,
+                subtitle = uiState.weatherState.report?.let { "${it.location.name} • ${it.currentTempC.toInt()}°C" },
+                theme = theme,
+                onClick = { onNavigate(KhizrDestination.WEATHER) },
+                testTag = "drawer_weather"
+            )
+            DrawerNavRow(
+                label = stringResource(R.string.nav_subscription),
+                icon = Icons.Rounded.WorkspacePremium,
+                selected = uiState.currentDestination == KhizrDestination.SUBSCRIPTION,
+                subtitle = "Plan: ${uiState.entitlementState.planCode} (${uiState.entitlementState.status})",
+                theme = theme,
+                onClick = { onNavigate(KhizrDestination.SUBSCRIPTION) },
+                testTag = "drawer_subscription"
             )
             DrawerNavRow(
                 label = stringResource(R.string.nav_integrations),
                 icon = Icons.Rounded.Hub,
                 selected = uiState.currentDestination == KhizrDestination.INTEGRATIONS,
+                theme = theme,
                 onClick = { onNavigate(KhizrDestination.INTEGRATIONS) },
                 testTag = "drawer_integrations"
             )
@@ -276,6 +315,7 @@ fun KhizrNavigationDrawerContent(
                 label = stringResource(R.string.nav_notes_todo),
                 icon = Icons.Rounded.Checklist,
                 selected = uiState.currentDestination == KhizrDestination.NOTES,
+                theme = theme,
                 onClick = { onNavigate(KhizrDestination.NOTES) },
                 testTag = "drawer_notes_todo"
             )
@@ -283,6 +323,7 @@ fun KhizrNavigationDrawerContent(
                 label = "Memory Archive",
                 icon = Icons.Rounded.History,
                 selected = uiState.currentDestination == KhizrDestination.HISTORY,
+                theme = theme,
                 onClick = { onNavigate(KhizrDestination.HISTORY) },
                 testTag = "drawer_history"
             )
@@ -290,6 +331,7 @@ fun KhizrNavigationDrawerContent(
                 label = stringResource(R.string.nav_privacy_security),
                 icon = Icons.Rounded.Security,
                 selected = uiState.currentDestination == KhizrDestination.PRIVACY_SECURITY,
+                theme = theme,
                 onClick = { onNavigate(KhizrDestination.PRIVACY_SECURITY) },
                 testTag = "drawer_privacy"
             )
@@ -297,16 +339,17 @@ fun KhizrNavigationDrawerContent(
                 label = stringResource(R.string.nav_about),
                 icon = Icons.Rounded.Info,
                 selected = uiState.currentDestination == KhizrDestination.ABOUT,
+                theme = theme,
                 onClick = { onNavigate(KhizrDestination.ABOUT) },
                 testTag = "drawer_about"
             )
 
             if (onSignOut != null) {
-                HorizontalDivider(color = CyanBorderSubtle, modifier = Modifier.padding(vertical = 6.dp))
+                HorizontalDivider(color = theme.borderSubtle, modifier = Modifier.padding(vertical = 6.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(theme.tileShape)
                         .clickable(onClick = onSignOut)
                         .padding(horizontal = 12.dp, vertical = 12.dp)
                         .testTag("drawer_sign_out"),
@@ -316,13 +359,13 @@ fun KhizrNavigationDrawerContent(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Logout,
                         contentDescription = null,
-                        tint = AlertCoral,
+                        tint = theme.errorColor,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
                         text = stringResource(R.string.action_sign_out),
                         style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = AlertCoral
+                        color = theme.errorColor
                     )
                 }
             }
@@ -335,19 +378,21 @@ private fun DrawerNavRow(
     label: String,
     icon: ImageVector,
     selected: Boolean,
+    theme: KhizrThemeSpec,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    subtitle: String? = null
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(theme.tileShape)
             .background(
                 if (selected) {
                     Brush.horizontalGradient(
                         colors = listOf(
-                            MetallicGold.copy(alpha = 0.24f),
-                            ElectricCyan.copy(alpha = 0.10f)
+                            theme.secondaryAccent.copy(alpha = 0.22f),
+                            theme.primaryAccent.copy(alpha = 0.12f)
                         )
                     )
                 } else {
@@ -355,11 +400,11 @@ private fun DrawerNavRow(
                 }
             )
             .then(
-                if (selected) Modifier.border(1.dp, GoldBorderSubtle, RoundedCornerShape(14.dp))
+                if (selected) Modifier.border(1.dp, theme.borderBright.copy(alpha = 0.6f), theme.tileShape)
                 else Modifier
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp)
+            .padding(horizontal = 12.dp, vertical = 11.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -367,15 +412,28 @@ private fun DrawerNavRow(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (selected) BrightGold else BrushedSilver,
+            tint = if (selected) theme.secondaryAccent else theme.textSecondary,
             modifier = Modifier.size(20.dp)
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge.copy(
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-            ),
-            color = if (selected) FrostWhite else SilverChrome
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                color = if (selected) theme.textPrimary else theme.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = theme.primaryAccent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }

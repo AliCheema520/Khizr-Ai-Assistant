@@ -11,8 +11,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- Optional coarse location for Location & Maps Smart Feature -->
+    <!-- Optional coarse location for Weather & Maps Smart Feature -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Optional user-granted Contacts access for voice contact resolution, calls & WhatsApp chat navigation -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Optional foreground service type for user-initiated Live Screen Understanding via MediaProjection -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- Optional user-granted overlay for non-blocking Live Visual Pointers & Annotations -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Optional user-granted DND policy access for Do Not Disturb control -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- Optional user-granted system settings access for screen brightness control -->
@@ -81,6 +87,8 @@
         <intent>
             <action android:name="android.intent.action.SET_TIMER" />
         </intent>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
     </queries>
 
     <application
@@ -116,6 +124,38 @@
             android:name=".voice.KhizrWakeWordService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <service
+            android:name=".vision.KhizrScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
+        <service
+            android:name=".live.KhizrFloatingPresenceService"
+            android:exported="false" />
+
+        <service
+            android:name=".voice.KhizrNotificationReaderService"
+            android:exported="true"
+            android:label="@string/notification_reader_service_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".live.KhizrAccessibilityService"
+            android:exported="true"
+            android:label="@string/accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/khizr_accessibility_service" />
+        </service>
 
         <receiver
             android:name=".voice.KhizrBootUnlockReceiver"

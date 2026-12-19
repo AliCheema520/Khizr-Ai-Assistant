@@ -25,7 +25,11 @@ enum class KhizrDestination(val route: String) {
     NOTES("notes"),
     BUILDER_STUDIO("builder_studio"),
     PROFILE_SETUP("profile_setup"),
-    PROFILE_EDIT("profile_edit")
+    PROFILE_EDIT("profile_edit"),
+    THEME_CUSTOMIZER("theme_customizer"),
+    WEATHER("weather"),
+    SUBSCRIPTION("subscription"),
+    LIVE_INTERACTION("live_interaction")
 }
 
 enum class BuilderTargetType(
@@ -246,7 +250,8 @@ data class KhizrUserPreferences(
     val quietHoursEnabled: Boolean = false,
     val quietHoursStartHour: Int = 22,
     val quietHoursEndHour: Int = 7,
-    val allowedNotificationPackages: Set<String> = emptySet()
+    val allowedNotificationPackages: Set<String> = emptySet(),
+    val themeCustomization: com.example.ui.theme.KhizrThemeCustomization = com.example.ui.theme.KhizrThemeCustomization()
 ) {
     val selectedVoice: KhizrVoiceOption
         get() = KhizrVoiceCatalog.resolveOrDefault(preferredVoiceId)
@@ -459,3 +464,82 @@ object KhizrDefaults {
         )
     )
 }
+
+data class SubscriptionPlanSpec(
+    val code: String,
+    val title: String,
+    val priceUsdLabel: String,
+    val billingCycleLabel: String,
+    val badge: String?,
+    val maxDevices: Int,
+    val monthlyCredits: Int,
+    val highlights: List<String>
+)
+
+object KhizrSubscriptionCatalog {
+    const val CHEEMAAITECH_PRICING_URL = "https://cheemaaitech.com/khizr/pricing"
+
+    val plans: List<SubscriptionPlanSpec> = listOf(
+        SubscriptionPlanSpec(
+            code = "FREE",
+            title = "Free Core",
+            priceUsdLabel = "$0",
+            billingCycleLabel = "Always Free",
+            badge = null,
+            maxDevices = 1,
+            monthlyCredits = 100,
+            highlights = listOf(
+                "3 Core HUD Themes (Classic Blue, Midnight Black, Neon Purple)",
+                "Dual Male & Female Neural Voices + Offline Fallback",
+                "Smart Device Intents, Weather Dashboard & Notes",
+                "1 Signed-in Android Device"
+            )
+        ),
+        SubscriptionPlanSpec(
+            code = "MONTHLY",
+            title = "KHIZR Pro Monthly",
+            priceUsdLabel = "$10",
+            billingCycleLabel = "per month",
+            badge = "FLEXIBLE",
+            maxDevices = 2,
+            monthlyCredits = 2_500,
+            highlights = listOf(
+                "All 9 Premium & Classic HUD Themes Unlocked",
+                "2,500 Monthly Cloud AI & Vision Credits",
+                "Up to 2 Synced Devices + Priority Support",
+                "Automatic CheemaAiTech Account Sync"
+            )
+        ),
+        SubscriptionPlanSpec(
+            code = "YEARLY",
+            title = "KHIZR Pro Yearly",
+            priceUsdLabel = "$70",
+            billingCycleLabel = "per year (Save 42%)",
+            badge = "POPULAR",
+            maxDevices = 3,
+            monthlyCredits = 2_500,
+            highlights = listOf(
+                "All 9 Premium & Classic HUD Themes Unlocked",
+                "2,500 Monthly Cloud AI & Vision Credits",
+                "Up to 3 Synced Devices + Early Feature Access",
+                "Automatic CheemaAiTech Account Sync"
+            )
+        ),
+        SubscriptionPlanSpec(
+            code = "LIFETIME",
+            title = "KHIZR Founder Lifetime",
+            priceUsdLabel = "$350",
+            billingCycleLabel = "One-time purchase • Never expires",
+            badge = "BEST VALUE",
+            maxDevices = 5,
+            monthlyCredits = 10_000,
+            highlights = listOf(
+                "Permanent Access — Immune to Monthly/Yearly Expiry",
+                "All 9 Themes + All Future Premium HUDs",
+                "10,000 Monthly Priority AI & Screen Vision Credits",
+                "Up to 5 Synced Devices Across Android & Web"
+            )
+        )
+    )
+}
+

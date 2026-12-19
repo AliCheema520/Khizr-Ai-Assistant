@@ -188,20 +188,26 @@ object SmartActionCoordinator {
             )
         }
 
-        // 3. Dial / call missing phone number
+        // 3. Dial / call missing phone number AND no contact name (bare "call karo" / "dial number")
+        val bareCallWords = setOf(
+            "call", "dial", "milao", "karo", "karen", "kro", "phone", "number", "kisi", "ko", "please",
+            "کال", "ملاؤ", "نمبر"
+        )
+        val nonCallTokens = lower.split(Regex("[\\s,.:;!?]+")).filter { it.isNotBlank() && it !in bareCallWords }
         if ((lower.contains("dial") || lower.contains("call") || lower.contains("milao") || clean.contains("ملا")) &&
             clean.count { it.isDigit() } < 3 &&
+            nonCallTokens.isEmpty() &&
             !lower.contains("on-call") && !lower.contains("api call") && !lower.contains("video call app")
         ) {
             return PendingActionClarification(
                 actionType = AutomationActionType.DIAL_NUMBER_DRAFT,
                 originalPrompt = clean,
                 question = when (mode) {
-                    LanguageMode.URDU -> "ڈائلر میں کون سا فون نمبر کھولوں؟ براہِ کرم نمبر بتائیں۔"
-                    LanguageMode.ROMAN_URDU -> "Dialer mein kaun sa phone number kholun? Number batayein."
-                    else -> "Which phone number would you like me to open in the dialer?"
+                    LanguageMode.URDU -> "ڈائلر میں کون سا فون نمبر یا رابطہ کھولوں؟"
+                    LanguageMode.ROMAN_URDU -> "Kis contact ya phone number ko call karni hai?"
+                    else -> "Which contact name or phone number would you like me to open in the dialer?"
                 },
-                exampleHint = "03001234567"
+                exampleHint = "Ali or 03001234567"
             )
         }
 

@@ -24,12 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.example.ui.theme.BrightGold
-import com.example.ui.theme.DeepNavy
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.GoldBorderBright
-import com.example.ui.theme.MetallicGold
-import com.example.ui.theme.ObsidianVoid
+import com.example.ui.theme.LocalKhizrTheme
 
 /**
  * Renders a user's personal profile avatar from either:
@@ -42,9 +37,11 @@ fun KhizrAvatarImage(
     profilePictureData: String?,
     displayName: String,
     size: Dp = 54.dp,
-    borderColor: Color = GoldBorderBright,
+    borderColor: Color = Color.Unspecified,
     modifier: Modifier = Modifier
 ) {
+    val theme = LocalKhizrTheme.current
+    val resolvedBorder = if (borderColor == Color.Unspecified) theme.borderBright else borderColor
     val cleanUrl = profilePictureData?.trim().orEmpty()
     val decodedBitmap = remember(cleanUrl) {
         if (cleanUrl.startsWith("data:image/", ignoreCase = true) && cleanUrl.contains("base64,")) {
@@ -73,10 +70,10 @@ fun KhizrAvatarImage(
             .clip(CircleShape)
             .background(
                 Brush.linearGradient(
-                    colors = listOf(DeepNavy, ObsidianVoid)
+                    colors = listOf(theme.surfaceContainer, theme.voidBackground)
                 )
             )
-            .border(1.5.dp, borderColor, CircleShape),
+            .border(1.5.dp, resolvedBorder, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         when {
@@ -103,9 +100,9 @@ fun KhizrAvatarImage(
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    MetallicGold.copy(alpha = 0.28f),
-                                    ElectricCyan.copy(alpha = 0.14f),
-                                    ObsidianVoid
+                                    theme.secondaryAccent.copy(alpha = 0.28f),
+                                    theme.primaryAccent.copy(alpha = 0.14f),
+                                    theme.surfacePrimary
                                 )
                             )
                         ),
@@ -114,7 +111,7 @@ fun KhizrAvatarImage(
                     Text(
                         text = initials,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = BrightGold
+                        color = theme.secondaryAccent
                     )
                 }
             }

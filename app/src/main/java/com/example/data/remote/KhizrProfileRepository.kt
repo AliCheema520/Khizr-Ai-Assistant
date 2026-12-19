@@ -8,6 +8,7 @@ import com.example.model.LanguageMode
 import com.example.model.ResponseStyle
 import com.example.model.VoiceGender
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -25,15 +26,33 @@ import kotlinx.coroutines.tasks.await
  * Owner-isolated Firestore repository for KHIZR personal profiles & synced voice preferences
  * under `/users/{userId}` on the provisioned enterprise database.
  */
-class KhizrProfileRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+class KhizrProfileRepository private constructor(
+    dbProvider: () -> FirebaseFirestore,
+    authProvider: () -> FirebaseAuth
 ) {
-    constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+    constructor(
+        db: FirebaseFirestore,
+        auth: FirebaseAuth = Firebase.auth
+    ) : this(
+        dbProvider = { db },
+        authProvider = { auth }
     )
+
+    constructor(context: Context) : this(
+        dbProvider = {
+            val appCtx = context.applicationContext
+            if (FirebaseApp.getApps(appCtx).isEmpty()) {
+                FirebaseApp.initializeApp(appCtx)
+            }
+            FirebaseFirestore.getInstance(
+                appCtx.getString(R.string.firestore_database_id)
+            )
+        },
+        authProvider = { Firebase.auth }
+    )
+
+    private val db: FirebaseFirestore by lazy(dbProvider)
+    private val auth: FirebaseAuth by lazy(authProvider)
 
     private fun requireSignedInUser(expectedUserId: String): String {
         val currentUid = auth.currentUser?.uid
@@ -149,6 +168,37 @@ class KhizrProfileRepository(
                     "voicePitch" to voicePitch.toDouble().coerceIn(0.55, 1.20),
                     "autoSpeak" to autoSpeak,
                     "responseStyle" to responseStyle.code,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateThemeCustomization(
+        userId: String,
+        customization: com.example.ui.theme.KhizrThemeCustomization,
+        entitlementState: com.example.ui.theme.KhizrEntitlementState
+    ): Result<Unit> {
+        val path = "users/$userId"
+        return try {
+            val uid = requireSignedInUser(userId)
+            require(entitlementState.isThemeUnlocked(customization.themeId)) {
+                "Theme '${customization.themeId.displayName}' requires an active server-side Premium entitlement."
+            }
+            val docRef = db.collection("users").document(uid)
+            val existing = docRef.get().await()
+            if (!existing.exists()) {
+                return Result.success(Unit)
+            }
+            docRef.update(
+                mapOf(
+                    "themeConfig" to customization.toFirestoreMap(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

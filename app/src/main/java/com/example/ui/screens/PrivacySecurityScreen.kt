@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -16,15 +17,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -49,17 +54,7 @@ import com.example.R
 import com.example.ui.KhizrUiState
 import com.example.ui.components.KhizrGlassCard
 import com.example.ui.components.KhizrTopBar
-import com.example.ui.theme.AlertCoral
-import com.example.ui.theme.BrightGold
-import com.example.ui.theme.BrushedSilver
-import com.example.ui.theme.CyanBorderSubtle
-import com.example.ui.theme.DeepNavy
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.FrostWhite
-import com.example.ui.theme.IceCyan
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PulseEmerald
-import com.example.ui.theme.TelemetrySlate
+import com.example.ui.theme.LocalKhizrTheme
 
 @Composable
 fun PrivacySecurityScreen(
@@ -72,19 +67,26 @@ fun PrivacySecurityScreen(
     onClearAllHistory: () -> Unit,
     onBack: () -> Unit,
     onOpenEditProfile: (() -> Unit)? = null,
+    onRequestContactsPermission: () -> Unit = {},
+    onOpenNotificationSettings: () -> Unit = {},
+    onClearNotificationMemory: () -> Unit = {},
+    onStartScreenSharing: () -> Unit = {},
+    onStopScreenSharing: () -> Unit = {},
+    onRequestLocationPermission: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
 
+    val theme = LocalKhizrTheme.current
     var nameInput by remember(uiState.preferences.userName) { mutableStateOf(uiState.preferences.userName) }
     var showClearDialog by remember { mutableStateOf(false) }
 
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
-            containerColor = DeepNavy,
-            titleContentColor = IceCyan,
-            textContentColor = BrushedSilver,
+            containerColor = theme.surfaceElevated,
+            titleContentColor = theme.primaryAccent,
+            textContentColor = theme.textSecondary,
             title = { Text(stringResource(R.string.history_clear_confirm_title)) },
             text = { Text(stringResource(R.string.history_clear_confirm_body)) },
             confirmButton = {
@@ -94,12 +96,12 @@ fun PrivacySecurityScreen(
                         onClearAllHistory()
                     }
                 ) {
-                    Text(stringResource(R.string.action_delete), color = AlertCoral)
+                    Text(stringResource(R.string.action_delete), color = theme.errorColor)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showClearDialog = false }) {
-                    Text(stringResource(R.string.action_cancel), color = IceCyan)
+                    Text(stringResource(R.string.action_cancel), color = theme.primaryAccent)
                 }
             }
         )
@@ -136,25 +138,26 @@ fun PrivacySecurityScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.Person, contentDescription = null, tint = BrightGold)
-                            Text("Assistant Greeting Name", style = MaterialTheme.typography.titleMedium, color = FrostWhite)
+                            Icon(Icons.Rounded.Person, contentDescription = null, tint = theme.secondaryAccent)
+                            Text("Assistant Greeting Name", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
                         }
                         OutlinedTextField(
                             value = nameInput,
                             onValueChange = { nameInput = it },
                             singleLine = true,
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = BrightGold,
-                                unfocusedBorderColor = CyanBorderSubtle,
-                                focusedTextColor = FrostWhite,
-                                unfocusedTextColor = FrostWhite
+                                focusedBorderColor = theme.secondaryAccent,
+                                unfocusedBorderColor = theme.borderSubtle,
+                                focusedTextColor = theme.textPrimary,
+                                unfocusedTextColor = theme.textPrimary
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
                         Button(
                             onClick = { onUpdateUserName(nameInput) },
                             enabled = nameInput.isNotBlank() && nameInput.trim() != uiState.preferences.userName,
-                            colors = ButtonDefaults.buttonColors(containerColor = BrightGold, contentColor = ObsidianVoid),
+                            shape = theme.buttonShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = theme.secondaryAccent, contentColor = theme.onSecondaryAccent),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Save Greeting Name")
@@ -162,10 +165,11 @@ fun PrivacySecurityScreen(
                         if (onOpenEditProfile != null) {
                             OutlinedButton(
                                 onClick = onOpenEditProfile,
-                                border = BorderStroke(1.dp, CyanBorderSubtle),
+                                shape = theme.buttonShape,
+                                border = BorderStroke(1.dp, theme.borderSubtle),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Edit Full Profile & Avatar", color = IceCyan)
+                                Text("Edit Full Profile & Avatar", color = theme.primaryAccent)
                             }
                         }
                     }
@@ -183,10 +187,10 @@ fun PrivacySecurityScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Rounded.Mic, contentDescription = null, tint = ElectricCyan)
-                                Text("Microphone Control", style = MaterialTheme.typography.titleMedium, color = FrostWhite)
+                                Icon(Icons.Rounded.Mic, contentDescription = null, tint = theme.primaryAccent)
+                                Text("Microphone Control", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
                             }
-                            val permColor = if (uiState.hasMicPermission) PulseEmerald else AlertCoral
+                            val permColor = if (uiState.hasMicPermission) theme.successColor else theme.errorColor
                             Surface(
                                 color = permColor.copy(alpha = 0.16f),
                                 border = BorderStroke(1.dp, permColor.copy(alpha = 0.5f)),
@@ -203,13 +207,14 @@ fun PrivacySecurityScreen(
                         Text(
                             text = "Live status: ${if (uiState.isListening) "Actively capturing audio" else if (uiState.isWakeServiceRunning) "Foreground Hey KHIZR listener active (notification visible)" else "Microphone idle (no background recording)"}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = BrushedSilver
+                            color = theme.textSecondary
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (!uiState.hasMicPermission) {
                                 Button(
                                     onClick = onRequestMicPermission,
-                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianVoid),
+                                    shape = theme.buttonShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent, contentColor = theme.onPrimaryAccent),
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Text("Allow Mic")
@@ -217,18 +222,179 @@ fun PrivacySecurityScreen(
                             } else {
                                 OutlinedButton(
                                     onClick = onOpenWakeWordSettings,
-                                    border = BorderStroke(1.dp, CyanBorderSubtle),
+                                    shape = theme.buttonShape,
+                                    border = BorderStroke(1.dp, theme.borderSubtle),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("Wake Privacy", color = IceCyan)
+                                    Text("Wake Privacy", color = theme.primaryAccent)
                                 }
                             }
                             OutlinedButton(
                                 onClick = onOpenAppSettings,
-                                border = BorderStroke(1.dp, CyanBorderSubtle),
+                                shape = theme.buttonShape,
+                                border = BorderStroke(1.dp, theme.borderSubtle),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Android Settings", color = BrushedSilver)
+                                Text("Android Settings", color = theme.textSecondary)
+                            }
+                        }
+                    }
+                }
+
+                // Opt-In Permissions & Live Privacy Controls (Contacts, Notifications, Screen AI, Location)
+                KhizrGlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Opt-In Mobile & Screen Privacy Controls",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = theme.textPrimary
+                        )
+                        // Contacts Access
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.Contacts, contentDescription = null, tint = theme.primaryAccent)
+                                Column {
+                                    Text("Contacts Lookup", style = MaterialTheme.typography.bodyMedium, color = theme.textPrimary)
+                                    Text("Used only when you ask to call or open someone's chat.", style = MaterialTheme.typography.labelSmall, color = theme.textMuted)
+                                }
+                            }
+                            Text(
+                                text = if (uiState.hasContactsPermission) "GRANTED" else "OFF",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (uiState.hasContactsPermission) theme.successColor else theme.textMuted
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (!uiState.hasContactsPermission) {
+                                Button(
+                                    onClick = onRequestContactsPermission,
+                                    shape = theme.buttonShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent, contentColor = theme.onPrimaryAccent),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                ) {
+                                    Text("Allow Contacts")
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onOpenAppSettings,
+                                shape = theme.buttonShape,
+                                border = BorderStroke(1.dp, theme.borderSubtle),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            ) {
+                                Text("Manage in Settings", color = theme.textSecondary)
+                            }
+                        }
+
+                        HorizontalDivider(color = theme.borderSubtle)
+
+                        // Notification Reader
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = theme.secondaryAccent)
+                                Column {
+                                    Text("Notification Reader (Opt-In)", style = MaterialTheme.typography.bodyMedium, color = theme.textPrimary)
+                                    Text("Keeps at most 25 recent messages in RAM only; never uploaded.", style = MaterialTheme.typography.labelSmall, color = theme.textMuted)
+                                }
+                            }
+                            Text(
+                                text = if (uiState.isNotificationReaderEnabled) "ENABLED" else "DISABLED",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (uiState.isNotificationReaderEnabled) theme.successColor else theme.textMuted
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = onOpenNotificationSettings,
+                                shape = theme.buttonShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = theme.secondaryAccent, contentColor = theme.onSecondaryAccent),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            ) {
+                                Text(if (uiState.isNotificationReaderEnabled) "Notification Access" else "Enable Access")
+                            }
+                            OutlinedButton(
+                                onClick = onClearNotificationMemory,
+                                shape = theme.buttonShape,
+                                border = BorderStroke(1.dp, theme.borderSubtle),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            ) {
+                                Text("Clear Buffer", color = theme.textSecondary)
+                            }
+                        }
+
+                        HorizontalDivider(color = theme.borderSubtle)
+
+                        // Screen Sharing
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.ScreenShare, contentDescription = null, tint = theme.primaryAccent)
+                                Column {
+                                    Text("Live Screen Understanding", style = MaterialTheme.typography.bodyMedium, color = theme.textPrimary)
+                                    Text("Shows persistent Android foreground notification; single-frame only.", style = MaterialTheme.typography.labelSmall, color = theme.textMuted)
+                                }
+                            }
+                            Text(
+                                text = if (uiState.screenCaptureState.isSessionActive) "ACTIVE" else "OFF",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (uiState.screenCaptureState.isSessionActive) theme.successColor else theme.textMuted
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (uiState.screenCaptureState.isSessionActive) {
+                                Button(
+                                    onClick = onStopScreenSharing,
+                                    shape = theme.buttonShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = theme.errorColor, contentColor = theme.textPrimary),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                ) {
+                                    Text("Stop Screen Share")
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = onStartScreenSharing,
+                                    shape = theme.buttonShape,
+                                    border = BorderStroke(1.dp, theme.primaryAccent),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                ) {
+                                    Text("Opt In Screen AI", color = theme.primaryAccent)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onRequestLocationPermission,
+                                shape = theme.buttonShape,
+                                border = BorderStroke(1.dp, theme.borderSubtle),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            ) {
+                                Text(
+                                    text = if (uiState.deviceTelemetry.hasCoarseLocation) "Location: ON" else "Weather Location",
+                                    color = if (uiState.deviceTelemetry.hasCoarseLocation) theme.successColor else theme.textSecondary
+                                )
                             }
                         }
                     }
@@ -241,33 +407,35 @@ fun PrivacySecurityScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.History, contentDescription = null, tint = IceCyan)
-                            Text("Conversation History Controls", style = MaterialTheme.typography.titleMedium, color = FrostWhite)
+                            Icon(Icons.Rounded.History, contentDescription = null, tint = theme.primaryAccent)
+                            Text("Conversation History Controls", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
                         }
                         Text(
                             text = "${uiState.sessions.size} conversation sessions stored locally on your device in Room SQLite.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TelemetrySlate
+                            color = theme.textMuted
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
                                 onClick = onOpenHistory,
-                                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.6f)),
+                                shape = theme.buttonShape,
+                                border = BorderStroke(1.dp, theme.primaryAccent.copy(alpha = 0.6f)),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Open Archive", color = IceCyan)
+                                Text("Open Archive", color = theme.primaryAccent)
                             }
                             OutlinedButton(
                                 onClick = { showClearDialog = true },
                                 enabled = uiState.sessions.isNotEmpty(),
-                                border = BorderStroke(1.dp, AlertCoral.copy(alpha = 0.6f)),
+                                shape = theme.buttonShape,
+                                border = BorderStroke(1.dp, theme.errorColor.copy(alpha = 0.6f)),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("privacy_clear_history_button")
                             ) {
-                                Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = AlertCoral)
+                                Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = theme.errorColor)
                                 Spacer(Modifier.width(4.dp))
-                                Text("Clear All", color = AlertCoral)
+                                Text("Clear All", color = theme.errorColor)
                             }
                         }
                     }
@@ -280,19 +448,19 @@ fun PrivacySecurityScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.Security, contentDescription = null, tint = PulseEmerald)
+                            Icon(Icons.Rounded.Security, contentDescription = null, tint = theme.successColor)
                             Text(
                                 text = "Secure API & Key Configuration",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = FrostWhite
+                                color = theme.textPrimary
                             )
                         }
                         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = BrightGold, modifier = Modifier.padding(top = 2.dp))
+                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = theme.secondaryAccent, modifier = Modifier.padding(top = 2.dp))
                             Text(
                                 text = "KHIZR contains zero hardcoded API keys in Kotlin or Gradle source files. Gemini AI & dual Male/Female neural voice calls route through Firebase AI Logic protected by Firebase App Check.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = BrushedSilver
+                                color = theme.textSecondary
                             )
                         }
                     }
@@ -317,17 +485,17 @@ fun PrivacySecurityScreen(
                         Text(
                             text = "Build Profile & Data Safety",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = FrostWhite
+                            color = theme.textPrimary
                         )
                         Text(
-                            text = "Edition: $variantLabel\nApp ID: ${BuildConfig.APPLICATION_ID}\nApp Check: $appCheckLabel\nAutomation: Intent-Based (No Accessibility/Notification Access)\nCloud Backup: Disabled (local Room & DataStore stay on-device)",
+                            text = "Edition: $variantLabel\nApp ID: ${BuildConfig.APPLICATION_ID}\nApp Check: $appCheckLabel\nAutomation: Intent-Based + Opt-In Notification Reader & MediaProjection (Zero Accessibility Service)\nCloud Backup: Disabled (local Room & DataStore stay on-device)",
                             style = MaterialTheme.typography.bodySmall,
-                            color = IceCyan
+                            color = theme.primaryAccent
                         )
                         Text(
                             text = "Only prompts, voice clips, or photos you explicitly submit are transmitted over TLS to Firebase AI Logic. Coarse location is strictly optional; manual Maps search works without it.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TelemetrySlate
+                            color = theme.textMuted
                         )
                     }
                 }
@@ -341,13 +509,13 @@ fun PrivacySecurityScreen(
                             Text(
                                 text = "Recent Smart Action Security Log",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = FrostWhite
+                                color = theme.textPrimary
                             )
                             uiState.recentActionHistory.take(5).forEach { entry ->
                                 val color = when (entry.outcome) {
-                                    com.example.intelligence.SecurityActionOutcome.EXECUTED -> PulseEmerald
-                                    com.example.intelligence.SecurityActionOutcome.AWAITING_CONFIRMATION -> BrightGold
-                                    else -> AlertCoral
+                                    com.example.intelligence.SecurityActionOutcome.EXECUTED -> theme.successColor
+                                    com.example.intelligence.SecurityActionOutcome.AWAITING_CONFIRMATION -> theme.secondaryAccent
+                                    else -> theme.errorColor
                                 }
                                 Text(
                                     text = "[${entry.outcome.name}] ${entry.actionName}: ${entry.detail}",

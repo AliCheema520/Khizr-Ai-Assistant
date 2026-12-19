@@ -58,16 +58,7 @@ import com.example.model.LanguageMode
 import com.example.ui.KhizrUiState
 import com.example.ui.components.KhizrGlassCard
 import com.example.ui.components.KhizrTopBar
-import com.example.ui.theme.AlertCoral
-import com.example.ui.theme.CyanBorderBright
-import com.example.ui.theme.CyanBorderSubtle
-import com.example.ui.theme.DeepNavy
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.FrostWhite
-import com.example.ui.theme.IceCyan
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.TacticalNavy
-import com.example.ui.theme.TelemetrySlate
+import com.example.ui.theme.LocalKhizrTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -84,6 +75,7 @@ fun HistoryScreen(
 ) {
     BackHandler(onBack = onBackToVoice)
 
+    val theme = LocalKhizrTheme.current
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showClearDialog by remember { mutableStateOf(false) }
 
@@ -102,9 +94,9 @@ fun HistoryScreen(
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
-            containerColor = DeepNavy,
-            titleContentColor = IceCyan,
-            textContentColor = TelemetrySlate,
+            containerColor = theme.surfaceElevated,
+            titleContentColor = theme.primaryAccent,
+            textContentColor = theme.textSecondary,
             title = { Text(stringResource(R.string.history_clear_confirm_title)) },
             text = { Text(stringResource(R.string.history_clear_confirm_body)) },
             confirmButton = {
@@ -116,7 +108,7 @@ fun HistoryScreen(
                 ) {
                     Text(
                         text = stringResource(R.string.action_delete),
-                        color = AlertCoral
+                        color = theme.errorColor
                     )
                 }
             },
@@ -124,7 +116,7 @@ fun HistoryScreen(
                 TextButton(onClick = { showClearDialog = false }) {
                     Text(
                         text = stringResource(R.string.action_cancel),
-                        color = IceCyan
+                        color = theme.primaryAccent
                     )
                 }
             }
@@ -150,14 +142,14 @@ fun HistoryScreen(
                     if (uiState.sessions.isNotEmpty()) {
                         OutlinedButton(
                             onClick = { showClearDialog = true },
-                            border = BorderStroke(1.dp, AlertCoral.copy(alpha = 0.55f)),
-                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, theme.errorColor.copy(alpha = 0.55f)),
+                            shape = theme.buttonShape,
                             modifier = Modifier.testTag("history_clear_all_button")
                         ) {
                             Text(
                                 text = stringResource(R.string.history_clear_all),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = AlertCoral
+                                color = theme.errorColor
                             )
                         }
                     }
@@ -180,14 +172,14 @@ fun HistoryScreen(
                         Text(
                             text = stringResource(R.string.history_search_placeholder),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = TelemetrySlate
+                            color = theme.textMuted
                         )
                     },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = null,
-                            tint = ElectricCyan
+                            tint = theme.primaryAccent
                         )
                     },
                     trailingIcon = {
@@ -199,20 +191,20 @@ fun HistoryScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = stringResource(R.string.history_clear_search),
-                                    tint = TelemetrySlate
+                                    tint = theme.textMuted
                                 )
                             }
                         }
                     },
                     singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = FrostWhite),
-                    shape = RoundedCornerShape(14.dp),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = theme.textPrimary),
+                    shape = theme.tileShape,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ElectricCyan,
-                        unfocusedBorderColor = CyanBorderSubtle,
-                        focusedContainerColor = TacticalNavy.copy(alpha = 0.72f),
-                        unfocusedContainerColor = TacticalNavy.copy(alpha = 0.52f),
-                        cursorColor = ElectricCyan
+                        focusedBorderColor = theme.primaryAccent,
+                        unfocusedBorderColor = theme.borderSubtle,
+                        focusedContainerColor = theme.surfaceContainer.copy(alpha = 0.72f),
+                        unfocusedContainerColor = theme.surfaceContainer.copy(alpha = 0.52f),
+                        cursorColor = theme.primaryAccent
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -240,14 +232,14 @@ fun HistoryScreen(
                                 modifier = Modifier
                                     .size(56.dp)
                                     .clip(CircleShape)
-                                    .background(ElectricCyan.copy(alpha = 0.14f))
-                                    .border(1.dp, ElectricCyan, CircleShape),
+                                    .background(theme.primaryAccent.copy(alpha = 0.14f))
+                                    .border(1.dp, theme.primaryAccent, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = if (isSearchNoMatch) Icons.Rounded.Search else Icons.Rounded.History,
                                     contentDescription = null,
-                                    tint = IceCyan,
+                                    tint = theme.primaryAccent,
                                     modifier = Modifier.size(28.dp)
                                 )
                             }
@@ -257,7 +249,7 @@ fun HistoryScreen(
                                     else R.string.history_empty_title
                                 ),
                                 style = MaterialTheme.typography.headlineSmall,
-                                color = IceCyan
+                                color = theme.primaryAccent
                             )
                             Text(
                                 text = if (isSearchNoMatch) {
@@ -266,7 +258,7 @@ fun HistoryScreen(
                                     stringResource(R.string.history_empty_subtitle)
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = TelemetrySlate
+                                color = theme.textMuted
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Button(
@@ -274,10 +266,10 @@ fun HistoryScreen(
                                     if (isSearchNoMatch) searchQuery = "" else onStartChat()
                                 },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = ElectricCyan,
-                                    contentColor = ObsidianVoid
+                                    containerColor = theme.primaryAccent,
+                                    contentColor = theme.onPrimaryAccent
                                 ),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = theme.buttonShape,
                                 modifier = Modifier.testTag(
                                     if (isSearchNoMatch) "history_clear_search_button"
                                     else "history_start_chat_button"
@@ -325,6 +317,7 @@ private fun SessionHistoryCard(
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val theme = LocalKhizrTheme.current
     val langLabel = LanguageMode.fromCode(session.languageCode).shortCode
     KhizrGlassCard(
         highlighted = isActive,
@@ -348,28 +341,28 @@ private fun SessionHistoryCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        color = ElectricCyan.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, CyanBorderBright.copy(alpha = 0.5f)),
+                        color = theme.primaryAccent.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, theme.borderBright.copy(alpha = 0.5f)),
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
                             text = langLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = IceCyan,
+                            color = theme.primaryAccent,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                     Text(
                         text = "${session.messageCount} msgs • ${formatSessionDate(session.updatedAt)}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TelemetrySlate
+                        color = theme.textMuted
                     )
                 }
 
                 UrduAwareText(
                     text = session.title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = FrostWhite,
+                    color = theme.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -378,7 +371,7 @@ private fun SessionHistoryCard(
                     UrduAwareText(
                         text = session.lastMessagePreview,
                         style = MaterialTheme.typography.bodySmall,
-                        color = TelemetrySlate,
+                        color = theme.textSecondary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -396,7 +389,7 @@ private fun SessionHistoryCard(
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
                     contentDescription = stringResource(R.string.history_delete_session_desc),
-                    tint = TelemetrySlate
+                    tint = theme.textMuted
                 )
             }
         }

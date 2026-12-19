@@ -73,21 +73,7 @@ import com.example.ui.components.KhizrAtmosphereBackground
 import com.example.ui.components.KhizrAvatarImage
 import com.example.ui.components.KhizrGlassCard
 import com.example.ui.components.KhizrTopBar
-import com.example.ui.theme.AlertCoral
-import com.example.ui.theme.AlertCoralContainer
-import com.example.ui.theme.BrightGold
-import com.example.ui.theme.BrushedSilver
-import com.example.ui.theme.CyanBorderSubtle
-import com.example.ui.theme.DeepNavy
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.FrostWhite
-import com.example.ui.theme.GoldBorderBright
-import com.example.ui.theme.IceCyan
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PulseEmerald
-import com.example.ui.theme.SilverChrome
-import com.example.ui.theme.TacticalNavy
-import com.example.ui.theme.TelemetrySlate
+import com.example.ui.theme.LocalKhizrTheme
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -119,6 +105,7 @@ fun ProfileSetupEditScreen(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val theme = LocalKhizrTheme.current
 
     val existingProfile = uiState.activeProfile
     val initialFullName = remember(existingProfile?.fullName, uiState.preferences.fullName, suggestedFullName) {
@@ -203,18 +190,18 @@ fun ProfileSetupEditScreen(
                         Text(
                             text = stringResource(R.string.profile_setup_title),
                             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                            color = FrostWhite
+                            color = theme.textPrimary
                         )
                         Text(
                             text = stringResource(R.string.profile_setup_subtitle),
                             style = MaterialTheme.typography.bodySmall,
-                            color = BrushedSilver
+                            color = theme.textSecondary
                         )
                         if (!accountEmail.isNullOrBlank()) {
                             Text(
                                 text = "Signed in as $accountEmail",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = IceCyan
+                                color = theme.primaryAccent
                             )
                         }
                     }
@@ -234,15 +221,15 @@ fun ProfileSetupEditScreen(
                 ) {
                     if (!effectiveError.isNullOrBlank()) {
                         Surface(
-                            color = AlertCoralContainer.copy(alpha = 0.9f),
-                            border = BorderStroke(1.dp, AlertCoral),
-                            shape = RoundedCornerShape(14.dp),
+                            color = theme.errorContainerColor.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, theme.errorColor),
+                            shape = theme.tileShape,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 text = effectiveError,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = FrostWhite,
+                                color = theme.textPrimary,
                                 modifier = Modifier.padding(14.dp)
                             )
                         }
@@ -274,12 +261,12 @@ fun ProfileSetupEditScreen(
                                     Text(
                                         text = "Profile Photo (Optional)",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = FrostWhite
+                                        color = theme.textPrimary
                                     )
                                     Text(
                                         text = "Synced across KHIZR Android and CheemaAiTech",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = BrushedSilver
+                                        color = theme.textSecondary
                                     )
                                 }
                             }
@@ -294,8 +281,8 @@ fun ProfileSetupEditScreen(
                                         )
                                     },
                                     enabled = !isProcessingPhoto && !uiState.isSavingProfile,
-                                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.7f)),
-                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, theme.primaryAccent.copy(alpha = 0.7f)),
+                                    shape = theme.buttonShape,
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
@@ -304,22 +291,22 @@ fun ProfileSetupEditScreen(
                                     if (isProcessingPhoto) {
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(16.dp),
-                                            color = IceCyan,
+                                            color = theme.primaryAccent,
                                             strokeWidth = 2.dp
                                         )
                                         Spacer(Modifier.width(8.dp))
-                                        Text("Processing…", color = IceCyan)
+                                        Text("Processing…", color = theme.primaryAccent)
                                     } else {
                                         Icon(
                                             imageVector = Icons.Rounded.PhotoLibrary,
                                             contentDescription = null,
-                                            tint = IceCyan,
+                                            tint = theme.primaryAccent,
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         Text(
                                             text = if (photoData.isNullOrBlank()) "Upload Photo" else "Replace Photo",
-                                            color = IceCyan
+                                            color = theme.primaryAccent
                                         )
                                     }
                                 }
@@ -331,8 +318,8 @@ fun ProfileSetupEditScreen(
                                             clearPhotoRequested = true
                                         },
                                         enabled = !isProcessingPhoto && !uiState.isSavingProfile,
-                                        border = BorderStroke(1.dp, AlertCoral.copy(alpha = 0.65f)),
-                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, theme.errorColor.copy(alpha = 0.65f)),
+                                        shape = theme.buttonShape,
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
                                             .testTag("profile_remove_photo_button")
@@ -340,11 +327,11 @@ fun ProfileSetupEditScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.DeleteOutline,
                                             contentDescription = "Remove profile picture",
-                                            tint = AlertCoral,
+                                            tint = theme.errorColor,
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Remove", color = AlertCoral)
+                                        Text("Remove", color = theme.errorColor)
                                     }
                                 }
                             }
@@ -362,7 +349,7 @@ fun ProfileSetupEditScreen(
                             Text(
                                 text = "Personal Identity",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = SilverChrome
+                                color = theme.textPrimary
                             )
                             OutlinedTextField(
                                 value = fullName,
@@ -374,12 +361,12 @@ fun ProfileSetupEditScreen(
                                 label = { Text("Full Name") },
                                 singleLine = true,
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = BrightGold,
-                                    unfocusedBorderColor = CyanBorderSubtle,
-                                    focusedTextColor = FrostWhite,
-                                    unfocusedTextColor = FrostWhite,
-                                    focusedLabelColor = BrightGold,
-                                    unfocusedLabelColor = BrushedSilver
+                                    focusedBorderColor = theme.secondaryAccent,
+                                    unfocusedBorderColor = theme.borderSubtle,
+                                    focusedTextColor = theme.textPrimary,
+                                    unfocusedTextColor = theme.textPrimary,
+                                    focusedLabelColor = theme.secondaryAccent,
+                                    unfocusedLabelColor = theme.textSecondary
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -395,12 +382,12 @@ fun ProfileSetupEditScreen(
                                 label = { Text("Preferred Display Name (How KHIZR addresses you)") },
                                 singleLine = true,
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = ElectricCyan,
-                                    unfocusedBorderColor = CyanBorderSubtle,
-                                    focusedTextColor = FrostWhite,
-                                    unfocusedTextColor = FrostWhite,
-                                    focusedLabelColor = ElectricCyan,
-                                    unfocusedLabelColor = BrushedSilver
+                                    focusedBorderColor = theme.primaryAccent,
+                                    unfocusedBorderColor = theme.borderSubtle,
+                                    focusedTextColor = theme.textPrimary,
+                                    unfocusedTextColor = theme.textPrimary,
+                                    focusedLabelColor = theme.primaryAccent,
+                                    unfocusedLabelColor = theme.textSecondary
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -420,7 +407,7 @@ fun ProfileSetupEditScreen(
                             Text(
                                 text = "Preferred Language",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = SilverChrome
+                                color = theme.textPrimary
                             )
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
@@ -430,15 +417,15 @@ fun ProfileSetupEditScreen(
                                 LanguageMode.entries.forEach { mode ->
                                     val selected = mode == selectedLanguage
                                     Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (selected) ElectricCyan.copy(alpha = 0.2f) else DeepNavy.copy(alpha = 0.7f),
+                                        shape = theme.buttonShape,
+                                        color = if (selected) theme.primaryAccent.copy(alpha = 0.2f) else theme.surfaceContainer.copy(alpha = 0.7f),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (selected) ElectricCyan else CyanBorderSubtle
+                                            if (selected) theme.primaryAccent else theme.borderSubtle
                                         ),
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(theme.buttonShape)
                                             .clickable { selectedLanguage = mode }
                                             .testTag("profile_lang_${mode.code.lowercase()}")
                                     ) {
@@ -449,7 +436,7 @@ fun ProfileSetupEditScreen(
                                             Text(
                                                 text = mode.displayName,
                                                 style = MaterialTheme.typography.labelLarge,
-                                                color = if (selected) IceCyan else FrostWhite
+                                                color = if (selected) theme.primaryAccent else theme.textPrimary
                                             )
                                         }
                                     }
@@ -473,19 +460,19 @@ fun ProfileSetupEditScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.RecordVoiceOver,
                                     contentDescription = null,
-                                    tint = BrightGold,
+                                    tint = theme.secondaryAccent,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
                                     text = "Preferred Assistant Voice",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = SilverChrome
+                                    color = theme.textPrimary
                                 )
                             }
                             Text(
                                 text = "Choose a genuine Male or Female voice. KHIZR never uses pitch-shifting to fake voices.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = TelemetrySlate
+                                color = theme.textMuted
                             )
 
                             Row(
@@ -495,16 +482,16 @@ fun ProfileSetupEditScreen(
                                 VoiceGender.entries.forEach { gender ->
                                     val isTabSelected = gender == selectedGender
                                     Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (isTabSelected) BrightGold.copy(alpha = 0.22f) else DeepNavy.copy(alpha = 0.7f),
+                                        shape = theme.tileShape,
+                                        color = if (isTabSelected) theme.secondaryAccent.copy(alpha = 0.22f) else theme.surfaceContainer.copy(alpha = 0.7f),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isTabSelected) GoldBorderBright else CyanBorderSubtle
+                                            if (isTabSelected) theme.borderBright else theme.borderSubtle
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
                                             .heightIn(min = 48.dp)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(theme.tileShape)
                                             .clickable {
                                                 selectedGender = gender
                                                 if (selectedVoice.gender != gender) {
@@ -520,7 +507,7 @@ fun ProfileSetupEditScreen(
                                             Text(
                                                 text = "${gender.displayName} Voices",
                                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                                color = if (isTabSelected) BrightGold else SilverChrome
+                                                color = if (isTabSelected) theme.secondaryAccent else theme.textPrimary
                                             )
                                         }
                                     }
@@ -538,15 +525,15 @@ fun ProfileSetupEditScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 56.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(theme.tileShape)
                                         .background(
-                                            if (isChosen) PulseEmerald.copy(alpha = 0.14f)
-                                            else TacticalNavy.copy(alpha = 0.65f)
+                                            if (isChosen) theme.successColor.copy(alpha = 0.14f)
+                                            else theme.surfaceContainer.copy(alpha = 0.65f)
                                         )
                                         .border(
                                             1.dp,
-                                            if (isChosen) PulseEmerald else CyanBorderSubtle,
-                                            RoundedCornerShape(12.dp)
+                                            if (isChosen) theme.successColor else theme.borderSubtle,
+                                            theme.tileShape
                                         )
                                         .clickable { selectedVoice = voice }
                                         .testTag("profile_voice_option_${voice.id.lowercase()}")
@@ -558,24 +545,24 @@ fun ProfileSetupEditScreen(
                                         Text(
                                             text = voice.labelWithGender,
                                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = if (isChosen) FrostWhite else SilverChrome
+                                            color = theme.textPrimary
                                         )
                                         Text(
                                             text = voice.subtitle,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = BrushedSilver
+                                            color = theme.textSecondary
                                         )
                                         Text(
                                             text = voice.supportedLanguagesSummary,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = IceCyan
+                                            color = theme.primaryAccent
                                         )
                                     }
                                     if (isChosen) {
                                         Icon(
                                             imageVector = Icons.Rounded.CheckCircle,
                                             contentDescription = "Selected voice",
-                                            tint = PulseEmerald
+                                            tint = theme.successColor
                                         )
                                     }
                                     IconButton(
@@ -595,7 +582,7 @@ fun ProfileSetupEditScreen(
                                         Icon(
                                             imageVector = if (isThisPreviewing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
                                             contentDescription = if (isThisPreviewing) "Stop preview" else "Preview ${voice.displayName}",
-                                            tint = ElectricCyan
+                                            tint = theme.primaryAccent
                                         )
                                     }
                                 }
@@ -627,10 +614,10 @@ fun ProfileSetupEditScreen(
                         },
                         enabled = !uiState.isSavingProfile && !isProcessingPhoto,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = BrightGold,
-                            contentColor = ObsidianVoid
+                            containerColor = theme.secondaryAccent,
+                            contentColor = theme.onSecondaryAccent
                         ),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = theme.buttonShape,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(54.dp)
@@ -639,7 +626,7 @@ fun ProfileSetupEditScreen(
                         if (uiState.isSavingProfile) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
-                                color = ObsidianVoid,
+                                color = theme.onSecondaryAccent,
                                 strokeWidth = 2.dp
                             )
                             Spacer(Modifier.width(10.dp))
@@ -659,8 +646,8 @@ fun ProfileSetupEditScreen(
                         OutlinedButton(
                             onClick = onSignOut,
                             enabled = !uiState.isSavingProfile,
-                            border = BorderStroke(1.dp, AlertCoral.copy(alpha = 0.7f)),
-                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, theme.errorColor.copy(alpha = 0.7f)),
+                            shape = theme.buttonShape,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
@@ -669,14 +656,14 @@ fun ProfileSetupEditScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Logout,
                                 contentDescription = null,
-                                tint = AlertCoral,
+                                tint = theme.errorColor,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = stringResource(R.string.action_sign_out),
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = AlertCoral
+                                color = theme.errorColor
                             )
                         }
                     }

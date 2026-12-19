@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated KHIZR user personal identity and synced language & dual-voice preferences shared between Android and CheemaAiTech web.",
+      "description": "Authenticated KHIZR user personal identity and synced language, dual-voice, and theme customization preferences shared between Android and CheemaAiTech web.",
       "type": "object",
       "properties": {
         "userId": {
@@ -61,6 +61,10 @@
           "type": "boolean",
           "description": "True once the user completes first-time profile setup."
         },
+        "themeConfig": {
+          "type": "object",
+          "description": "Optional user-selected 9-theme system configuration & customizer overrides."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -69,7 +73,7 @@
         "updatedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp of the last profile or voice update (FieldValue.serverTimestamp())."
+          "description": "Server timestamp of the last profile, voice, or theme update (FieldValue.serverTimestamp())."
         }
       },
       "required": [
@@ -87,6 +91,100 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserEntitlement": {
+      "title": "UserEntitlement",
+      "description": "Server-managed premium theme entitlement document; strictly read-only for clients and written only by trusted backend services.",
+      "type": "object",
+      "properties": {
+        "tier": {
+          "type": "string",
+          "enum": ["FREE", "PREMIUM", "PRO", "VIP", "FOUNDER", "MONTHLY", "YEARLY", "LIFETIME"]
+        },
+        "premiumThemesUnlocked": {
+          "type": "boolean",
+          "description": "When true, all 6 premium themes are unlocked for this UID."
+        },
+        "unlockedThemeIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional explicit list of unlocked premium theme IDs."
+        }
+      },
+      "required": ["tier", "premiumThemesUnlocked"]
+    },
+    "UserSubscription": {
+      "title": "UserSubscription",
+      "description": "Server-managed KHIZR subscription state synced from verified CheemaAiTech payment webhooks; strictly read-only for Android/web clients.",
+      "type": "object",
+      "properties": {
+        "planCode": {
+          "type": "string",
+          "enum": ["FREE", "MONTHLY", "YEARLY", "LIFETIME"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "LIFETIME_ACTIVE", "EXPIRED", "REVOKED"]
+        },
+        "isLifetime": {
+          "type": "boolean"
+        },
+        "purchasedAtMillis": {
+          "type": "number"
+        },
+        "expiresAtMillis": {
+          "type": "number"
+        },
+        "usageUsed": {
+          "type": "number"
+        },
+        "usageLimit": {
+          "type": "number"
+        },
+        "maxDevices": {
+          "type": "number"
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": ["planCode", "status", "isLifetime"]
+    },
+    "UserDevice": {
+      "title": "UserDevice",
+      "description": "Signed-in Android/web client heartbeat record for active device count visibility.",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "platform": { "type": "string", "enum": ["android", "web", "ios"] },
+        "appVersion": { "type": "string" },
+        "lastSeenAt": { "type": "number" }
+      },
+      "required": ["deviceId", "deviceName", "platform", "appVersion", "lastSeenAt"]
+    },
+    "PricingConfig": {
+      "title": "PricingConfig",
+      "description": "Read-only subscription catalog metadata published by CheemaAiTech backend.",
+      "type": "object",
+      "properties": {
+        "monthlyUsd": { "type": "number" },
+        "yearlyUsd": { "type": "number" },
+        "lifetimeUsd": { "type": "number" }
+      }
+    },
+    "AndroidReleaseConfig": {
+      "title": "AndroidReleaseConfig",
+      "description": "Read-only Android release metadata (latest versionCode, download URL, SHA-256 checksum) published by admin.",
+      "type": "object",
+      "properties": {
+        "versionName": { "type": "string" },
+        "versionCode": { "type": "number" },
+        "downloadUrl": { "type": "string" },
+        "sha256": { "type": "string" }
+      }
     }
   },
   "firestore": {
@@ -94,7 +192,37 @@
       "schema": {
         "$ref": "#/entities/UserProfile"
       },
-      "description": "Owner-isolated personal profile and synced assistant voice/language preferences per authenticated user."
+      "description": "Owner-isolated personal profile and synced assistant voice/language/theme preferences per authenticated user."
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": {
+        "$ref": "#/entities/UserDevice"
+      },
+      "description": "Owner-writable device heartbeat entry for displaying active connected devices."
+    },
+    "/entitlements/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserEntitlement"
+      },
+      "description": "Server-provisioned premium entitlement state readable only by its owner."
+    },
+    "/subscriptions/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserSubscription"
+      },
+      "description": "Server-provisioned subscription plan, validity, and quota metadata readable only by its owner."
+    },
+    "/config/{docId}": {
+      "schema": {
+        "$ref": "#/entities/PricingConfig"
+      },
+      "description": "Signed-in read-only global pricing/config metadata."
+    },
+    "/releases/{docId}": {
+      "schema": {
+        "$ref": "#/entities/AndroidReleaseConfig"
+      },
+      "description": "Signed-in read-only Android APK release verification metadata."
     }
   }
 }
