@@ -1189,6 +1189,14 @@ private fun KhizrAuthenticatedAppContent(
                                         onStopScreenSharing = { viewModel.stopScreenCapture(context) },
                                         onRequestLocationPermission = {
                                             locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                        },
+                                        isAccessibilityEnabled = liveState.isAccessibilityEnabled,
+                                        isOverlayPermissionGranted = liveState.isFloatingOverlayPermissionGranted,
+                                        onOpenAccessibilitySettings = {
+                                            KhizrAccessibilityStore.openAccessibilitySettings(context)
+                                        },
+                                        onOpenOverlaySettings = {
+                                            KhizrFloatingOverlayController.openOverlayPermissionSettings(context)
                                         }
                                     )
 

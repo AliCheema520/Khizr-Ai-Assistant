@@ -167,6 +167,10 @@
         </receiver>
 
         <receiver
+            android:name=".voice.KhizrBootNotificationActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".widget.KhizrQuickWidgetProvider"
             android:exported="true"
             android:label="@string/widget_name">

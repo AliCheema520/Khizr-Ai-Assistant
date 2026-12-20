@@ -1016,7 +1016,7 @@ class KhizrAiRepository {
 
         val fields = parseFlatJsonObject(cleaned)
         if (fields == null) {
-            runCatching { Log.w(TAG, "Unexpected non-JSON transcription output: $rawJson") }
+            runCatching { Log.w(TAG, "Unexpected non-JSON transcription output (len=${rawJson.length})") }
             return AudioTranscriptionResult(
                 transcript = "",
                 diagnosticReason = "Malformed transcription response from Gemini."

@@ -35,22 +35,13 @@ class KhizrBootUnlockReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
+        if (action != Intent.ACTION_BOOT_COMPLETED &&
+            action != Intent.ACTION_MY_PACKAGE_REPLACED &&
+            action != Intent.ACTION_USER_PRESENT
+        ) {
+            return
+        }
         val appContext = context.applicationContext
-
-        if (action == ACTION_PAUSE_BOOT_NOTIFICATION) {
-            dismissStandbyNotification(appContext)
-            runCatching {
-                KhizrAssistantRuntime.getInstance(appContext).pauseAlwaysActive(notifyService = false)
-            }
-            return
-        }
-        if (action == ACTION_STOP_BOOT_NOTIFICATION) {
-            dismissStandbyNotification(appContext)
-            runCatching {
-                KhizrAssistantRuntime.getInstance(appContext).stopAlwaysActiveCompletely(notifyService = true)
-            }
-            return
-        }
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
@@ -150,7 +141,7 @@ class KhizrBootUnlockReceiver : BroadcastReceiver() {
             val pauseIntent = PendingIntent.getBroadcast(
                 context,
                 203,
-                Intent(context, KhizrBootUnlockReceiver::class.java).apply {
+                Intent(context, KhizrBootNotificationActionReceiver::class.java).apply {
                     action = ACTION_PAUSE_BOOT_NOTIFICATION
                 },
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -159,7 +150,7 @@ class KhizrBootUnlockReceiver : BroadcastReceiver() {
             val stopIntent = PendingIntent.getBroadcast(
                 context,
                 204,
-                Intent(context, KhizrBootUnlockReceiver::class.java).apply {
+                Intent(context, KhizrBootNotificationActionReceiver::class.java).apply {
                     action = ACTION_STOP_BOOT_NOTIFICATION
                 },
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -188,6 +179,30 @@ class KhizrBootUnlockReceiver : BroadcastReceiver() {
         fun dismissStandbyNotification(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
             runCatching { nm.cancel(STANDBY_NOTIFICATION_ID) }
+        }
+    }
+}
+
+/**
+ * Non-exported receiver strictly for internal standby-notification Pause/Stop PendingIntents.
+ */
+class KhizrBootNotificationActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val action = intent?.action ?: return
+        val appContext = context.applicationContext
+        when (action) {
+            KhizrBootUnlockReceiver.ACTION_PAUSE_BOOT_NOTIFICATION -> {
+                KhizrBootUnlockReceiver.dismissStandbyNotification(appContext)
+                runCatching {
+                    KhizrAssistantRuntime.getInstance(appContext).pauseAlwaysActive(notifyService = false)
+                }
+            }
+            KhizrBootUnlockReceiver.ACTION_STOP_BOOT_NOTIFICATION -> {
+                KhizrBootUnlockReceiver.dismissStandbyNotification(appContext)
+                runCatching {
+                    KhizrAssistantRuntime.getInstance(appContext).stopAlwaysActiveCompletely(notifyService = true)
+                }
+            }
         }
     }
 }

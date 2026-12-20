@@ -17,9 +17,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -73,6 +75,10 @@ fun PrivacySecurityScreen(
     onStartScreenSharing: () -> Unit = {},
     onStopScreenSharing: () -> Unit = {},
     onRequestLocationPermission: () -> Unit = {},
+    isAccessibilityEnabled: Boolean = false,
+    isOverlayPermissionGranted: Boolean = false,
+    onOpenAccessibilitySettings: () -> Unit = {},
+    onOpenOverlaySettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -80,6 +86,39 @@ fun PrivacySecurityScreen(
     val theme = LocalKhizrTheme.current
     var nameInput by remember(uiState.preferences.userName) { mutableStateOf(uiState.preferences.userName) }
     var showClearDialog by remember { mutableStateOf(false) }
+    var showNotificationDisclosure by remember { mutableStateOf(false) }
+
+    if (showNotificationDisclosure) {
+        AlertDialog(
+            onDismissRequest = { showNotificationDisclosure = false },
+            containerColor = theme.surfaceElevated,
+            titleContentColor = theme.primaryAccent,
+            textContentColor = theme.textSecondary,
+            title = { Text("Enable Notification Access?") },
+            text = {
+                Text(
+                    "KHIZR uses opt-in Notification Access so you can ask to read or reply to incoming chat messages.\n\n" +
+                        "• OTPs, 2FA verification codes, banking/payment alerts, and protected app notifications are automatically ignored.\n" +
+                        "• Up to 25 recent messages stay strictly in memory (never written to disk or uploaded) and clear immediately on disconnect or Clear Buffer."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showNotificationDisclosure = false
+                        onOpenNotificationSettings()
+                    }
+                ) {
+                    Text("Continue to Settings", color = theme.primaryAccent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNotificationDisclosure = false }) {
+                    Text(stringResource(R.string.action_cancel), color = theme.textSecondary)
+                }
+            }
+        )
+    }
 
     if (showClearDialog) {
         AlertDialog(
@@ -312,7 +351,7 @@ fun PrivacySecurityScreen(
                                 Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = theme.secondaryAccent)
                                 Column {
                                     Text("Notification Reader (Opt-In)", style = MaterialTheme.typography.bodyMedium, color = theme.textPrimary)
-                                    Text("Keeps at most 25 recent messages in RAM only; never uploaded.", style = MaterialTheme.typography.labelSmall, color = theme.textMuted)
+                                    Text("Max 25 chat messages in RAM only; OTP & banking alerts ignored.", style = MaterialTheme.typography.labelSmall, color = theme.textMuted)
                                 }
                             }
                             Text(
@@ -323,7 +362,10 @@ fun PrivacySecurityScreen(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
-                                onClick = onOpenNotificationSettings,
+                                onClick = {
+                                    if (uiState.isNotificationReaderEnabled) onOpenNotificationSettings()
+                                    else showNotificationDisclosure = true
+                                },
                                 shape = theme.buttonShape,
                                 colors = ButtonDefaults.buttonColors(containerColor = theme.secondaryAccent, contentColor = theme.onSecondaryAccent),
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
@@ -394,6 +436,78 @@ fun PrivacySecurityScreen(
                                 Text(
                                     text = if (uiState.deviceTelemetry.hasCoarseLocation) "Location: ON" else "Weather Location",
                                     color = if (uiState.deviceTelemetry.hasCoarseLocation) theme.successColor else theme.textSecondary
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = theme.borderSubtle)
+
+                        // Accessibility & Floating Presence Overlay
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.AccessibilityNew, contentDescription = null, tint = theme.primaryAccent)
+                                Column {
+                                    Text("Accessibility Screen Assistant", style = MaterialTheme.typography.bodyMedium, color = theme.textPrimary)
+                                    Text("Opt-in UI help during Live Sessions; blocks passwords, OTPs & banking apps.", style = MaterialTheme.typography.labelSmall, color = theme.textMuted)
+                                }
+                            }
+                            Text(
+                                text = if (isAccessibilityEnabled) "ENABLED" else "OFF",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isAccessibilityEnabled) theme.successColor else theme.textMuted
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.Layers, contentDescription = null, tint = theme.secondaryAccent)
+                                Column {
+                                    Text("Floating KHIZR Overlay", style = MaterialTheme.typography.bodyMedium, color = theme.textPrimary)
+                                    Text("Optional floating control bubble; auto-hides on sensitive screens.", style = MaterialTheme.typography.labelSmall, color = theme.textMuted)
+                                }
+                            }
+                            Text(
+                                text = if (isOverlayPermissionGranted) "READY" else "OFF",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isOverlayPermissionGranted) theme.successColor else theme.textMuted
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = onOpenAccessibilitySettings,
+                                shape = theme.buttonShape,
+                                border = BorderStroke(1.dp, if (isAccessibilityEnabled) theme.successColor else theme.borderSubtle),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("privacy_accessibility_button")
+                            ) {
+                                Text(
+                                    text = if (isAccessibilityEnabled) "Manage Access" else "Accessibility",
+                                    color = if (isAccessibilityEnabled) theme.successColor else theme.textSecondary
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onOpenOverlaySettings,
+                                shape = theme.buttonShape,
+                                border = BorderStroke(1.dp, if (isOverlayPermissionGranted) theme.secondaryAccent else theme.borderSubtle),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("privacy_overlay_button")
+                            ) {
+                                Text(
+                                    text = if (isOverlayPermissionGranted) "Manage Overlay" else "Floating Overlay",
+                                    color = if (isOverlayPermissionGranted) theme.secondaryAccent else theme.textSecondary
                                 )
                             }
                         }

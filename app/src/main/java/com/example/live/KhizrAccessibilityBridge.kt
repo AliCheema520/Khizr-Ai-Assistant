@@ -41,6 +41,9 @@ object KhizrAccessibilityStore {
     private val _visibleElements = MutableStateFlow<List<LiveUiElement>>(emptyList())
     val visibleElements: StateFlow<List<LiveUiElement>> = _visibleElements.asStateFlow()
 
+    private val _isProtectedScreenActive = MutableStateFlow(false)
+    val isProtectedScreenActive: StateFlow<Boolean> = _isProtectedScreenActive.asStateFlow()
+
     private val _manualInterruptionEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val manualInterruptionEvents: SharedFlow<String> = _manualInterruptionEvents.asSharedFlow()
 
@@ -58,12 +61,23 @@ object KhizrAccessibilityStore {
         _isConnected.value = service != null
         if (service == null) {
             _visibleElements.value = emptyList()
+            _isProtectedScreenActive.value = false
         }
     }
 
-    internal fun updateSnapshot(pkg: String, elements: List<LiveUiElement>) {
+    internal fun setProtectedScreenActive(pkg: String, isProtected: Boolean) {
         if (pkg.isNotBlank()) _activePackage.value = pkg
-        _visibleElements.value = elements.take(40)
+        _isProtectedScreenActive.value = isProtected
+        if (isProtected) {
+            _visibleElements.value = emptyList()
+        }
+    }
+
+    internal fun updateSnapshot(pkg: String, elements: List<LiveUiElement>, hasProtectedNode: Boolean = false) {
+        if (pkg.isNotBlank()) _activePackage.value = pkg
+        val pkgProtected = pkg != "com.android.vending" && KhizrSafetyGuard.isProtectedSensitivePackage(pkg)
+        _isProtectedScreenActive.value = pkgProtected || hasProtectedNode
+        _visibleElements.value = if (pkgProtected) emptyList() else elements.take(40)
     }
 
     internal fun emitManualInterruptionIfUserInitiated(eventType: Int, pkg: String, nowMs: Long = System.currentTimeMillis()) {
@@ -178,14 +192,21 @@ class KhizrAccessibilityService : AccessibilityService() {
     fun refreshVisibleElements(pkgHint: String = ""): List<LiveUiElement> {
         val root = rootInActiveWindow ?: return emptyList()
         val pkg = pkgHint.ifBlank { root.packageName?.toString().orEmpty() }
+        // Never scrape UI hierarchy from protected banking, wallet, authenticator, or security screens
+        if (pkg != "com.android.vending" && KhizrSafetyGuard.isProtectedSensitivePackage(pkg)) {
+            KhizrAccessibilityStore.setProtectedScreenActive(pkg, true)
+            return emptyList()
+        }
         val dm = resources.displayMetrics
         val w = dm.widthPixels.coerceAtLeast(1).toFloat()
         val h = dm.heightPixels.coerceAtLeast(1).toFloat()
         val list = mutableListOf<LiveUiElement>()
         val rect = Rect()
+        var foundPasswordNode = false
 
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || depth > 14 || list.size >= 40) return
+            if (node.isPassword) foundPasswordNode = true
             val label = (node.text?.toString() ?: node.contentDescription?.toString()).orEmpty().trim()
             val interesting = node.isClickable || node.isEditable || node.isPassword ||
                 (label.isNotBlank() && label.length <= 64)
@@ -220,7 +241,7 @@ class KhizrAccessibilityService : AccessibilityService() {
         }
 
         runCatching { visit(root, 0) }
-        KhizrAccessibilityStore.updateSnapshot(pkg, list)
+        KhizrAccessibilityStore.updateSnapshot(pkg, list, hasProtectedNode = foundPasswordNode)
         return list
     }
 
@@ -232,6 +253,27 @@ class KhizrAccessibilityService : AccessibilityService() {
         val beforePkg = rootInActiveWindow?.packageName?.toString().orEmpty()
         val beforeElements = refreshVisibleElements(beforePkg)
         val beforeSig = KhizrAccessibilityStore.computeElementsSignature(beforeElements)
+
+        // Defense-in-depth: enforce KhizrSafetyGuard directly inside the AccessibilityService
+        val targetIsPassword = beforeElements.any {
+            it.isPasswordField &&
+                action.targetLabel.isNotBlank() &&
+                it.label.equals(action.targetLabel, ignoreCase = true)
+        }
+        val guardDecision = KhizrSafetyGuard.evaluate(
+            action = action,
+            activePackage = beforePkg,
+            screenSummary = "",
+            targetIsPasswordField = targetIsPassword
+        )
+        if (guardDecision.risk == LiveSafetyRisk.BLOCKED_RESTRICTED) {
+            return ScreenActionExecutionResult(
+                dispatched = false,
+                verifiedChanged = false,
+                message = guardDecision.reason,
+                activePackageAfter = beforePkg
+            )
+        }
 
         val dispatched = when (action.type) {
             LiveScreenActionType.NAVIGATE_BACK -> performGlobalAction(GLOBAL_ACTION_BACK)
@@ -280,8 +322,10 @@ class KhizrAccessibilityService : AccessibilityService() {
         h: Int
     ): Boolean {
         val targetMatch = KhizrAccessibilityStore.findBestMatchingElement(action.targetLabel, elements)
+        if (targetMatch?.isPasswordField == true) return false
         val normX = action.targetX ?: targetMatch?.bounds?.centerX ?: return false
         val normY = action.targetY ?: targetMatch?.bounds?.centerY ?: return false
+        if (KhizrSafetyGuard.isTapInsideProtectedNode(normX, normY, elements)) return false
 
         // Duplicate-click protection
         val clickKey = "${action.targetLabel}|${(normX * 20).toInt()},${(normY * 20).toInt()}"

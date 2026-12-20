@@ -181,10 +181,15 @@ class KhizrNotificationReaderService : NotificationListenerService() {
         val body = bigText.ifBlank { text }.ifBlank { subText }
         if (title.isBlank() && body.isBlank()) return
 
+        // Never store OTPs, 2FA verification codes, banking/payment alerts, or protected security notifications
+        if (isSensitiveFinancialOrOtpNotification(pkg, title, body, notif.category)) {
+            return
+        }
+
         val summaryOnly = isSummaryOrEncryptedPlaceholder(body)
         val appLabel = resolveAppLabel(pkg)
 
-        val replyHandle = extractReplyHandle(notif)
+        val replyHandle = extractReplyHandle(pkg, notif)
         KhizrNotificationStore.recordNotification(
             message = CapturedNotificationMessage(
                 key = sbn.key,
@@ -207,13 +212,14 @@ class KhizrNotificationReaderService : NotificationListenerService() {
         }.getOrNull()?.takeIf { it.isNotBlank() } ?: pkg.substringAfterLast('.')
     }
 
-    private fun extractReplyHandle(notif: Notification): NotificationReplyHandle? {
+    private fun extractReplyHandle(pkg: String, notif: Notification): NotificationReplyHandle? {
+        if (!isMessagingNotification(pkg, notif)) return null
         val actions = notif.actions ?: return null
         for (action in actions) {
             val remoteInputs = action.remoteInputs ?: continue
-            val directInput = remoteInputs.firstOrNull { it.allowFreeFormInput } ?: remoteInputs.firstOrNull()
+            val directInput = remoteInputs.firstOrNull { it.allowFreeFormInput } ?: continue
             val intent = action.actionIntent
-            if (directInput != null && intent != null) {
+            if (intent != null) {
                 return NotificationReplyHandle(
                     actionIntent = intent,
                     remoteInput = directInput
@@ -223,7 +229,28 @@ class KhizrNotificationReaderService : NotificationListenerService() {
         return null
     }
 
+    private fun isMessagingNotification(pkg: String, notif: Notification): Boolean {
+        if (notif.category == Notification.CATEGORY_MESSAGE) return true
+        val lowerPkg = pkg.lowercase(Locale.ROOT)
+        if (KNOWN_MESSAGING_PACKAGES.any { lowerPkg == it }) return true
+        return notif.extras?.containsKey(Notification.EXTRA_MESSAGES) == true
+    }
+
     companion object {
+        private val KNOWN_MESSAGING_PACKAGES = setOf(
+            "com.whatsapp",
+            "com.whatsapp.w4b",
+            "org.telegram.messenger",
+            "com.facebook.orca",
+            "org.thoughtcrime.securesms",
+            "com.google.android.apps.messaging",
+            "com.samsung.android.messaging",
+            "com.viber.voip",
+            "com.instagram.android",
+            "com.discord",
+            "com.slack"
+        )
+
         private val SUMMARY_OR_HIDDEN_PATTERNS = listOf(
             Regex("(?i)^\\d+\\s+new\\s+messages?$"),
             Regex("(?i)^checking\\s+for\\s+(new\\s+)?messages.*"),
@@ -231,6 +258,33 @@ class KhizrNotificationReaderService : NotificationListenerService() {
             Regex("(?i).*sensitive\\s+notification.*"),
             Regex("(?i).*unlock\\s+to\\s+view.*")
         )
+
+        private val SENSITIVE_OTP_OR_FINANCIAL_PATTERNS = listOf(
+            Regex("(?iu)\\b(otp|one[- ]time\\s+pass(word|code)|2fa\\s+code|two[- ]factor)\\b"),
+            Regex("(?iu)\\b(verification|security|login|sign[- ]?in|confirmation)\\s+code\\b.{0,24}\\b\\d{4,8}\\b"),
+            Regex("(?iu)\\b\\d{4,8}\\b.{0,24}\\b(is\\s+your\\s+(otp|verification|security|login|pin)\\s+code|verification\\s+code)\\b"),
+            Regex("(?iu)\\b(do\\s+not\\s+share\\s+(this|your)\\s+(code|otp|pin)|never\\s+share\\s+your\\s+otp)\\b"),
+            Regex("(?iu)\\b(cvv|cvc|card\\s+ending\\s+in|account\\s+(debited|credited)|transaction\\s+alert|upi\\s+pin|atm\\s+pin|mpin)\\b"),
+            Regex("(?iu)\\b(rs\\.?|pkr|usd|\\$)\\s?[\\d,]+(?:\\.\\d{2})?\\s+(debited|credited|transferred|withdrawn)\\b")
+        )
+
+        fun isSensitiveFinancialOrOtpNotification(
+            packageName: String,
+            title: String,
+            body: String,
+            category: String? = null
+        ): Boolean {
+            if (com.example.live.KhizrSafetyGuard.isProtectedSensitivePackage(packageName)) {
+                return true
+            }
+            val combined = "$title $body"
+            if (category == Notification.CATEGORY_SYSTEM &&
+                SENSITIVE_OTP_OR_FINANCIAL_PATTERNS.any { it.containsMatchIn(combined) }
+            ) {
+                return true
+            }
+            return SENSITIVE_OTP_OR_FINANCIAL_PATTERNS.any { it.containsMatchIn(combined) }
+        }
 
         fun isSummaryOrEncryptedPlaceholder(body: String): Boolean {
             val clean = body.trim()

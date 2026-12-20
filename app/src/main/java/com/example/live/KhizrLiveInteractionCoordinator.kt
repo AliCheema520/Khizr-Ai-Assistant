@@ -541,7 +541,10 @@ class KhizrLiveInteractionCoordinator(
                     )
                     break
                 }
-                if (!_state.value.isScreenStreamPaused && _state.value.phase == LiveSessionPhase.STREAMING_ACTIVE) {
+                if (!_state.value.isScreenStreamPaused &&
+                    _state.value.phase == LiveSessionPhase.STREAMING_ACTIVE &&
+                    !KhizrAccessibilityStore.isProtectedScreenActive.value
+                ) {
                     val bmp = KhizrScreenCaptureManager.captureSingleFrame().getOrNull()
                     if (bmp != null) {
                         val pkg = KhizrAccessibilityStore.activePackage.value

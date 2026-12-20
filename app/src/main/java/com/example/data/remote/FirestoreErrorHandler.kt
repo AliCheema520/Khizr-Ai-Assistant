@@ -28,25 +28,22 @@ fun handleFirestoreError(
 
     val currentUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
 
-    val providerInfoList = currentUser?.providerData?.map { provider ->
-        JSONObject().apply {
-            put("providerId", provider.providerId)
-            put("email", provider.email)
-        }
-    } ?: emptyList()
+    val providerIdList = currentUser?.providerData?.map { it.providerId } ?: emptyList()
 
     val authInfoJson = JSONObject().apply {
-        put("userId", currentUser?.uid)
-        put("email", currentUser?.email)
-        put("emailVerified", currentUser?.isEmailVerified)
-        put("tenantId", currentUser?.tenantId)
-        put("providerInfo", JSONArray(providerInfoList))
+        put("isSignedIn", currentUser != null)
+        put("emailVerified", currentUser?.isEmailVerified ?: false)
+        put("providerIds", JSONArray(providerIdList))
     }
 
+    val sanitizedPath = path?.split("/")?.mapIndexed { idx, seg ->
+        if (idx > 0 && seg.length >= 20) "<redacted>" else seg
+    }?.joinToString("/")
+
     val errorInfoJson = JSONObject().apply {
-        put("error", rootError.message ?: rootError.toString())
+        put("error", rootError.message ?: rootError.javaClass.simpleName)
         put("operationType", operationType.value)
-        put("path", path)
+        put("path", sanitizedPath)
         put("authInfo", authInfoJson)
     }
 

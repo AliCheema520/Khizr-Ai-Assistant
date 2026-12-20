@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
@@ -31,12 +32,19 @@ class KhizrFloatingPresenceService : Service() {
     override fun onCreate() {
         super.onCreate()
         collectJob = scope.launch {
-            KhizrPresenceStateManager.snapshot.collectLatest { snap ->
+            combine(
+                KhizrPresenceStateManager.snapshot,
+                KhizrAccessibilityStore.isProtectedScreenActive
+            ) { snap, isProtected -> snap to isProtected }.collectLatest { (snap, isProtected) ->
                 if (!snap.isSessionActive ||
                     snap.isOverlayHiddenByUser ||
+                    isProtected ||
                     !KhizrFloatingOverlayController.canDrawOverlays(this@KhizrFloatingPresenceService)
                 ) {
                     KhizrFloatingLogoController.hide()
+                    if (isProtected) {
+                        KhizrFloatingOverlayController.hide()
+                    }
                 } else {
                     KhizrFloatingLogoController.showOrUpdate(this@KhizrFloatingPresenceService, snap)
                 }

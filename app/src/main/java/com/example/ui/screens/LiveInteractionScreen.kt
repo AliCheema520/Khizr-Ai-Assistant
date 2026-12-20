@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -124,8 +125,88 @@ fun LiveInteractionScreen(
 ) {
     val theme = LocalKhizrTheme.current
     var commandText by remember { mutableStateOf("") }
+    var showAccessibilityDisclosure by remember { mutableStateOf(false) }
+    var showOverlayDisclosure by remember { mutableStateOf(false) }
 
     BackHandler(onBack = onBack)
+
+    if (showAccessibilityDisclosure) {
+        AlertDialog(
+            onDismissRequest = { showAccessibilityDisclosure = false },
+            containerColor = theme.surfacePrimary,
+            titleContentColor = theme.primaryAccent,
+            textContentColor = theme.textSecondary,
+            title = { Text("Enable KHIZR Screen Assistant?") },
+            text = {
+                Text(
+                    "KHIZR uses Android Accessibility ONLY while you run an active Live Interaction session to read visible interface controls and perform user-approved taps, typing, scrolling, or back navigation.\n\n" +
+                        "• Password, PIN, OTP, authenticator, banking, and permission screens are automatically blocked.\n" +
+                        "• Screen contents are never saved to disk or monitored in the background.\n" +
+                        "• You can pause, take manual control, or disable this anytime in Android Settings."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showAccessibilityDisclosure = false
+                        onOpenAccessibilitySettings()
+                    },
+                    shape = theme.buttonShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = theme.primaryAccent,
+                        contentColor = theme.onPrimaryAccent
+                    ),
+                    modifier = Modifier.testTag("live_accessibility_disclosure_confirm")
+                ) {
+                    Text("Continue to Settings")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAccessibilityDisclosure = false }) {
+                    Text("Cancel", color = theme.textSecondary)
+                }
+            }
+        )
+    }
+
+    if (showOverlayDisclosure) {
+        AlertDialog(
+            onDismissRequest = { showOverlayDisclosure = false },
+            containerColor = theme.surfacePrimary,
+            titleContentColor = theme.secondaryAccent,
+            textContentColor = theme.textSecondary,
+            title = { Text("Allow Floating KHIZR Presence?") },
+            text = {
+                Text(
+                    "Display Over Other Apps lets KHIZR show its floating crowned K control bubble and non-blocking visual pointers while an authorized session is active.\n\n" +
+                        "• Annotation pointers never block or intercept your touches.\n" +
+                        "• The floating bubble automatically hides over password, banking, authenticator, and permission screens.\n" +
+                        "• Optional: without it, KHIZR continues using the in-app presence emblem."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showOverlayDisclosure = false
+                        onOpenOverlaySettings()
+                    },
+                    shape = theme.buttonShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = theme.secondaryAccent,
+                        contentColor = theme.onSecondaryAccent
+                    ),
+                    modifier = Modifier.testTag("live_overlay_disclosure_confirm")
+                ) {
+                    Text("Continue to Settings")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOverlayDisclosure = false }) {
+                    Text("Cancel", color = theme.textSecondary)
+                }
+            }
+        )
+    }
 
     val phaseBadgeColor = when (liveState.phase) {
         LiveSessionPhase.STREAMING_ACTIVE -> theme.successColor
@@ -263,7 +344,10 @@ fun LiveInteractionScreen(
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(
-                            onClick = onOpenOverlaySettings,
+                            onClick = {
+                                if (liveState.isFloatingOverlayPermissionGranted) onOpenOverlaySettings()
+                                else showOverlayDisclosure = true
+                            },
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Text("Enable", color = theme.secondaryAccent)
@@ -307,7 +391,10 @@ fun LiveInteractionScreen(
                     accent = if (liveState.isAccessibilityEnabled) theme.successColor else theme.warningColor,
                     theme = theme,
                     testTag = "live_status_accessibility",
-                    onClick = onOpenAccessibilitySettings
+                    onClick = {
+                        if (liveState.isAccessibilityEnabled) onOpenAccessibilitySettings()
+                        else showAccessibilityDisclosure = true
+                    }
                 )
                 StatusActionChip(
                     label = if (liveState.isFloatingOverlayPermissionGranted) "Overlay: READY" else "Overlay: Grant",
@@ -315,7 +402,10 @@ fun LiveInteractionScreen(
                     accent = if (liveState.isFloatingOverlayPermissionGranted) theme.primaryAccent else theme.textMuted,
                     theme = theme,
                     testTag = "live_status_overlay",
-                    onClick = onOpenOverlaySettings
+                    onClick = {
+                        if (liveState.isFloatingOverlayPermissionGranted) onOpenOverlaySettings()
+                        else showOverlayDisclosure = true
+                    }
                 )
             }
 

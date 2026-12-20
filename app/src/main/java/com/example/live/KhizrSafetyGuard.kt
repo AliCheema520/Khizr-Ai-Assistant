@@ -26,8 +26,69 @@ object KhizrSafetyGuard {
     private val BLOCKED_PACKAGES = setOf(
         "com.google.android.apps.authenticator2",
         "com.authy.authy",
-        "com.android.vending" // Play Store purchases require explicit manual user tap
+        "com.android.vending", // Play Store purchases require explicit manual user tap
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller",
+        "com.android.keychain",
+        "com.google.android.gms.auth",
+        "com.agilebits.onepassword",
+        "com.x8bit.bitwarden",
+        "com.lastpass.lpandroid",
+        "com.dashlane",
+        "keepass2android.keepass2android"
     )
+
+    // Strict segment-based matching avoids false positives on normal apps (e.g., WhatsApp, YouTube, Settings)
+    private val SENSITIVE_PACKAGE_TOKENS = listOf(
+        "authenticator", "password", "passkey", "keychain", "credential", "biometric",
+        "banking", ".bank", "bank.", "mobibank", "mobilebank", "ibanking",
+        "wallet", "jazzcash", "easypaisa", "sadapay", "nayapay", "hblmobile",
+        "meezan", "ubldigital", "alfalah", "mcbmobile", "paypal", "paytm",
+        "phonepe", "paisa", "upi", "gpay", "cashapp", "venmo", "revolut", "stripe",
+        "binance", "coinbase", "metamask", "trustwallet", "myhbl", "alfapay",
+        "konnect", "raast", "payoneer", "skrill", "wise"
+    )
+
+    private val NON_SENSITIVE_ALLOWLIST = setOf(
+        "com.aistudio.khizr.kzrmqx",
+        "com.aistudio.khizr.kzrmqx.play",
+        "com.whatsapp",
+        "com.whatsapp.w4b",
+        "com.google.android.youtube",
+        "com.android.settings",
+        "com.android.chrome",
+        "com.google.android.gm",
+        "com.google.android.apps.maps",
+        "com.spotify.music"
+    )
+
+    /**
+     * Returns true when [packageName] belongs to an authenticator, password manager,
+     * Android permission/security prompt, or recognized banking/payment/wallet app.
+     */
+    fun isProtectedSensitivePackage(packageName: String): Boolean {
+        val pkg = packageName.trim().lowercase(Locale.ROOT)
+        if (pkg.isEmpty() || pkg in NON_SENSITIVE_ALLOWLIST) return false
+        if (pkg in BLOCKED_PACKAGES) return true
+        return SENSITIVE_PACKAGE_TOKENS.any { pkg.contains(it) }
+    }
+
+    /**
+     * Returns true when normalized tap coordinates ([normX], [normY]) fall inside any visible password field.
+     */
+    fun isTapInsideProtectedNode(
+        normX: Float,
+        normY: Float,
+        elements: List<LiveUiElement>
+    ): Boolean {
+        return elements.any { el ->
+            el.isPasswordField &&
+                normX in el.bounds.left..el.bounds.right &&
+                normY in el.bounds.top..el.bounds.bottom
+        }
+    }
 
     fun evaluate(
         action: PlannedScreenAction,
@@ -49,18 +110,27 @@ object KhizrSafetyGuard {
                 reason = "Password / PIN fields are protected. Please type sensitive credentials manually."
             )
         }
+        if (activePackage.trim().lowercase(Locale.ROOT) == "com.android.vending") {
+            if (action.type == LiveScreenActionType.TAP &&
+                (combinedText.contains("buy") || combinedText.contains("install") || combinedText.contains("pay") || combinedText.contains("code"))
+            ) {
+                return SafetyDecision(
+                    risk = LiveSafetyRisk.BLOCKED_RESTRICTED,
+                    reason = "Purchases and authenticator codes require manual user interaction."
+                )
+            }
+        } else if (action.type in setOf(LiveScreenActionType.TAP, LiveScreenActionType.TYPE_TEXT) &&
+            isProtectedSensitivePackage(activePackage)
+        ) {
+            return SafetyDecision(
+                risk = LiveSafetyRisk.BLOCKED_RESTRICTED,
+                reason = "Protected banking, wallet, authenticator, or security screen detected. Please complete this step manually."
+            )
+        }
         if (RESTRICTED_PATTERNS.any { it.containsMatchIn(combinedText) }) {
             return SafetyDecision(
                 risk = LiveSafetyRisk.BLOCKED_RESTRICTED,
                 reason = "Restricted security or authentication screen detected (CAPTCHA / OTP / login bypass blocked). Please complete this step manually."
-            )
-        }
-        if (action.type == LiveScreenActionType.TAP && activePackage in BLOCKED_PACKAGES &&
-            (combinedText.contains("buy") || combinedText.contains("install") || combinedText.contains("pay") || combinedText.contains("code"))
-        ) {
-            return SafetyDecision(
-                risk = LiveSafetyRisk.BLOCKED_RESTRICTED,
-                reason = "Purchases and authenticator codes require manual user interaction."
             )
         }
 
