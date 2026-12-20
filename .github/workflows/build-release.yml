@@ -111,28 +111,57 @@ jobs:
               print(f"::error::{secret_name} is not valid Firebase google-services.json content.")
               sys.exit(1)
 
+          def validate_client_and_web_oauth(data, expected_pkg, source_label):
+              clients = data.get("client") or []
+              matching = [
+                  c for c in clients
+                  if (c.get("client_info") or {}).get("android_client_info", {}).get("package_name") == expected_pkg
+              ]
+              if not matching:
+                  pkgs = [
+                      (c.get("client_info") or {}).get("android_client_info", {}).get("package_name", "<missing>")
+                      for c in clients
+                  ]
+                  print(f"::error::{source_label} must include package '{expected_pkg}'. Found: {pkgs}")
+                  sys.exit(1)
+              c = matching[0]
+              has_web = any(
+                  e.get("client_type") == 3 and str(e.get("client_id", "")).strip()
+                  for e in (c.get("oauth_client") or [])
+              ) or any(
+                  e.get("client_type") == 3 and str(e.get("client_id", "")).strip()
+                  for e in ((c.get("services") or {}).get("appinvite_service", {}).get("other_platform_oauth_client") or [])
+              )
+              if not has_web:
+                  print(
+                      f"::error::{source_label} for '{expected_pkg}' is missing an OAuth Web Client (client_type=3), "
+                      f"required to generate R.string.default_web_client_id for Google Sign-In. "
+                      f"Enable Google Sign-In in Firebase Console, add your SHA-1 fingerprint, and re-download google-services.json."
+                  )
+                  sys.exit(1)
+              print(f"Validated {source_label}: package '{expected_pkg}' and OAuth Web Client (client_type=3) are present.")
+
           os.makedirs("app/src/release", exist_ok=True)
           release_data = parse_gs_json(os.environ.get("GOOGLE_SERVICES_RELEASE_JSON"), "GOOGLE_SERVICES_RELEASE_JSON")
           if release_data is None:
               print("::error::Missing GOOGLE_SERVICES_RELEASE_JSON secret for Play Store app ID com.aistudio.khizr.kzrmqx.play.")
               sys.exit(1)
 
-          pkgs = [
-              c.get("client_info", {}).get("android_client_info", {}).get("package_name", "")
-              for c in release_data.get("client", [])
-          ]
-          if "com.aistudio.khizr.kzrmqx.play" not in pkgs:
-              print(f"::error::GOOGLE_SERVICES_RELEASE_JSON must include package com.aistudio.khizr.kzrmqx.play. Found: {pkgs}")
-              sys.exit(1)
-
+          validate_client_and_web_oauth(release_data, "com.aistudio.khizr.kzrmqx.play", "GOOGLE_SERVICES_RELEASE_JSON")
           with open("app/src/release/google-services.json", "w", encoding="utf-8") as f:
               json.dump(release_data, f, indent=2)
 
           if not os.path.exists("app/google-services.json"):
               debug_data = parse_gs_json(os.environ.get("GOOGLE_SERVICES_JSON"), "GOOGLE_SERVICES_JSON")
-              if debug_data is not None:
-                  with open("app/google-services.json", "w", encoding="utf-8") as f:
-                      json.dump(debug_data, f, indent=2)
+              if debug_data is None:
+                  print("::error::Missing app/google-services.json and GOOGLE_SERVICES_JSON secret for debug unit tests.")
+                  sys.exit(1)
+              validate_client_and_web_oauth(debug_data, "com.aistudio.khizr.kzrmqx", "GOOGLE_SERVICES_JSON")
+              with open("app/google-services.json", "w", encoding="utf-8") as f:
+                  json.dump(debug_data, f, indent=2)
+          else:
+              debug_data = parse_gs_json(open("app/google-services.json", "r", encoding="utf-8-sig").read(), "app/google-services.json")
+              validate_client_and_web_oauth(debug_data, "com.aistudio.khizr.kzrmqx", "app/google-services.json")
           PY
 
       - name: Set up Gradle
@@ -145,6 +174,34 @@ jobs:
           if [ -f ./gradlew ]; then
             chmod +x ./gradlew
           fi
+
+      - name: Verify Google Services Generates default_web_client_id
+        run: |
+          if [ -f ./gradlew ]; then
+            ./gradlew :app:processDebugGoogleServices :app:processReleaseGoogleServices --no-daemon --stacktrace
+          else
+            gradle :app:processDebugGoogleServices :app:processReleaseGoogleServices --no-daemon --stacktrace
+          fi
+          python3 - <<'PY'
+          import os, sys, xml.etree.ElementTree as ET
+
+          for variant, path in (
+              ("debug", "app/build/generated/res/processDebugGoogleServices/values/values.xml"),
+              ("release", "app/build/generated/res/processReleaseGoogleServices/values/values.xml"),
+          ):
+              if not os.path.exists(path):
+                  print(f"::error::Missing generated file {path} for {variant} build.")
+                  sys.exit(1)
+              root = ET.parse(path).getroot()
+              found = any(
+                  el.attrib.get("name") == "default_web_client_id" and (el.text or "").strip()
+                  for el in root.findall("string")
+              )
+              if not found:
+                  print(f"::error::R.string.default_web_client_id was not generated for {variant} build.")
+                  sys.exit(1)
+              print(f"Verified: {variant} Google Services generated non-empty default_web_client_id.")
+          PY
 
       - name: Run Unit Tests and Build Signed Release AAB
         env:

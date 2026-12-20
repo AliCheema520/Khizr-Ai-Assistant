@@ -45,26 +45,22 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
+          SOURCE_LABEL="app/google-services.json"
           if [ ! -f app/google-services.json ]; then
             if [ -n "$GOOGLE_SERVICES_JSON" ]; then
               printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              SOURCE_LABEL="GOOGLE_SERVICES_JSON secret"
             else
               echo "::error::Missing app/google-services.json. Copy app/google-services.json into GitHub Repository Secret GOOGLE_SERVICES_JSON (Settings -> Secrets and variables -> Actions)."
               exit 1
             fi
           fi
-          python3 - <<'PY'
-          import base64, json, re, sys
+          SOURCE_LABEL="$SOURCE_LABEL" python3 - <<'PY'
+          import base64, json, os, re, sys
 
+          EXPECTED_PKG = "com.aistudio.khizr.kzrmqx"
+          SOURCE_LABEL = os.environ.get("SOURCE_LABEL", "app/google-services.json")
           raw = open("app/google-services.json", "r", encoding="utf-8-sig").read().strip()
-
-          def try_save(text):
-              data = json.loads(text)
-              if isinstance(data, dict) and data.get("project_info", {}).get("project_id"):
-                  with open("app/google-services.json", "w", encoding="utf-8") as f:
-                      json.dump(data, f, indent=2)
-                  return True
-              return False
 
           def strip_line_nums(s):
               if re.match(r"^\s*1[:\s]+\{", s):
@@ -81,40 +77,80 @@ jobs:
                   items.append("{" + base + "}")
               return items
 
-          for candidate in candidates_for(raw):
+          def parse_json_object(text):
+              for candidate in candidates_for(text):
+                  try:
+                      data = json.loads(candidate)
+                      if isinstance(data, dict) and data.get("project_info", {}).get("project_id"):
+                          return data, None
+                  except Exception as exc:
+                      last_err = str(exc)
+              return None, locals().get("last_err", "No valid Firebase JSON object found")
+
+          def has_web_oauth_client(client_obj):
+              for entry in client_obj.get("oauth_client", []) or []:
+                  if entry.get("client_type") == 3 and str(entry.get("client_id", "")).strip():
+                      return True
+              other = (
+                  (client_obj.get("services") or {})
+                  .get("appinvite_service", {})
+                  .get("other_platform_oauth_client", [])
+                  or []
+              )
+              for entry in other:
+                  if entry.get("client_type") == 3 and str(entry.get("client_id", "")).strip():
+                      return True
+              return False
+
+          data, err_detail = parse_json_object(raw)
+          if data is None:
               try:
-                  if try_save(candidate):
-                      sys.exit(0)
+                  decoded = base64.b64decode(raw, validate=True).decode("utf-8-sig").strip()
+                  data, err_detail = parse_json_object(decoded)
               except Exception:
                   pass
+          if data is None:
+              start, end = raw.find("{"), raw.rfind("}")
+              if start != -1 and end > start:
+                  data, err_detail = parse_json_object(raw[start:end + 1])
 
-          try:
-              decoded = base64.b64decode(raw, validate=True).decode("utf-8-sig").strip()
-              for candidate in candidates_for(decoded):
-                  try:
-                      if try_save(candidate):
-                          sys.exit(0)
-                  except Exception:
-                      pass
-          except Exception:
-              pass
+          if data is None:
+              print(
+                  f"::error::{SOURCE_LABEL} is invalid Firebase JSON "
+                  f"(len={len(raw)}, startsWithBrace={raw.startswith('{')}, endsWithBrace={raw.endswith('}')}, detail={err_detail}). "
+                  f"Paste the complete google-services.json file from {{ to }}."
+              )
+              sys.exit(1)
 
-          start, end = raw.find("{"), raw.rfind("}")
-          err_detail = "No valid Firebase JSON object found"
-          if start != -1 and end > start:
-              for candidate in candidates_for(raw[start:end + 1]):
-                  try:
-                      if try_save(candidate):
-                          sys.exit(0)
-                  except Exception as exc:
-                      err_detail = str(exc)
+          clients = data.get("client") or []
+          matching = [
+              c for c in clients
+              if (c.get("client_info") or {}).get("android_client_info", {}).get("package_name") == EXPECTED_PKG
+          ]
+          if not matching:
+              found_pkgs = [
+                  (c.get("client_info") or {}).get("android_client_info", {}).get("package_name", "<missing>")
+                  for c in clients
+              ]
+              print(
+                  f"::error::{SOURCE_LABEL} does not contain Android package '{EXPECTED_PKG}' (found: {found_pkgs}). "
+                  f"Register '{EXPECTED_PKG}' in Firebase Console, download the updated google-services.json, "
+                  f"and update app/google-services.json or the GOOGLE_SERVICES_JSON GitHub secret."
+              )
+              sys.exit(1)
 
-          print(
-              f"::error::GOOGLE_SERVICES_JSON is invalid Firebase JSON "
-              f"(len={len(raw)}, startsWithBrace={raw.startswith('{')}, endsWithBrace={raw.endswith('}')}, detail={err_detail}). "
-              f"Paste the complete google-services.json file from {{ to }}."
-          )
-          sys.exit(1)
+          if not has_web_oauth_client(matching[0]):
+              print(
+                  f"::error::{SOURCE_LABEL} for '{EXPECTED_PKG}' is missing an OAuth Web Client (client_type=3), "
+                  f"which is required to generate R.string.default_web_client_id for Google Sign-In. "
+                  f"Enable Google Sign-In in Firebase Console -> Authentication -> Sign-in method, add your SHA-1 fingerprint, "
+                  f"re-download google-services.json, and update app/google-services.json or the GOOGLE_SERVICES_JSON GitHub secret."
+              )
+              sys.exit(1)
+
+          with open("app/google-services.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+          print(f"Validated {SOURCE_LABEL}: package '{EXPECTED_PKG}' and OAuth Web Client (client_type=3) are present.")
           PY
 
       - name: Set up Gradle
@@ -127,6 +163,35 @@ jobs:
           if [ -f ./gradlew ]; then
             chmod +x ./gradlew
           fi
+
+      - name: Verify Google Services Generates default_web_client_id
+        run: |
+          if [ -f ./gradlew ]; then
+            ./gradlew :app:processDebugGoogleServices --no-daemon --stacktrace
+          else
+            gradle :app:processDebugGoogleServices --no-daemon --stacktrace
+          fi
+          python3 - <<'PY'
+          import os, sys, xml.etree.ElementTree as ET
+
+          path = "app/build/generated/res/processDebugGoogleServices/values/values.xml"
+          if not os.path.exists(path):
+              print(f"::error::Missing generated file {path}. Verify app/google-services.json / GOOGLE_SERVICES_JSON secret.")
+              sys.exit(1)
+          root = ET.parse(path).getroot()
+          found = False
+          for el in root.findall("string"):
+              if el.attrib.get("name") == "default_web_client_id" and (el.text or "").strip():
+                  found = True
+                  break
+          if not found:
+              print(
+                  "::error::R.string.default_web_client_id was not generated by :app:processDebugGoogleServices. "
+                  "Ensure Google Sign-In is enabled in Firebase Console and google-services.json includes an oauth_client entry with client_type=3."
+              )
+              sys.exit(1)
+          print("Verified: :app:processDebugGoogleServices generated non-empty default_web_client_id.")
+          PY
 
       - name: Run Unit Tests and Build Debug APK
         run: |
