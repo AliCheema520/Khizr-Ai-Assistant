@@ -1,13 +1,26 @@
-name: Build KHIZR Release AAB (Play Store)
+name: Build KHIZR Signed Release APK & AAB
 
 on:
+  workflow_dispatch:
+    inputs:
+      build_target:
+        description: 'Artifact to build (APK for private testing, AAB for future Play upload, or both)'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - apk
+          - aab
   push:
     tags:
       - 'v*'
-  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  build-release-aab:
+  build-signed-release:
     runs-on: ubuntu-latest
 
     steps:
@@ -30,15 +43,15 @@ jobs:
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-          GOOGLE_SERVICES_RELEASE_JSON: ${{ secrets.GOOGLE_SERVICES_RELEASE_JSON }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           MISSING=()
           [ -z "$RELEASE_KEYSTORE_BASE64" ] && MISSING+=("RELEASE_KEYSTORE_BASE64")
           [ -z "$RELEASE_STORE_PASSWORD" ] && MISSING+=("RELEASE_STORE_PASSWORD")
+          [ -z "$RELEASE_KEY_ALIAS" ] && MISSING+=("RELEASE_KEY_ALIAS")
           [ -z "$RELEASE_KEY_PASSWORD" ] && MISSING+=("RELEASE_KEY_PASSWORD")
-          [ -z "$GOOGLE_SERVICES_RELEASE_JSON" ] && MISSING+=("GOOGLE_SERVICES_RELEASE_JSON")
           if [ ! -f app/google-services.json ] && [ -z "$GOOGLE_SERVICES_JSON" ]; then
             MISSING+=("GOOGLE_SERVICES_JSON")
           fi
@@ -46,12 +59,17 @@ jobs:
             echo "::error::Missing required GitHub Secrets in Settings -> Secrets and variables -> Actions: ${MISSING[*]}"
             exit 1
           fi
-          echo "All required release GitHub Secrets are present."
+          if [ "$RELEASE_KEY_ALIAS" != "upload" ]; then
+            echo "::error::RELEASE_KEY_ALIAS must match app/build.gradle.kts signingConfigs.release.keyAlias ('upload'). Create your upload key with -alias upload and store RELEASE_KEY_ALIAS=upload."
+            exit 1
+          fi
+          echo "All required release GitHub Secrets are configured."
 
       - name: Prepare upload keystore from GitHub Secrets
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
         run: |
           KEYSTORE_TMP="$RUNNER_TEMP/khizr-upload-key.jks"
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_TMP"
@@ -60,10 +78,17 @@ jobs:
             echo "::error::Decoded upload keystore is empty. Check RELEASE_KEYSTORE_BASE64."
             exit 1
           fi
-          if ! keytool -list -keystore "$KEYSTORE_TMP" -alias upload -storepass:env RELEASE_STORE_PASSWORD > /dev/null 2>&1; then
-            echo "::error::Unable to open upload keystore or locate key alias 'upload'. Verify RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, and that the key alias is 'upload'."
+          if ! keytool -list -keystore "$KEYSTORE_TMP" -alias "$RELEASE_KEY_ALIAS" -storepass:env RELEASE_STORE_PASSWORD > /dev/null 2>&1; then
+            echo "::error::Unable to open upload keystore or locate alias from RELEASE_KEY_ALIAS. Verify RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, and RELEASE_KEY_ALIAS."
             exit 1
           fi
+          CERT_DETAILS=$(keytool -list -v -keystore "$KEYSTORE_TMP" -alias "$RELEASE_KEY_ALIAS" -storepass:env RELEASE_STORE_PASSWORD)
+          UPLOAD_CERT_SHA1=$(echo "$CERT_DETAILS" | awk -F'SHA1: ' '/SHA1:/{gsub(/[:[:space:]]/,"",$2); print tolower($2); exit}')
+          echo "UPLOAD_CERT_SHA1=$UPLOAD_CERT_SHA1" >> "$GITHUB_ENV"
+          echo "### Upload Keystore Fingerprints (Add to Firebase Console)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          echo "$CERT_DETAILS" | grep -E '^\s*(Owner:|Valid from:|SHA1:|SHA256:)' | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
           echo "KEYSTORE_PATH=$KEYSTORE_TMP" >> "$GITHUB_ENV"
 
       - name: Ensure debug keystore for unit tests
@@ -71,97 +96,122 @@ jobs:
           if [ -f debug.keystore.base64 ]; then
             base64 --decode debug.keystore.base64 > debug.keystore
           elif [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+            echo "::error::Missing debug.keystore.base64 needed for unit test resource compilation."
+            exit 1
           fi
 
-      - name: Configure Release Google Services
+      - name: Configure and validate Google Services (same app ID & Firebase project)
         env:
-          GOOGLE_SERVICES_RELEASE_JSON: ${{ secrets.GOOGLE_SERVICES_RELEASE_JSON }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          python3 - <<'PY'
+          GS_FROM_SECRET=0
+          SOURCE_LABEL="app/google-services.json"
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            GS_FROM_SECRET=1
+            SOURCE_LABEL="GOOGLE_SERVICES_JSON secret"
+          fi
+          echo "GS_FROM_SECRET=$GS_FROM_SECRET" >> "$GITHUB_ENV"
+          SOURCE_LABEL="$SOURCE_LABEL" UPLOAD_CERT_SHA1="$UPLOAD_CERT_SHA1" python3 - <<'PY'
           import base64, json, os, sys
 
-          def parse_gs_json(raw_value, secret_name):
-              raw = (raw_value or "").strip()
-              if not raw:
-                  return None
-              for candidate in (raw,):
-                  try:
-                      data = json.loads(candidate)
-                      if isinstance(data, dict) and data.get("project_info", {}).get("project_id"):
-                          return data
-                  except Exception:
-                      pass
+          EXPECTED_PKG = "com.aistudio.khizr.kzrmqx"
+          EXPECTED_PROJECT = "gen-lang-client-0423185316"
+          DEBUG_SHA1 = "6327247c5c6250187553615583d81fdb70384593"
+          source_label = os.environ.get("SOURCE_LABEL", "app/google-services.json")
+          upload_sha1 = os.environ.get("UPLOAD_CERT_SHA1", "").strip().lower()
+          raw = open("app/google-services.json", "r", encoding="utf-8-sig").read().strip()
+
+          data = None
+          try:
+              parsed = json.loads(raw)
+              if isinstance(parsed, dict) and parsed.get("project_info", {}).get("project_id"):
+                  data = parsed
+          except Exception:
+              pass
+          if data is None:
               try:
                   decoded = base64.b64decode(raw, validate=True).decode("utf-8-sig").strip()
-                  data = json.loads(decoded)
-                  if isinstance(data, dict) and data.get("project_info", {}).get("project_id"):
-                      return data
+                  parsed = json.loads(decoded)
+                  if isinstance(parsed, dict) and parsed.get("project_info", {}).get("project_id"):
+                      data = parsed
               except Exception:
                   pass
-              print(f"::error::{secret_name} is not valid Firebase google-services.json content.")
+          if data is None:
+              print(f"::error::{source_label} is invalid Firebase google-services.json content.")
               sys.exit(1)
 
-          def validate_client_and_web_oauth(data, expected_pkg, source_label):
-              clients = data.get("client") or []
-              matching = [
-                  c for c in clients
-                  if (c.get("client_info") or {}).get("android_client_info", {}).get("package_name") == expected_pkg
+          project_id = data.get("project_info", {}).get("project_id", "")
+          if project_id != EXPECTED_PROJECT:
+              print(f"::error::Unexpected Firebase project_id '{project_id}'. Expected '{EXPECTED_PROJECT}'.")
+              sys.exit(1)
+
+          clients = data.get("client") or []
+          matching = [
+              c for c in clients
+              if (c.get("client_info") or {}).get("android_client_info", {}).get("package_name") == EXPECTED_PKG
+          ]
+          if not matching:
+              found = [
+                  (c.get("client_info") or {}).get("android_client_info", {}).get("package_name", "<missing>")
+                  for c in clients
               ]
-              if not matching:
-                  pkgs = [
-                      (c.get("client_info") or {}).get("android_client_info", {}).get("package_name", "<missing>")
-                      for c in clients
-                  ]
-                  print(f"::error::{source_label} must include package '{expected_pkg}'. Found: {pkgs}")
-                  sys.exit(1)
-              c = matching[0]
-              has_web = any(
-                  e.get("client_type") == 3 and str(e.get("client_id", "")).strip()
-                  for e in (c.get("oauth_client") or [])
-              ) or any(
-                  e.get("client_type") == 3 and str(e.get("client_id", "")).strip()
-                  for e in ((c.get("services") or {}).get("appinvite_service", {}).get("other_platform_oauth_client") or [])
-              )
-              if not has_web:
-                  print(
-                      f"::error::{source_label} for '{expected_pkg}' is missing an OAuth Web Client (client_type=3), "
-                      f"required to generate R.string.default_web_client_id for Google Sign-In. "
-                      f"Enable Google Sign-In in Firebase Console, add your SHA-1 fingerprint, and re-download google-services.json."
-                  )
-                  sys.exit(1)
-              print(f"Validated {source_label}: package '{expected_pkg}' and OAuth Web Client (client_type=3) are present.")
-
-          os.makedirs("app/src/release", exist_ok=True)
-          release_data = parse_gs_json(os.environ.get("GOOGLE_SERVICES_RELEASE_JSON"), "GOOGLE_SERVICES_RELEASE_JSON")
-          if release_data is None:
-              print("::error::Missing GOOGLE_SERVICES_RELEASE_JSON secret for Play Store app ID com.aistudio.khizr.kzrmqx.play.")
+              print(f"::error::{source_label} must contain package '{EXPECTED_PKG}'. Found: {found}")
               sys.exit(1)
 
-          validate_client_and_web_oauth(release_data, "com.aistudio.khizr.kzrmqx.play", "GOOGLE_SERVICES_RELEASE_JSON")
-          with open("app/src/release/google-services.json", "w", encoding="utf-8") as f:
-              json.dump(release_data, f, indent=2)
+          c = matching[0]
+          web_client_ids = [
+              str(e.get("client_id", "")).strip()
+              for e in (c.get("oauth_client") or [])
+              if e.get("client_type") == 3 and str(e.get("client_id", "")).strip()
+          ] + [
+              str(e.get("client_id", "")).strip()
+              for e in ((c.get("services") or {}).get("appinvite_service", {}).get("other_platform_oauth_client") or [])
+              if e.get("client_type") == 3 and str(e.get("client_id", "")).strip()
+          ]
+          if not web_client_ids:
+              print(
+                  f"::error::{source_label} for '{EXPECTED_PKG}' is missing an OAuth Web Client (client_type=3). "
+                  "Enable Google Sign-In in Firebase Console, add your SHA-1/SHA-256 fingerprints, and update google-services.json."
+              )
+              sys.exit(1)
 
-          if not os.path.exists("app/google-services.json"):
-              debug_data = parse_gs_json(os.environ.get("GOOGLE_SERVICES_JSON"), "GOOGLE_SERVICES_JSON")
-              if debug_data is None:
-                  print("::error::Missing app/google-services.json and GOOGLE_SERVICES_JSON secret for debug unit tests.")
-                  sys.exit(1)
-              validate_client_and_web_oauth(debug_data, "com.aistudio.khizr.kzrmqx", "GOOGLE_SERVICES_JSON")
-              with open("app/google-services.json", "w", encoding="utf-8") as f:
-                  json.dump(debug_data, f, indent=2)
-          else:
-              debug_data = parse_gs_json(open("app/google-services.json", "r", encoding="utf-8-sig").read(), "app/google-services.json")
-              validate_client_and_web_oauth(debug_data, "com.aistudio.khizr.kzrmqx", "app/google-services.json")
+          registered_sha1s = sorted({
+              str((e.get("android_info") or {}).get("certificate_hash", "")).replace(":", "").strip().lower()
+              for e in (c.get("oauth_client") or [])
+              if e.get("client_type") == 1 and str((e.get("android_info") or {}).get("certificate_hash", "")).strip()
+          })
+          debug_ok = DEBUG_SHA1 in registered_sha1s
+          upload_ok = bool(upload_sha1) and upload_sha1 in registered_sha1s
+
+          with open("app/google-services.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_f:
+              env_f.write(f"EXPECTED_WEB_CLIENT_ID={web_client_ids[0]}\n")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as s:
+                  s.write("### Google Sign-In & Firebase Configuration Check\n")
+                  s.write(f"- Source: `{source_label}`\n")
+                  s.write(f"- Project ID: `{project_id}`\n")
+                  s.write(f"- Android Package: `{EXPECTED_PKG}`\n")
+                  s.write(f"- OAuth Web Client (`client_type=3`): Present\n")
+                  s.write(f"- Registered Android OAuth SHA-1 count: `{len(registered_sha1s)}`\n")
+                  s.write(f"- Debug SHA-1 registered: `{'YES' if debug_ok else 'NO'}`\n")
+                  s.write(f"- Release Upload SHA-1 registered: `{'YES' if upload_ok else 'NO (ACTION REQUIRED)'}`\n\n")
+
+          if not upload_ok:
+              print(
+                  "::warning::Release upload keystore SHA-1 is NOT yet registered in google-services.json. "
+                  "Google Sign-In will fail on release-signed builds until you add the release SHA-1 and SHA-256 in "
+                  f"Firebase Console -> Project '{EXPECTED_PROJECT}' -> Android app '{EXPECTED_PKG}', "
+                  "re-download google-services.json, and update GOOGLE_SERVICES_JSON secret (or app/google-services.json)."
+              )
+          print(
+              f"Validated {source_label}: project='{project_id}', package='{EXPECTED_PKG}', "
+              f"webClient=True, debugSha1Registered={debug_ok}, uploadSha1Registered={upload_ok}."
+          )
           PY
 
       - name: Set up Gradle
@@ -175,62 +225,117 @@ jobs:
             chmod +x ./gradlew
           fi
 
-      - name: Verify Google Services Generates default_web_client_id
+      - name: Verify release Google Services generates default_web_client_id
         run: |
           if [ -f ./gradlew ]; then
-            ./gradlew :app:processDebugGoogleServices :app:processReleaseGoogleServices --no-daemon --stacktrace
+            ./gradlew :app:processReleaseGoogleServices --no-daemon --stacktrace
           else
-            gradle :app:processDebugGoogleServices :app:processReleaseGoogleServices --no-daemon --stacktrace
+            gradle :app:processReleaseGoogleServices --no-daemon --stacktrace
           fi
           python3 - <<'PY'
           import os, sys, xml.etree.ElementTree as ET
+          path = "app/build/generated/res/processReleaseGoogleServices/values/values.xml"
+          if not os.path.exists(path):
+              print(f"::error::Missing generated file {path}.")
+              sys.exit(1)
+          root = ET.parse(path).getroot()
+          vals = {el.attrib.get("name"): (el.text or "").strip() for el in root.findall("string")}
+          web_id = vals.get("default_web_client_id", "")
+          project_id = vals.get("project_id", "")
+          google_app_id = vals.get("google_app_id", "")
+          expected_web = os.environ.get("EXPECTED_WEB_CLIENT_ID", "").strip()
 
-          for variant, path in (
-              ("debug", "app/build/generated/res/processDebugGoogleServices/values/values.xml"),
-              ("release", "app/build/generated/res/processReleaseGoogleServices/values/values.xml"),
-          ):
-              if not os.path.exists(path):
-                  print(f"::error::Missing generated file {path} for {variant} build.")
-                  sys.exit(1)
-              root = ET.parse(path).getroot()
-              found = any(
-                  el.attrib.get("name") == "default_web_client_id" and (el.text or "").strip()
-                  for el in root.findall("string")
-              )
-              if not found:
-                  print(f"::error::R.string.default_web_client_id was not generated for {variant} build.")
-                  sys.exit(1)
-              print(f"Verified: {variant} Google Services generated non-empty default_web_client_id.")
+          if not web_id or not web_id.endswith(".apps.googleusercontent.com"):
+              print("::error::R.string.default_web_client_id missing or invalid for release build.")
+              sys.exit(1)
+          if expected_web and web_id != expected_web:
+              print("::error::Generated release default_web_client_id does not match google-services.json OAuth Web Client ID.")
+              sys.exit(1)
+          if project_id != "gen-lang-client-0423185316":
+              print(f"::error::Generated release project_id '{project_id}' does not match 'gen-lang-client-0423185316'.")
+              sys.exit(1)
+          if not google_app_id:
+              print("::error::Generated release google_app_id is missing.")
+              sys.exit(1)
+          print("Verified: release Google Services generated valid project_id, google_app_id, and matching default_web_client_id.")
           PY
 
-      - name: Run Unit Tests and Build Signed Release AAB
+      - name: Run unit tests and build signed release artifacts
         env:
           STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          BUILD_TARGET: ${{ inputs.build_target || 'both' }}
         run: |
+          TASKS=(":app:testDebugUnitTest")
+          if [ "$BUILD_TARGET" = "apk" ] || [ "$BUILD_TARGET" = "both" ]; then
+            TASKS+=(":app:assembleRelease")
+          fi
+          if [ "$BUILD_TARGET" = "aab" ] || [ "$BUILD_TARGET" = "both" ]; then
+            TASKS+=(":app:bundleRelease")
+          fi
           if [ -f ./gradlew ]; then
-            ./gradlew :app:testDebugUnitTest :app:bundleRelease --no-daemon --stacktrace
+            ./gradlew "${TASKS[@]}" --no-daemon --stacktrace
           else
-            gradle :app:testDebugUnitTest :app:bundleRelease --no-daemon --stacktrace
+            gradle "${TASKS[@]}" --no-daemon --stacktrace
           fi
 
-      - name: Verify Release Manifest Excludes Personal-Only Services
+      - name: Verify signed release APK (signature, fingerprints, non-debuggable, manifest)
+        if: ${{ (inputs.build_target || 'both') == 'apk' || (inputs.build_target || 'both') == 'both' }}
         run: |
-          MANIFEST_PATH=$(find app/build/intermediates/merged_manifests -path "*release*" -name "AndroidManifest.xml" | head -n 1)
-          if [ -z "$MANIFEST_PATH" ] || [ ! -f "$MANIFEST_PATH" ]; then
-            echo "::error::Merged release manifest not found under app/build/intermediates/merged_manifests."
+          APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK" ]; then
+            echo "::error::Release APK not found at $APK"
             exit 1
           fi
-          if grep -qE "BIND_ACCESSIBILITY_SERVICE|BIND_NOTIFICATION_LISTENER_SERVICE|KhizrAccessibilityService|KhizrNotificationListenerService" "$MANIFEST_PATH"; then
-            echo "::error::Release manifest unexpectedly contains restricted personal-only service declarations!"
+          BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+          AAPT2="$BUILD_TOOLS_DIR/aapt2"
+
+          echo "### Release APK Verification" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          "$APKSIGNER" verify --print-certs --verbose "$APK" \
+            | grep -E 'Verifies|Verified using v[0-9]|Signer: certificate (DN|SHA-1|SHA-256)' \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+          BADGING=$("$AAPT2" dump badging "$APK")
+          echo "$BADGING" | grep -E '^(package:|sdkVersion:|targetSdkVersion:|application-label:)' | tee -a "$GITHUB_STEP_SUMMARY"
+          if echo "$BADGING" | grep -q '^application-debuggable'; then
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Release APK is unexpectedly debuggable!"
             exit 1
           fi
-          echo "Verified: release manifest ($MANIFEST_PATH) excludes AccessibilityService and NotificationListenerService."
+          if ! echo "$BADGING" | grep -q "name='com.aistudio.khizr.kzrmqx'"; then
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Release APK package name does not match com.aistudio.khizr.kzrmqx!"
+            exit 1
+          fi
+
+          MANIFEST_XML=$("$AAPT2" dump xmltree --file AndroidManifest.xml "$APK")
+          echo "$MANIFEST_XML" | grep -E 'allowBackup|networkSecurityConfig' | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "debuggable=false (verified)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+          echo "Release APK verified: signed, non-debuggable, package com.aistudio.khizr.kzrmqx."
+
+      - name: Verify signed release AAB (JAR signature)
+        if: ${{ (inputs.build_target || 'both') == 'aab' || (inputs.build_target || 'both') == 'both' }}
+        run: |
+          AAB="app/build/outputs/bundle/release/app-release.aab"
+          if [ ! -f "$AAB" ]; then
+            echo "::error::Release AAB not found at $AAB"
+            exit 1
+          fi
+          jarsigner -verify "$AAB"
+          echo "### Release AAB Verification" >> "$GITHUB_STEP_SUMMARY"
+          echo "AAB verified with jarsigner: \`app-release.aab\` (not published to Play Store)." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up temporary release credentials
         if: always()
         run: |
-          rm -f "$RUNNER_TEMP/khizr-upload-key.jks" app/src/release/google-services.json
+          rm -f "$RUNNER_TEMP/khizr-upload-key.jks"
+          if [ "${GS_FROM_SECRET:-0}" = "1" ]; then
+            rm -f app/google-services.json
+          fi
 
       - name: Upload Test Reports (on failure)
         if: failure()
@@ -242,9 +347,18 @@ jobs:
             app/build/test-results/testDebugUnitTest/
           if-no-files-found: ignore
 
-      - name: Upload Play Store Release AAB
+      - name: Upload Signed Release APK (private testing)
+        if: ${{ (inputs.build_target || 'both') == 'apk' || (inputs.build_target || 'both') == 'both' }}
         uses: actions/upload-artifact@v6
         with:
-          name: khizr-play-release-aab
+          name: khizr-signed-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Upload Signed Release AAB (future Google Play)
+        if: ${{ (inputs.build_target || 'both') == 'aab' || (inputs.build_target || 'both') == 'both' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: khizr-signed-release-aab
           path: app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error

@@ -4,9 +4,11 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import java.io.ByteArrayInputStream
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -765,7 +767,26 @@ private fun SandboxedBuilderWebView(
                         request: WebResourceRequest?
                     ): Boolean {
                         val url = request?.url?.toString().orEmpty()
-                        return !url.startsWith("https://khizr.local")
+                        val clean = url.trim().lowercase()
+                        return !(clean == "https://khizr.local" || clean.startsWith("https://khizr.local/"))
+                    }
+
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): WebResourceResponse? {
+                        val url = request?.url?.toString().orEmpty()
+                        if (isAllowedBuilderSandboxUrl(url)) {
+                            return null
+                        }
+                        return WebResourceResponse(
+                            "text/plain",
+                            "UTF-8",
+                            403,
+                            "Blocked",
+                            emptyMap(),
+                            ByteArrayInputStream(ByteArray(0))
+                        )
                     }
                 }
             }
@@ -786,6 +807,14 @@ private fun SandboxedBuilderWebView(
         },
         modifier = modifier
     )
+}
+
+internal fun isAllowedBuilderSandboxUrl(url: String): Boolean {
+    val clean = url.trim().lowercase()
+    return clean == "https://khizr.local" ||
+        clean.startsWith("https://khizr.local/") ||
+        clean.startsWith("data:") ||
+        clean.startsWith("blob:")
 }
 
 private fun targetIcon(target: BuilderTargetType): ImageVector = when (target) {

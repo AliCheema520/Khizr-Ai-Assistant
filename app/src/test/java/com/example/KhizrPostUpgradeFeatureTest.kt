@@ -357,5 +357,101 @@ class KhizrPostUpgradeFeatureTest {
         assertTrue(lifetime.premiumThemesUnlocked)
         assertNull(lifetime.expiresAtMillis)
         assertEquals(5, lifetime.maxDevices)
+        assertEquals(9, KhizrThemeId.entries.count { lifetime.isThemeUnlocked(it) })
+
+        // Free user: strictly 3 themes unlocked
+        assertEquals(3, KhizrThemeId.entries.count { freeState.isThemeUnlocked(it) })
+
+        // Active Yearly renewed plan: all 9 themes unlocked
+        val activeYearly = KhizrEntitlementRepository.parseSubscriptionAndEntitlementMaps(
+            entitlementData = mapOf(
+                "tier" to "YEARLY",
+                "premiumThemesUnlocked" to true
+            ),
+            subscriptionData = mapOf(
+                "planCode" to "YEARLY",
+                "status" to "RENEWED",
+                "isLifetime" to false,
+                "expiresAtMillis" to (now + 365L * 86_400_000L),
+                "maxDevices" to 3
+            ),
+            nowMillis = now
+        )
+        assertEquals("YEARLY", activeYearly.planCode)
+        assertEquals("RENEWED", activeYearly.status)
+        assertFalse(activeYearly.isExpired)
+        assertTrue(activeYearly.premiumThemesUnlocked)
+        assertEquals(9, KhizrThemeId.entries.count { activeYearly.isThemeUnlocked(it) })
+
+        // Expiry stored only on entitlement doc (no subscription doc) still locks premium themes
+        val expiredEntitlementOnly = KhizrEntitlementRepository.parseSubscriptionAndEntitlementMaps(
+            entitlementData = mapOf(
+                "tier" to "MONTHLY",
+                "status" to "ACTIVE",
+                "premiumThemesUnlocked" to true,
+                "expiresAtMillis" to (now - 5_000L)
+            ),
+            subscriptionData = null,
+            nowMillis = now
+        )
+        assertTrue(expiredEntitlementOnly.isExpired)
+        assertFalse(expiredEntitlementOnly.premiumThemesUnlocked)
+        assertEquals(3, KhizrThemeId.entries.count { expiredEntitlementOnly.isThemeUnlocked(it) })
+
+        // Cancelled subscription locks premium themes
+        val cancelledYearly = KhizrEntitlementRepository.parseSubscriptionAndEntitlementMaps(
+            entitlementData = mapOf(
+                "tier" to "YEARLY",
+                "premiumThemesUnlocked" to true
+            ),
+            subscriptionData = mapOf(
+                "planCode" to "YEARLY",
+                "status" to "CANCELLED",
+                "isLifetime" to false,
+                "expiresAtMillis" to (now + 86_400_000L)
+            ),
+            nowMillis = now
+        )
+        assertTrue(cancelledYearly.isExpired)
+        assertFalse(cancelledYearly.premiumThemesUnlocked)
+        assertEquals(3, KhizrThemeId.entries.count { cancelledYearly.isThemeUnlocked(it) })
+
+        // Owner account: all 9 themes unlocked permanently without subscription or expiry
+        val ownerState = KhizrEntitlementRepository.parseSubscriptionAndEntitlementMaps(
+            entitlementData = mapOf(
+                "tier" to "OWNER",
+                "isOwner" to true,
+                "premiumThemesUnlocked" to true,
+                "status" to "ACTIVE"
+            ),
+            subscriptionData = null,
+            nowMillis = now
+        )
+        assertTrue(ownerState.isOwner)
+        assertTrue(ownerState.isLifetime)
+        assertFalse(ownerState.isExpired)
+        assertEquals("OWNER", ownerState.tier)
+        assertEquals("OWNER_ACTIVE", ownerState.status)
+        assertTrue(ownerState.premiumThemesUnlocked)
+        assertNull(ownerState.expiresAtMillis)
+        assertEquals(9, KhizrThemeId.entries.count { ownerState.isThemeUnlocked(it) })
+
+        // Owner stays unlocked even if stale expired subscription fields are present
+        val ownerWithStaleSub = KhizrEntitlementRepository.parseSubscriptionAndEntitlementMaps(
+            entitlementData = mapOf(
+                "tier" to "OWNER",
+                "isOwner" to true
+            ),
+            subscriptionData = mapOf(
+                "planCode" to "MONTHLY",
+                "status" to "EXPIRED",
+                "isLifetime" to false,
+                "expiresAtMillis" to (now - 999_999_999L)
+            ),
+            nowMillis = now
+        )
+        assertTrue(ownerWithStaleSub.isOwner)
+        assertFalse(ownerWithStaleSub.isExpired)
+        assertEquals(9, KhizrThemeId.entries.count { ownerWithStaleSub.isThemeUnlocked(it) })
     }
 }

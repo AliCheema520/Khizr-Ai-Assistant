@@ -99,11 +99,27 @@
       "properties": {
         "tier": {
           "type": "string",
-          "enum": ["FREE", "PREMIUM", "PRO", "VIP", "FOUNDER", "MONTHLY", "YEARLY", "LIFETIME"]
+          "enum": ["FREE", "PREMIUM", "PRO", "VIP", "FOUNDER", "MONTHLY", "YEARLY", "LIFETIME", "OWNER"]
+        },
+        "isOwner": {
+          "type": "boolean",
+          "description": "Server-assigned owner flag. Only honored by security rules when the user's UID also matches /config/owner.ownerUid."
+        },
+        "isLifetime": {
+          "type": "boolean",
+          "description": "When true, premium theme access does not expire based on expiresAt/expiresAtMillis."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "RENEWED", "LIFETIME_ACTIVE", "OWNER_ACTIVE", "EXPIRED", "REVOKED", "CANCELLED", "CANCELED"]
+        },
+        "expiresAtMillis": {
+          "type": "number",
+          "description": "Optional epoch millisecond expiry timestamp for time-bound entitlements."
         },
         "premiumThemesUnlocked": {
           "type": "boolean",
-          "description": "When true, all 6 premium themes are unlocked for this UID."
+          "description": "When true, all 6 premium themes are unlocked for this UID (subject to active status and expiry unless owner/lifetime)."
         },
         "unlockedThemeIds": {
           "type": "array",
@@ -126,7 +142,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["ACTIVE", "LIFETIME_ACTIVE", "EXPIRED", "REVOKED"]
+          "enum": ["ACTIVE", "RENEWED", "LIFETIME_ACTIVE", "EXPIRED", "REVOKED", "CANCELLED", "CANCELED"]
         },
         "isLifetime": {
           "type": "boolean"
@@ -185,6 +201,18 @@
         "downloadUrl": { "type": "string" },
         "sha256": { "type": "string" }
       }
+    },
+    "OwnerConfig": {
+      "title": "OwnerConfig",
+      "description": "Server-only KHIZR owner UID configuration. Completely unreadable and unwritable by clients; referenced solely by Firestore security rules.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the KHIZR owner."
+        }
+      },
+      "required": ["ownerUid"]
     }
   },
   "firestore": {
@@ -212,11 +240,17 @@
       },
       "description": "Server-provisioned subscription plan, validity, and quota metadata readable only by its owner."
     },
+    "/config/owner": {
+      "schema": {
+        "$ref": "#/entities/OwnerConfig"
+      },
+      "description": "Locked server-only document storing ownerUid for permanent owner theme access verification inside security rules."
+    },
     "/config/{docId}": {
       "schema": {
         "$ref": "#/entities/PricingConfig"
       },
-      "description": "Signed-in read-only global pricing/config metadata."
+      "description": "Signed-in read-only global pricing/config metadata (excluding /config/owner)."
     },
     "/releases/{docId}": {
       "schema": {

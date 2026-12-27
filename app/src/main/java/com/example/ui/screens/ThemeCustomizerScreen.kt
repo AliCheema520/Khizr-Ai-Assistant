@@ -179,18 +179,36 @@ fun ThemeCustomizerScreen(
                                 )
                             ) {
                                 Text(
-                                    text = if (entitlement.premiumThemesUnlocked) "ALL 9 UNLOCKED" else "3 FREE + PREVIEW",
+                                    text = when {
+                                        entitlement.isOwner -> "OWNER ACCESS"
+                                        entitlement.premiumThemesUnlocked -> "ALL 9 UNLOCKED"
+                                        entitlement.isExpired -> "EXPIRED"
+                                        else -> "3 FREE + PREVIEW"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (entitlement.premiumThemesUnlocked) theme.successColor else theme.secondaryAccent,
+                                    color = when {
+                                        entitlement.isOwner || entitlement.premiumThemesUnlocked -> theme.successColor
+                                        entitlement.isExpired -> theme.errorColor
+                                        else -> theme.secondaryAccent
+                                    },
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
                         }
                         Text(
-                            text = if (entitlement.premiumThemesUnlocked) {
-                                "Verified via Firebase server entitlements. All 3 Free and 6 Premium themes can be applied & synced across devices."
-                            } else {
-                                "Free themes apply immediately. All 6 Premium themes support live interactive preview here; saving a Premium theme requires a verified server entitlement."
+                            text = when {
+                                entitlement.isOwner -> {
+                                    "Permanent owner license verified via Firebase server entitlements. All 9 themes are unlocked with no subscription required."
+                                }
+                                entitlement.premiumThemesUnlocked -> {
+                                    "Verified via Firebase server entitlements. All 3 Free and 6 Premium themes can be applied & synced across devices."
+                                }
+                                entitlement.isExpired -> {
+                                    "Your previous premium subscription is expired or inactive. Free themes remain unlocked; renew to apply Premium themes again."
+                                }
+                                else -> {
+                                    "Free themes apply immediately. All 6 Premium themes support live interactive preview here; saving a Premium theme requires a verified server entitlement."
+                                }
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = theme.textSecondary

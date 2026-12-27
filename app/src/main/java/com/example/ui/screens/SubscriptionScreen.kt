@@ -65,7 +65,7 @@ fun SubscriptionScreen(
     val dateFmt = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
 
     val statusColor = when {
-        ent.isLifetime || ent.status == "LIFETIME_ACTIVE" -> theme.secondaryAccent
+        ent.isOwner || ent.isLifetime || ent.status == "LIFETIME_ACTIVE" || ent.status == "OWNER_ACTIVE" -> theme.secondaryAccent
         ent.isExpired -> theme.errorColor
         ent.premiumThemesUnlocked -> theme.successColor
         else -> theme.primaryAccent
@@ -166,7 +166,9 @@ fun SubscriptionScreen(
                         }
                         Text(
                             text = when {
+                                ent.isOwner -> "Validity: Permanent Owner Access (No subscription required)"
                                 ent.isLifetime -> "Validity: Permanent Founder License (Never expires)"
+                                ent.isExpired -> "Validity: Expired — Renew to restore Premium themes"
                                 ent.expiresAtMillis != null -> "Expires: ${dateFmt.format(Date(ent.expiresAtMillis))}"
                                 else -> "Validity: Free Core Plan"
                             },

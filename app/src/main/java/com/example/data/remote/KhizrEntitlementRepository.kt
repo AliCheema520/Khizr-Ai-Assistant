@@ -2,8 +2,8 @@ package com.example.data.remote
 
 import android.content.Context
 import android.os.Build
-import android.provider.Settings
 import com.example.R
+import java.util.UUID
 import com.example.ui.theme.KhizrEntitlementState
 import com.example.ui.theme.KhizrThemeId
 import com.google.firebase.Firebase
@@ -170,18 +170,28 @@ class KhizrEntitlementRepository private constructor(
     }
 
     private fun resolveStableDeviceId(context: Context): String {
-        val raw = runCatching {
-            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
-        }.getOrNull().orEmpty()
-        val sanitized = raw.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
-        return if (sanitized.length >= 6) {
-            "and_${sanitized.take(32)}"
-        } else {
-            "and_${Build.MODEL.filter { it.isLetterOrDigit() }.take(16).ifBlank { "device" }}"
+        val prefs = context.applicationContext.getSharedPreferences(
+            DEVICE_IDENTITY_PREFS,
+            Context.MODE_PRIVATE
+        )
+        val existing = prefs.getString(KEY_INSTALL_DEVICE_ID, null)?.trim().orEmpty()
+        if (INSTALL_DEVICE_ID_REGEX.matches(existing)) {
+            return existing
         }
+        val created = generateInstallDeviceId()
+        prefs.edit().putString(KEY_INSTALL_DEVICE_ID, created).apply()
+        return created
     }
 
     companion object {
+        private const val DEVICE_IDENTITY_PREFS = "khizr_device_identity"
+        private const val KEY_INSTALL_DEVICE_ID = "install_device_id"
+        private val INSTALL_DEVICE_ID_REGEX = Regex("^inst_[a-zA-Z0-9]{24}$")
+
+        internal fun generateInstallDeviceId(): String {
+            return "inst_${UUID.randomUUID().toString().replace("-", "").take(24)}"
+        }
+
         fun parseEntitlementSnapshot(snapshot: DocumentSnapshot): KhizrEntitlementState {
             return parseSubscriptionAndEntitlement(
                 entitlementSnap = snapshot,
@@ -233,28 +243,73 @@ class KhizrEntitlementRepository private constructor(
                 return if (ts is com.google.firebase.Timestamp) ts.toDate().time else null
             }
 
+            val rawEntTier = (entitlementData?.get("tier") as? String)?.uppercase().orEmpty()
+            val isOwner = (entitlementData?.get("isOwner") as? Boolean) == true || rawEntTier == "OWNER"
+            if (isOwner) {
+                val usageUsed = ((subscriptionData?.get("usageUsed") as? Number)
+                    ?: (entitlementData?.get("usageUsed") as? Number))?.toInt() ?: 0
+                val usageLimit = ((subscriptionData?.get("usageLimit") as? Number)
+                    ?: (entitlementData?.get("usageLimit") as? Number))?.toInt() ?: 10_000
+                val maxDevices = ((subscriptionData?.get("maxDevices") as? Number)
+                    ?: (entitlementData?.get("maxDevices") as? Number))?.toInt() ?: 5
+                val purchasedAt = extractEpochMillis(subscriptionData, "purchasedAtMillis", "purchasedAt")
+                    ?: extractEpochMillis(entitlementData, "purchasedAtMillis", "purchasedAt")
+                return KhizrEntitlementState(
+                    tier = "OWNER",
+                    planCode = "OWNER",
+                    status = "OWNER_ACTIVE",
+                    purchasedAtMillis = purchasedAt,
+                    expiresAtMillis = null,
+                    isLifetime = true,
+                    isOwner = true,
+                    premiumThemesUnlocked = true,
+                    unlockedThemeIds = emptySet(),
+                    isLoading = false,
+                    source = "firestore_owner",
+                    usageUsed = usageUsed,
+                    usageLimit = usageLimit,
+                    maxDevices = maxDevices,
+                    isOfflineFallback = isFromCache
+                )
+            }
+
+            val paidTiers = setOf("PREMIUM", "PRO", "VIP", "FOUNDER", "MONTHLY", "YEARLY", "LIFETIME")
+            val blockedStatuses = setOf("EXPIRED", "REVOKED", "CANCELLED", "CANCELED")
+
             val rawPlan = ((subscriptionData?.get("planCode") as? String)
                 ?: (entitlementData?.get("planCode") as? String)
                 ?: (entitlementData?.get("tier") as? String)
                 ?: "FREE").uppercase()
-            val rawTier = ((entitlementData?.get("tier") as? String) ?: rawPlan).uppercase()
-            val rawStatus = ((subscriptionData?.get("status") as? String) ?: "ACTIVE").uppercase()
+            val rawTier = rawEntTier.ifBlank { rawPlan }
+            val rawSubStatus = (subscriptionData?.get("status") as? String)?.uppercase()
+            val rawEntStatus = (entitlementData?.get("status") as? String)?.uppercase()
+            val rawStatus = rawSubStatus ?: rawEntStatus ?: "ACTIVE"
             val isLifetime = (subscriptionData?.get("isLifetime") as? Boolean) == true ||
+                (entitlementData?.get("isLifetime") as? Boolean) == true ||
                 rawPlan == "LIFETIME" ||
                 rawTier == "LIFETIME"
             val purchasedAt = extractEpochMillis(subscriptionData, "purchasedAtMillis", "purchasedAt")
-            val expiresAt = extractEpochMillis(subscriptionData, "expiresAtMillis", "expiresAt")
-
-            val isExpired = !isLifetime && (
-                rawStatus == "EXPIRED" ||
-                    rawStatus == "REVOKED" ||
-                    (expiresAt != null && expiresAt <= nowMillis && rawPlan != "FREE")
-                )
+                ?: extractEpochMillis(entitlementData, "purchasedAtMillis", "purchasedAt")
+            val subExpiresAt = extractEpochMillis(subscriptionData, "expiresAtMillis", "expiresAt")
+            val entExpiresAt = extractEpochMillis(entitlementData, "expiresAtMillis", "expiresAt")
+            val expiresAt = subExpiresAt ?: entExpiresAt
 
             val entUnlocked = (entitlementData?.get("premiumThemesUnlocked") as? Boolean) == true
+            val isRevoked = rawSubStatus == "REVOKED" || rawEntStatus == "REVOKED"
+            val hasBlockedStatus = rawSubStatus in blockedStatuses || rawEntStatus in blockedStatuses
+            val hasExpiredTimestamp = (subExpiresAt != null && subExpiresAt <= nowMillis) ||
+                (entExpiresAt != null && entExpiresAt <= nowMillis)
+
+            val isExpired = isRevoked || (
+                !isLifetime && (
+                    hasBlockedStatus ||
+                        (hasExpiredTimestamp && (rawPlan != "FREE" || entUnlocked || rawTier in paidTiers))
+                    )
+                )
+
             val hasPaidEntitlement = !isExpired && (
                 entUnlocked ||
-                    rawTier in setOf("PREMIUM", "PRO", "VIP", "FOUNDER", "MONTHLY", "YEARLY", "LIFETIME") ||
+                    rawTier in paidTiers ||
                     rawPlan in setOf("MONTHLY", "YEARLY", "LIFETIME")
                 )
 
@@ -295,6 +350,7 @@ class KhizrEntitlementRepository private constructor(
                 }
 
             val effectiveStatus = when {
+                isRevoked -> "REVOKED"
                 isLifetime -> "LIFETIME_ACTIVE"
                 isExpired -> "EXPIRED"
                 else -> rawStatus
@@ -307,6 +363,7 @@ class KhizrEntitlementRepository private constructor(
                 purchasedAtMillis = purchasedAt,
                 expiresAtMillis = if (isLifetime) null else expiresAt,
                 isLifetime = isLifetime,
+                isOwner = false,
                 premiumThemesUnlocked = hasPaidEntitlement,
                 unlockedThemeIds = parsedThemeIds,
                 isLoading = false,

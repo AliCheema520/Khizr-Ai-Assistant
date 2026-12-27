@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 private const val TAG = "KhizrBootUnlockReceiver"
 
 /**
- * Handles device boot, package replacement, and unlock events within Android 14/15/16
+ * Handles device boot and package replacement events within Android 14/15/16
  * ForegroundService rules:
  * - Only resumes if the user explicitly opted into Always Active mode AND granted RECORD_AUDIO.
  * - On Android 14+ (API 34+), posts an interactive standby notification on BOOT_COMPLETED rather
@@ -36,8 +36,7 @@ class KhizrBootUnlockReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         if (action != Intent.ACTION_BOOT_COMPLETED &&
-            action != Intent.ACTION_MY_PACKAGE_REPLACED &&
-            action != Intent.ACTION_USER_PRESENT
+            action != Intent.ACTION_MY_PACKAGE_REPLACED
         ) {
             return
         }
@@ -69,15 +68,9 @@ class KhizrBootUnlockReceiver : BroadcastReceiver() {
                             }
                         }
                     }
-
-                    Intent.ACTION_USER_PRESENT -> {
-                        if (optedIn && hasMic) {
-                            KhizrAssistantRuntime.getInstance(appContext).onDeviceUnlockedEvent()
-                        }
-                    }
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Error handling boot/unlock broadcast ($action)", e)
+                Log.w(TAG, "Error handling boot/package broadcast ($action, ${e::class.java.simpleName})")
             } finally {
                 pendingResult.finish()
             }

@@ -380,4 +380,250 @@ test("Subscriptions are owner-read-only, devices validate per owner, and config/
   await assertFails(aliceDb.collection("releases").doc("android").set({ versionCode: 99 }));
 });
 
+test("Owner UID unlocks all 9 themes permanently while /config/owner stays completely locked and spoofed owner is denied", async () => {
+  const OWNER_UID = "test_owner_fixture_uid";
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(USER_A_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("config").doc("owner").set({
+      ownerUid: OWNER_UID,
+    });
+    // Ordinary user with misconfigured/spoofed OWNER fields MUST still be denied premium themes
+    await ctx.firestore().collection("entitlements").doc(USER_A_UID).set({
+      tier: "OWNER",
+      isOwner: true,
+      isLifetime: true,
+      premiumThemesUnlocked: true,
+      status: "ACTIVE",
+    });
+  });
+
+  // /config/owner is completely unreadable and unwritable by everyone (including owner and ordinary users)
+  await assertFails(aliceDb.collection("config").doc("owner").get());
+  await assertFails(ownerDb.collection("config").doc("owner").get());
+  await assertFails(unauthDb.collection("config").doc("owner").get());
+  await assertFails(aliceDb.collection("config").doc("owner").set({ ownerUid: USER_A_UID }));
+
+  // Ordinary user cannot grant themselves owner entitlement
+  await assertFails(
+    aliceDb.collection("entitlements").doc(USER_A_UID).set({
+      tier: "OWNER",
+      isOwner: true,
+      premiumThemesUnlocked: true,
+    })
+  );
+
+  // Create profiles for both users
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).set(validProfilePayload(OWNER_UID))
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(USER_A_UID).set(validProfilePayload(USER_A_UID))
+  );
+
+  // Owner can persist ALL 9 themes with zero subscription doc
+  const allThemes = [
+    "CLASSIC_BLUE",
+    "MIDNIGHT_BLACK",
+    "NEON_PURPLE",
+    "ROYAL_GOLD",
+    "HOLOGRAPHIC",
+    "CRIMSON_CORE",
+    "EMERALD_ELITE",
+    "AURORA_DREAM",
+    "COSMIC_NEXUS",
+  ];
+  for (const themeId of allThemes) {
+    await assertSucceeds(
+      ownerDb.collection("users").doc(OWNER_UID).update({
+        themeConfig: { themeId },
+        updatedAt: new Date(Date.now() - 200),
+      })
+    );
+  }
+
+  // Ordinary user with spoofed OWNER entitlement doc can save free themes, NOT premium themes
+  await assertSucceeds(
+    aliceDb.collection("users").doc(USER_A_UID).update({
+      themeConfig: { themeId: "CLASSIC_BLUE" },
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(USER_A_UID).update({
+      themeConfig: { themeId: "ROYAL_GOLD" },
+      updatedAt: new Date(Date.now() - 150),
+    })
+  );
+});
+
+test("Subscription lifecycle rules enforce free=3, active monthly/yearly=9, expired/revoked/cancelled=locked, and lifetime=permanent 9", async () => {
+  const aliceDb = testEnv.authenticatedContext(USER_A_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(USER_B_UID).firestore();
+  const nowMs = Date.now();
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(USER_A_UID).set(validProfilePayload(USER_A_UID))
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(USER_B_UID).set(validProfilePayload(USER_B_UID))
+  );
+
+  // Free user: 3 free themes succeed, all 6 premium themes fail
+  for (const freeTheme of ["CLASSIC_BLUE", "MIDNIGHT_BLACK", "NEON_PURPLE"]) {
+    await assertSucceeds(
+      aliceDb.collection("users").doc(USER_A_UID).update({
+        themeConfig: { themeId: freeTheme },
+        updatedAt: new Date(Date.now() - 300),
+      })
+    );
+  }
+  for (const premiumTheme of [
+    "ROYAL_GOLD",
+    "HOLOGRAPHIC",
+    "CRIMSON_CORE",
+    "EMERALD_ELITE",
+    "AURORA_DREAM",
+    "COSMIC_NEXUS",
+  ]) {
+    await assertFails(
+      aliceDb.collection("users").doc(USER_A_UID).update({
+        themeConfig: { themeId: premiumTheme },
+        updatedAt: new Date(Date.now() - 250),
+      })
+    );
+  }
+
+  // Active Monthly subscription with future expiry -> premium allowed
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("entitlements").doc(USER_A_UID).set({
+      tier: "MONTHLY",
+      premiumThemesUnlocked: true,
+      status: "ACTIVE",
+    });
+    await ctx.firestore().collection("subscriptions").doc(USER_A_UID).set({
+      planCode: "MONTHLY",
+      status: "ACTIVE",
+      isLifetime: false,
+      expiresAtMillis: nowMs + 86400000,
+    });
+  });
+  await assertSucceeds(
+    aliceDb.collection("users").doc(USER_A_UID).update({
+      themeConfig: { themeId: "AURORA_DREAM" },
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Renewed Yearly subscription with future Timestamp expiry -> premium allowed
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("entitlements").doc(USER_A_UID).set({
+      tier: "YEARLY",
+      premiumThemesUnlocked: true,
+      status: "RENEWED",
+    });
+    await ctx.firestore().collection("subscriptions").doc(USER_A_UID).set({
+      planCode: "YEARLY",
+      status: "RENEWED",
+      isLifetime: false,
+      expiresAt: new Date(nowMs + 365 * 86400000),
+    });
+  });
+  await assertSucceeds(
+    aliceDb.collection("users").doc(USER_A_UID).update({
+      themeConfig: { themeId: "COSMIC_NEXUS" },
+      updatedAt: new Date(Date.now() - 180),
+    })
+  );
+
+  // Expired Monthly subscription (past expiresAtMillis) MUST be denied even when premiumThemesUnlocked=true
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("entitlements").doc(USER_A_UID).set({
+      tier: "MONTHLY",
+      premiumThemesUnlocked: true,
+    });
+    await ctx.firestore().collection("subscriptions").doc(USER_A_UID).set({
+      planCode: "MONTHLY",
+      status: "ACTIVE",
+      isLifetime: false,
+      expiresAtMillis: nowMs - 60000,
+    });
+  });
+  await assertFails(
+    aliceDb.collection("users").doc(USER_A_UID).update({
+      themeConfig: { themeId: "ROYAL_GOLD" },
+      updatedAt: new Date(Date.now() - 160),
+    })
+  );
+
+  // Cancelled status MUST be denied even with future expiry
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("subscriptions").doc(USER_A_UID).set({
+      planCode: "YEARLY",
+      status: "CANCELLED",
+      isLifetime: false,
+      expiresAtMillis: nowMs + 86400000,
+    });
+  });
+  await assertFails(
+    aliceDb.collection("users").doc(USER_A_UID).update({
+      themeConfig: { themeId: "EMERALD_ELITE" },
+      updatedAt: new Date(Date.now() - 150),
+    })
+  );
+
+  // Entitlement-only expiry (no subscription doc) MUST also be denied
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("subscriptions").doc(USER_A_UID).delete();
+    await ctx.firestore().collection("entitlements").doc(USER_A_UID).set({
+      tier: "MONTHLY",
+      premiumThemesUnlocked: true,
+      expiresAt: new Date(nowMs - 60000),
+    });
+  });
+  await assertFails(
+    aliceDb.collection("users").doc(USER_A_UID).update({
+      themeConfig: { themeId: "CRIMSON_CORE" },
+      updatedAt: new Date(Date.now() - 140),
+    })
+  );
+
+  // Lifetime user ignores past expiresAtMillis and keeps all premium themes permanently
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("entitlements").doc(USER_B_UID).set({
+      tier: "LIFETIME",
+      premiumThemesUnlocked: true,
+    });
+    await ctx.firestore().collection("subscriptions").doc(USER_B_UID).set({
+      planCode: "LIFETIME",
+      status: "LIFETIME_ACTIVE",
+      isLifetime: true,
+      expiresAtMillis: nowMs - 999999999,
+    });
+  });
+  await assertSucceeds(
+    bobDb.collection("users").doc(USER_B_UID).update({
+      themeConfig: { themeId: "HOLOGRAPHIC" },
+      updatedAt: new Date(Date.now() - 120),
+    })
+  );
+
+  // Revoked lifetime subscription MUST be denied
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("subscriptions").doc(USER_B_UID).set({
+      planCode: "LIFETIME",
+      status: "REVOKED",
+      isLifetime: true,
+    });
+  });
+  await assertFails(
+    bobDb.collection("users").doc(USER_B_UID).update({
+      themeConfig: { themeId: "ROYAL_GOLD" },
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});
+
 

@@ -1606,7 +1606,7 @@ class KhizrViewModel(
             if (uid.isNotBlank() && Firebase.auth.currentUser?.uid == uid) {
                 profileRepo.updateThemeCustomization(uid, sanitized, entitlement)
                     .onFailure { err ->
-                        Log.w(TAG, "Cloud theme sync failed: ${err.message}")
+                        Log.w(TAG, "Cloud theme sync failed (${err::class.java.simpleName})")
                     }
             }
             onApplied()
@@ -1666,7 +1666,7 @@ class KhizrViewModel(
             responseStyle = styleOverride ?: prefs.responseStyle
         )
         result.onFailure { err ->
-            Log.w(TAG, "Cloud preference sync failed: ${err.message}")
+            Log.w(TAG, "Cloud preference sync failed (${err::class.java.simpleName})")
         }
     }
 

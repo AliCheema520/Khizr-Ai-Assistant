@@ -90,11 +90,23 @@ object KhizrSafetyGuard {
         }
     }
 
+    /**
+     * Returns true when live screen capture or cloud frame upload must be paused
+     * because either a protected node/flag is active or the foreground app is sensitive.
+     */
+    fun shouldBlockFrameCapture(
+        isProtectedScreenActive: Boolean,
+        activePackage: String
+    ): Boolean {
+        return isProtectedScreenActive || isProtectedSensitivePackage(activePackage)
+    }
+
     fun evaluate(
         action: PlannedScreenAction,
         activePackage: String,
         screenSummary: String,
-        targetIsPasswordField: Boolean = false
+        targetIsPasswordField: Boolean = false,
+        screenHasPasswordField: Boolean = false
     ): SafetyDecision {
         val combinedText = listOf(
             action.targetLabel,
@@ -110,21 +122,20 @@ object KhizrSafetyGuard {
                 reason = "Password / PIN fields are protected. Please type sensitive credentials manually."
             )
         }
-        if (activePackage.trim().lowercase(Locale.ROOT) == "com.android.vending") {
-            if (action.type == LiveScreenActionType.TAP &&
-                (combinedText.contains("buy") || combinedText.contains("install") || combinedText.contains("pay") || combinedText.contains("code"))
-            ) {
-                return SafetyDecision(
-                    risk = LiveSafetyRisk.BLOCKED_RESTRICTED,
-                    reason = "Purchases and authenticator codes require manual user interaction."
-                )
-            }
-        } else if (action.type in setOf(LiveScreenActionType.TAP, LiveScreenActionType.TYPE_TEXT) &&
+        if (screenHasPasswordField &&
+            action.type in setOf(LiveScreenActionType.TAP, LiveScreenActionType.TYPE_TEXT)
+        ) {
+            return SafetyDecision(
+                risk = LiveSafetyRisk.BLOCKED_RESTRICTED,
+                reason = "Password / PIN screen detected. Automated taps and typing are paused so you can enter credentials manually."
+            )
+        }
+        if (action.type in setOf(LiveScreenActionType.TAP, LiveScreenActionType.TYPE_TEXT) &&
             isProtectedSensitivePackage(activePackage)
         ) {
             return SafetyDecision(
                 risk = LiveSafetyRisk.BLOCKED_RESTRICTED,
-                reason = "Protected banking, wallet, authenticator, or security screen detected. Please complete this step manually."
+                reason = "Protected banking, wallet, store billing, authenticator, or security screen detected. Please complete this step manually."
             )
         }
         if (RESTRICTED_PATTERNS.any { it.containsMatchIn(combinedText) }) {

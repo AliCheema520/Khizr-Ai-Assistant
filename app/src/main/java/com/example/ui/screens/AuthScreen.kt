@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.auth.KhizrAuthManager
 import com.example.ui.components.KhizrAtmosphereBackground
@@ -85,10 +86,15 @@ fun AuthScreen(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var isCheckingSession by remember { mutableStateOf(true) }
-    var isSigningIn by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val signInState by KhizrAuthManager.signInState.collectAsStateWithLifecycle()
+    val isSigningIn = signInState.isSigningIn
+    val errorMessage = signInState.errorMessage
 
     LaunchedEffect(Unit) {
+        if (KhizrAuthManager.signInState.value.isSigningIn) {
+            isCheckingSession = false
+            return@LaunchedEffect
+        }
         KhizrAuthManager.attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
@@ -212,22 +218,15 @@ fun AuthScreen(
 
                 Button(
                     onClick = {
-                        errorMessage = null
-                        isSigningIn = true
+                        KhizrAuthManager.clearError()
                         KhizrAuthManager.onGoogleSignInClicked(
                             context = context,
                             credentialManager = credentialManager,
                             onAuthSuccess = {
-                                isSigningIn = false
                                 onAuthenticated()
                             },
-                            onAuthError = { msg ->
-                                isSigningIn = false
-                                errorMessage = msg
-                            },
-                            onAuthCancelled = {
-                                isSigningIn = false
-                            },
+                            onAuthError = {},
+                            onAuthCancelled = {},
                             scope = scope
                         )
                     },

@@ -345,7 +345,7 @@ class KhizrSpeechRecognizer(private val context: Context) {
                     (error == SpeechRecognizer.ERROR_NO_MATCH ||
                         error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
                 ) {
-                    Log.i(TAG, "Recovering partial transcript on error=$error: \"$salvaged\"")
+                    Log.i(TAG, "Recovering partial transcript on error=$error (len=${salvaged.length})")
                     deliverFinal(token, salvaged)
                     return
                 }
@@ -377,7 +377,7 @@ class KhizrSpeechRecognizer(private val context: Context) {
                     .ifBlank { latestPartial.trim() }
 
                 if (best.isNotEmpty()) {
-                    Log.d(TAG, "SpeechRecognizer final result ($currentLocale): \"$best\"")
+                    Log.d(TAG, "SpeechRecognizer final result ($currentLocale, len=${best.length})")
                     deliverFinal(token, best)
                 } else {
                     Log.w(TAG, "SpeechRecognizer onResults returned empty match list ($currentLocale)")

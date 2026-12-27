@@ -340,6 +340,22 @@ class KhizrLiveInteractionCoordinator(
             )
             appendTimeline("Instruction", clean.take(64), "ACTIVE")
 
+            val preCapturePkg = KhizrAccessibilityStore.activePackage.value
+            if (KhizrSafetyGuard.shouldBlockFrameCapture(
+                    isProtectedScreenActive = KhizrAccessibilityStore.isProtectedScreenActive.value,
+                    activePackage = preCapturePkg
+                )
+            ) {
+                _latestFramePreview.value = null
+                _state.value = _state.value.copy(
+                    phase = LiveSessionPhase.ERROR,
+                    currentActionLabel = "Paused on protected screen",
+                    lastError = "Protected banking, wallet, authenticator, or password screen detected. Screen capture is paused for your privacy."
+                )
+                appendTimeline("Blocked", "Protected screen active", "BLOCKED")
+                return@launch
+            }
+
             val capStart = System.currentTimeMillis()
             val frameRes = if (KhizrScreenCaptureManager.state.value.isSessionActive) {
                 KhizrScreenCaptureManager.captureSingleFrame()
@@ -359,8 +375,24 @@ class KhizrLiveInteractionCoordinator(
                 return@launch
             }
 
-            _latestFramePreview.value = bitmap.copy(bitmap.config ?: Bitmap.Config.ARGB_8888, false)
             val activePkg = KhizrAccessibilityStore.activePackage.value
+            if (KhizrSafetyGuard.shouldBlockFrameCapture(
+                    isProtectedScreenActive = KhizrAccessibilityStore.isProtectedScreenActive.value,
+                    activePackage = activePkg
+                )
+            ) {
+                runCatching { if (!bitmap.isRecycled) bitmap.recycle() }
+                _latestFramePreview.value = null
+                _state.value = _state.value.copy(
+                    phase = LiveSessionPhase.ERROR,
+                    currentActionLabel = "Paused on protected screen",
+                    lastError = "Protected banking, wallet, authenticator, or password screen detected. Frame was discarded without uploading."
+                )
+                appendTimeline("Blocked", "Protected screen active", "BLOCKED")
+                return@launch
+            }
+
+            _latestFramePreview.value = bitmap.copy(bitmap.config ?: Bitmap.Config.ARGB_8888, false)
             val elements = KhizrAccessibilityStore.visibleElements.value
             KhizrLiveScreenStreamEngine.evaluateFrame(
                 bitmap = bitmap,
@@ -541,9 +573,14 @@ class KhizrLiveInteractionCoordinator(
                     )
                     break
                 }
-                if (!_state.value.isScreenStreamPaused &&
-                    _state.value.phase == LiveSessionPhase.STREAMING_ACTIVE &&
-                    !KhizrAccessibilityStore.isProtectedScreenActive.value
+                val isProtectedNow = KhizrSafetyGuard.shouldBlockFrameCapture(
+                    isProtectedScreenActive = KhizrAccessibilityStore.isProtectedScreenActive.value,
+                    activePackage = KhizrAccessibilityStore.activePackage.value
+                )
+                if (isProtectedNow) {
+                    _latestFramePreview.value = null
+                } else if (!_state.value.isScreenStreamPaused &&
+                    _state.value.phase == LiveSessionPhase.STREAMING_ACTIVE
                 ) {
                     val bmp = KhizrScreenCaptureManager.captureSingleFrame().getOrNull()
                     if (bmp != null) {

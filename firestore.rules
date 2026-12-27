@@ -48,17 +48,54 @@ service cloud.firestore {
       return themeId in ['ROYAL_GOLD', 'HOLOGRAPHIC', 'CRIMSON_CORE', 'EMERALD_ELITE', 'AURORA_DREAM', 'COSMIC_NEXUS'];
     }
 
+    function isKhizrOwner(userId) {
+      let ownerPath = /databases/$(database)/documents/config/owner;
+      return isSignedIn() &&
+             request.auth.uid == userId &&
+             exists(ownerPath) &&
+             get(ownerPath).data.get('ownerUid', '') == userId;
+    }
+
+    function isDocNotExpired(data) {
+      let exp = data.get('expiresAt', null);
+      let expMs = data.get('expiresAtMillis', null);
+      return !(data.get('status', 'ACTIVE') in ['EXPIRED', 'CANCELLED', 'CANCELED']) &&
+             !(exp is timestamp && exp <= request.time) &&
+             !(expMs is number && expMs <= request.time.toMillis());
+    }
+
+    function evaluateNonOwnerEntitlement(ent, sub, themeId) {
+      let entTier = ent.get('tier', '');
+      let ids = ent.get('unlockedThemeIds', []);
+      let isLifetime = ent.get('isLifetime', false) == true ||
+                       ent.get('planCode', '') == 'LIFETIME' ||
+                       entTier == 'LIFETIME' ||
+                       sub.get('isLifetime', false) == true ||
+                       sub.get('planCode', '') == 'LIFETIME';
+      let granted = ent.get('isOwner', false) != true &&
+                    entTier != 'OWNER' &&
+                    (
+                      ent.get('premiumThemesUnlocked', false) == true ||
+                      entTier in ['PREMIUM', 'PRO', 'VIP', 'FOUNDER', 'MONTHLY', 'YEARLY', 'LIFETIME'] ||
+                      (ids is list && themeId in ids)
+                    );
+      return granted &&
+             ent.get('status', 'ACTIVE') != 'REVOKED' &&
+             sub.get('status', 'ACTIVE') != 'REVOKED' &&
+             (isLifetime || (isDocNotExpired(ent) && isDocNotExpired(sub)));
+    }
+
     function hasPremiumThemeAccess(userId, themeId) {
-      return exists(/databases/$(database)/documents/entitlements/$(userId)) &&
-             (
-               get(/databases/$(database)/documents/entitlements/$(userId)).data.premiumThemesUnlocked == true ||
-               get(/databases/$(database)/documents/entitlements/$(userId)).data.tier in ['PREMIUM', 'PRO', 'VIP', 'FOUNDER', 'MONTHLY', 'YEARLY', 'LIFETIME'] ||
-               (
-                 'unlockedThemeIds' in get(/databases/$(database)/documents/entitlements/$(userId)).data &&
-                 get(/databases/$(database)/documents/entitlements/$(userId)).data.unlockedThemeIds is list &&
-                 themeId in get(/databases/$(database)/documents/entitlements/$(userId)).data.unlockedThemeIds
-               )
-             );
+      let entPath = /databases/$(database)/documents/entitlements/$(userId);
+      let subPath = /databases/$(database)/documents/subscriptions/$(userId);
+      return isKhizrOwner(userId) || (
+        exists(entPath) &&
+        evaluateNonOwnerEntitlement(
+          get(entPath).data,
+          exists(subPath) ? get(subPath).data : {},
+          themeId
+        )
+      );
     }
 
     function isValidThemeIdForUser(themeId, userId) {
@@ -158,8 +195,12 @@ service cloud.firestore {
       allow create, update, delete: if false; // Server webhook / Admin SDK only
     }
 
+    match /config/owner {
+      allow read, write: if false; // Server/Admin SDK & security-rules lookup only
+    }
+
     match /config/{docId} {
-      allow get: if isSignedIn() && isValidId(docId);
+      allow get: if isSignedIn() && isValidId(docId) && docId != 'owner';
       allow list, create, update, delete: if false;
     }
 

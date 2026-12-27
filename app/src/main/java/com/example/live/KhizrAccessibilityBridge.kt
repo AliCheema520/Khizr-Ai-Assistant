@@ -75,7 +75,7 @@ object KhizrAccessibilityStore {
 
     internal fun updateSnapshot(pkg: String, elements: List<LiveUiElement>, hasProtectedNode: Boolean = false) {
         if (pkg.isNotBlank()) _activePackage.value = pkg
-        val pkgProtected = pkg != "com.android.vending" && KhizrSafetyGuard.isProtectedSensitivePackage(pkg)
+        val pkgProtected = KhizrSafetyGuard.isProtectedSensitivePackage(pkg)
         _isProtectedScreenActive.value = pkgProtected || hasProtectedNode
         _visibleElements.value = if (pkgProtected) emptyList() else elements.take(40)
     }
@@ -193,7 +193,7 @@ class KhizrAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow ?: return emptyList()
         val pkg = pkgHint.ifBlank { root.packageName?.toString().orEmpty() }
         // Never scrape UI hierarchy from protected banking, wallet, authenticator, or security screens
-        if (pkg != "com.android.vending" && KhizrSafetyGuard.isProtectedSensitivePackage(pkg)) {
+        if (KhizrSafetyGuard.isProtectedSensitivePackage(pkg)) {
             KhizrAccessibilityStore.setProtectedScreenActive(pkg, true)
             return emptyList()
         }
@@ -255,6 +255,7 @@ class KhizrAccessibilityService : AccessibilityService() {
         val beforeSig = KhizrAccessibilityStore.computeElementsSignature(beforeElements)
 
         // Defense-in-depth: enforce KhizrSafetyGuard directly inside the AccessibilityService
+        val hasPasswordFieldOnScreen = beforeElements.any { it.isPasswordField }
         val targetIsPassword = beforeElements.any {
             it.isPasswordField &&
                 action.targetLabel.isNotBlank() &&
@@ -264,7 +265,8 @@ class KhizrAccessibilityService : AccessibilityService() {
             action = action,
             activePackage = beforePkg,
             screenSummary = "",
-            targetIsPasswordField = targetIsPassword
+            targetIsPasswordField = targetIsPassword,
+            screenHasPasswordField = hasPasswordFieldOnScreen
         )
         if (guardDecision.risk == LiveSafetyRisk.BLOCKED_RESTRICTED) {
             return ScreenActionExecutionResult(

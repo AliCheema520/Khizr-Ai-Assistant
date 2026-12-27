@@ -193,6 +193,55 @@ class KhizrThemeSystemTest {
             assertTrue(fullPremium.isThemeUnlocked(id))
         }
 
+        // Exact 3 free themes unlocked, 6 premium locked
+        val unlockedForFree = KhizrThemeId.entries.filter { freeEntitlement.isThemeUnlocked(it) }
+        assertEquals(
+            setOf(KhizrThemeId.CLASSIC_BLUE, KhizrThemeId.MIDNIGHT_BLACK, KhizrThemeId.NEON_PURPLE),
+            unlockedForFree.toSet()
+        )
+
+        // Owner account unlocks all 9 permanently even if status/expiresAtMillis look expired
+        val ownerEntitlement = KhizrEntitlementState(
+            tier = "OWNER",
+            planCode = "OWNER",
+            status = "EXPIRED",
+            isOwner = true,
+            isLifetime = false,
+            expiresAtMillis = System.currentTimeMillis() - 60_000L,
+            premiumThemesUnlocked = false
+        )
+        assertFalse(ownerEntitlement.isExpired)
+        assertEquals(9, KhizrThemeId.entries.count { ownerEntitlement.isThemeUnlocked(it) })
+        KhizrThemeId.entries.forEach { id ->
+            assertEquals(id, ownerEntitlement.resolvedActiveTheme(id))
+        }
+
+        // Direct status-based lockouts on non-owner accounts
+        listOf("EXPIRED", "REVOKED", "CANCELLED", "CANCELED").forEach { blocked ->
+            val blockedEnt = KhizrEntitlementState(
+                tier = "MONTHLY",
+                planCode = "MONTHLY",
+                status = blocked,
+                premiumThemesUnlocked = true,
+                isLifetime = blocked == "REVOKED"
+            )
+            assertTrue("Expected $blocked to be expired/locked", blockedEnt.isExpired)
+            assertEquals(3, KhizrThemeId.entries.count { blockedEnt.isThemeUnlocked(it) })
+            assertEquals(KhizrThemeId.CLASSIC_BLUE, blockedEnt.resolvedActiveTheme(KhizrThemeId.ROYAL_GOLD))
+        }
+
+        // Lifetime user stays unlocked permanently even with a past expiresAtMillis
+        val lifetimeEntitlement = KhizrEntitlementState(
+            tier = "LIFETIME",
+            planCode = "LIFETIME",
+            status = "LIFETIME_ACTIVE",
+            isLifetime = true,
+            expiresAtMillis = System.currentTimeMillis() - 86_400_000L,
+            premiumThemesUnlocked = true
+        )
+        assertFalse(lifetimeEntitlement.isExpired)
+        assertEquals(9, KhizrThemeId.entries.count { lifetimeEntitlement.isThemeUnlocked(it) })
+
         // Verify DataStore UID isolation for themes
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefsRepo = KhizrPreferencesRepository(context)

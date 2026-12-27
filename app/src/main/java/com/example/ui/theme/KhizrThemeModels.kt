@@ -295,6 +295,7 @@ data class KhizrEntitlementState(
     val purchasedAtMillis: Long? = null,
     val expiresAtMillis: Long? = null,
     val isLifetime: Boolean = false,
+    val isOwner: Boolean = false,
     val usageUsed: Int = 0,
     val usageLimit: Int = 100,
     val maxDevices: Int = 1,
@@ -302,12 +303,21 @@ data class KhizrEntitlementState(
     val isOfflineFallback: Boolean = false
 ) {
     val isExpired: Boolean
-        get() = !isLifetime &&
-            expiresAtMillis != null &&
-            expiresAtMillis <= System.currentTimeMillis() &&
-            planCode.uppercase() != "FREE"
+        get() {
+            if (isOwner) return false
+            val upperStatus = status.uppercase()
+            if (upperStatus == "REVOKED") return true
+            if (isLifetime) return false
+            if (upperStatus == "EXPIRED" || upperStatus == "CANCELLED" || upperStatus == "CANCELED") {
+                return true
+            }
+            return expiresAtMillis != null &&
+                expiresAtMillis <= System.currentTimeMillis() &&
+                planCode.uppercase() != "FREE"
+        }
 
     fun isThemeUnlocked(themeId: KhizrThemeId): Boolean {
+        if (isOwner) return true
         if (!themeId.isPremium) return true
         if (isExpired) return false
         return premiumThemesUnlocked || unlockedThemeIds.contains(themeId)

@@ -195,15 +195,25 @@ fun KhizrApp(
     var splashCompleted by rememberSaveable { mutableStateOf(false) }
     val authFlow = remember { Firebase.auth.authStateFlow() }
     val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    var confirmedUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    LaunchedEffect(currentUser) {
+        confirmedUser = currentUser
+    }
 
     if (!splashCompleted) {
         SplashScreen(onFinished = { splashCompleted = true })
         return
     }
 
-    val signedInUser = currentUser
+    val signedInUser = currentUser ?: confirmedUser
     if (signedInUser == null) {
-        AuthScreen()
+        AuthScreen(
+            onAuthenticated = {
+                // Only advance once Firebase itself confirms a non-null authenticated user.
+                confirmedUser = Firebase.auth.currentUser
+            }
+        )
         return
     }
 

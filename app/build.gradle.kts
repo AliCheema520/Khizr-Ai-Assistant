@@ -42,7 +42,6 @@ android {
 
   buildTypes {
     release {
-      applicationIdSuffix = ".play"
       isCrunchPngs = false
       isMinifyEnabled = true
       isShrinkResources = true
@@ -86,10 +85,10 @@ tasks.matching { it.name == "processReleaseGoogleServices" }.configureEach {
   val releaseJson = file("src/release/google-services.json")
   val rootJson = file("google-services.json")
   onlyIf {
-    val ok = (releaseJson.exists() && releaseJson.readText().contains("com.aistudio.khizr.kzrmqx.play")) ||
-      (rootJson.exists() && rootJson.readText().contains("com.aistudio.khizr.kzrmqx.play"))
+    val ok = (releaseJson.exists() && releaseJson.readText().contains("com.aistudio.khizr.kzrmqx")) ||
+      (rootJson.exists() && rootJson.readText().contains("com.aistudio.khizr.kzrmqx"))
     if (!ok) {
-      logger.warn("KHIZR release: com.aistudio.khizr.kzrmqx.play not yet configured in app/src/release/google-services.json; skipping processReleaseGoogleServices.")
+      logger.warn("KHIZR release: com.aistudio.khizr.kzrmqx not found in google-services.json; skipping processReleaseGoogleServices.")
     }
     ok
   }

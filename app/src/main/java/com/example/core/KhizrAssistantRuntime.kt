@@ -25,6 +25,8 @@ import com.example.data.remote.KhizrProfileRepository
 import com.example.ui.theme.KhizrEntitlementState
 import com.example.intelligence.KhizrIntelligenceHub
 import com.example.intelligence.SecurityActionOutcome
+import com.example.live.KhizrAccessibilityStore
+import com.example.live.KhizrSafetyGuard
 import com.example.model.BuilderStudioState
 import com.example.model.KhizrUserProfile
 import com.example.model.KhizrUserPreferences
@@ -382,7 +384,7 @@ class KhizrAssistantRuntime private constructor(context: Context) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Profile sync stream ended for $uid: ${e.message}")
+                Log.w(TAG, "Profile sync stream ended: ${e.message}")
                 _isProfileLoading.value = false
             }
         }
@@ -1940,12 +1942,33 @@ class KhizrAssistantRuntime private constructor(context: Context) {
                 message = "Internet is offline. Screen visual analysis requires a live Gemini connection."
             )
         }
+        if (KhizrSafetyGuard.shouldBlockFrameCapture(
+                isProtectedScreenActive = KhizrAccessibilityStore.isProtectedScreenActive.value,
+                activePackage = KhizrAccessibilityStore.activePackage.value
+            )
+        ) {
+            return AutomationStepOutcome(
+                success = false,
+                message = "Protected banking, wallet, authenticator, or password screen detected. Screen capture is paused for your privacy."
+            )
+        }
         activeControlTask.value = "Inspecting current screen via Gemini Vision…"
         val frameResult = KhizrScreenCaptureManager.captureSingleFrame()
         val bitmap = frameResult.getOrElse { err ->
             return AutomationStepOutcome(
                 success = false,
                 message = err.localizedMessage ?: "Could not capture a live frame from your screen."
+            )
+        }
+        if (KhizrSafetyGuard.shouldBlockFrameCapture(
+                isProtectedScreenActive = KhizrAccessibilityStore.isProtectedScreenActive.value,
+                activePackage = KhizrAccessibilityStore.activePackage.value
+            )
+        ) {
+            runCatching { if (!bitmap.isRecycled) bitmap.recycle() }
+            return AutomationStepOutcome(
+                success = false,
+                message = "Protected banking, wallet, authenticator, or password screen detected. Frame was discarded without uploading."
             )
         }
         return try {

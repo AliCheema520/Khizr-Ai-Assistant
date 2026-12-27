@@ -265,7 +265,19 @@ class KhizrNotificationReaderService : NotificationListenerService() {
             Regex("(?iu)\\b\\d{4,8}\\b.{0,24}\\b(is\\s+your\\s+(otp|verification|security|login|pin)\\s+code|verification\\s+code)\\b"),
             Regex("(?iu)\\b(do\\s+not\\s+share\\s+(this|your)\\s+(code|otp|pin)|never\\s+share\\s+your\\s+otp)\\b"),
             Regex("(?iu)\\b(cvv|cvc|card\\s+ending\\s+in|account\\s+(debited|credited)|transaction\\s+alert|upi\\s+pin|atm\\s+pin|mpin)\\b"),
-            Regex("(?iu)\\b(rs\\.?|pkr|usd|\\$)\\s?[\\d,]+(?:\\.\\d{2})?\\s+(debited|credited|transferred|withdrawn)\\b")
+            Regex("(?iu)\\b(rs\\.?|pkr|usd|\\$)\\s?[\\d,]+(?:\\.\\d{2})?\\s+(debited|credited|transferred|withdrawn)\\b"),
+            // Roman-Urdu OTP, PIN, and financial alerts
+            Regex("(?iu)\\b(aap|ap)\\s+ka\\s+(verification|tasdeeqi|khufia|security|login|otp|pin)?\\s*(code|otp|pin)\\b"),
+            Regex("(?iu)\\b(tasdeeqi|khufia|security)\\s+code\\b"),
+            Regex("(?iu)\\b(ye|yeh|is)\\s*(code|otp|pin)?\\s*kisi\\s+ke\\s+sath\\s+share\\s+na\\s+kar(ein|en|o)\\b"),
+            Regex("(?iu)\\b(raqam|amount|balance|paisa|paise)\\b.{0,32}\\b(debit|credit|transfer|nikl|bhej|kati|wasool)\\w*\\b"),
+            Regex("(?iu)\\b(bank|account|khata)\\b.{0,24}\\b\\d{4,8}\\b.{0,24}\\b(code|otp|pin)\\b"),
+            // Urdu-script OTP, password, PIN, and banking alerts
+            Regex("(آپ\\s+کا|اپنا).{0,24}(کوڈ|او\\s*ٹی\\s*پی|پن|پاس\\s*ورڈ)"),
+            Regex("(تصدیقی\\s+کوڈ|خفیہ\\s+کوڈ|سیکیورٹی\\s+کوڈ|او\\s*ٹی\\s*پی|پاس\\s*ورڈ)"),
+            Regex("کسی\\s+کے\\s+ساتھ\\s+شیئر\\s+نہ\\s+کریں"),
+            Regex("(بینک|کھاتہ|اکاؤنٹ).{0,40}(ڈیبٹ|کریڈٹ|منقطع|منتقل|نکالی|وصول)"),
+            Regex("رقم.{0,32}(نکالی|منتقل|موصول|ڈیبٹ|کریڈٹ|کاٹی)")
         )
 
         fun isSensitiveFinancialOrOtpNotification(
@@ -278,11 +290,6 @@ class KhizrNotificationReaderService : NotificationListenerService() {
                 return true
             }
             val combined = "$title $body"
-            if (category == Notification.CATEGORY_SYSTEM &&
-                SENSITIVE_OTP_OR_FINANCIAL_PATTERNS.any { it.containsMatchIn(combined) }
-            ) {
-                return true
-            }
             return SENSITIVE_OTP_OR_FINANCIAL_PATTERNS.any { it.containsMatchIn(combined) }
         }
 
