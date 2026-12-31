@@ -92,14 +92,15 @@ class KhizrAuthFlowTest {
             credentialProvider = { throw GetCredentialCancellationException("") },
             firebaseSignIn = { null }
         )
-        assertEquals(AuthSignInOutcome.Cancelled, blankCancel)
+        assertTrue(blankCancel is AuthSignInOutcome.Cancelled)
+        assertTrue((blankCancel as AuthSignInOutcome.Cancelled).message.contains("cancelled"))
 
         val userCancel = KhizrAuthManager.executeGoogleSignIn(
             clientId = validWebClientId,
             credentialProvider = { throw GetCredentialCancellationException("activity is cancelled by the user.") },
             firebaseSignIn = { null }
         )
-        assertEquals(AuthSignInOutcome.Cancelled, userCancel)
+        assertTrue(userCancel is AuthSignInOutcome.Cancelled)
     }
 
     @Test
@@ -109,10 +110,32 @@ class KhizrAuthFlowTest {
             credentialProvider = {
                 throw GetCredentialCancellationException("[28444] Developer console is not set up correctly.")
             },
-            firebaseSignIn = { null }
+            firebaseSignIn = { null },
+            apkSha1Provider = { "63:27:24:7C:5C:62:50:18:75:53:61:55:83:D8:1F:DB:70:38:45:93" },
+            packageName = "com.aistudio.khizr.kzrmqx",
+            playServicesVersionProvider = { "25.08.31" }
         )
         assertTrue(devErrorCancel is AuthSignInOutcome.Error)
-        assertTrue((devErrorCancel as AuthSignInOutcome.Error).message.contains("SHA-1"))
+        devErrorCancel as AuthSignInOutcome.Error
+        assertTrue(devErrorCancel.message.contains("SHA-1"))
+        val diag = devErrorCancel.diagnosticDetails.orEmpty()
+        assertTrue(diag.contains("28444"))
+        assertTrue(diag.contains("63:27:24:7C"))
+        assertTrue(diag.contains("com.aistudio.khizr.kzrmqx"))
+        assertTrue(diag.contains("25.08.31"))
+
+        val reauthCancel = KhizrAuthManager.executeGoogleSignIn(
+            clientId = validWebClientId,
+            credentialProvider = {
+                throw GetCredentialCancellationException("[16] Account reauth failed.")
+            },
+            firebaseSignIn = { null }
+        )
+        assertTrue(reauthCancel is AuthSignInOutcome.Error)
+        reauthCancel as AuthSignInOutcome.Error
+        assertTrue(reauthCancel.message.contains("reauth"))
+        assertTrue(reauthCancel.message.contains("SHA-1"))
+        assertTrue(reauthCancel.diagnosticDetails.orEmpty().contains("[16]"))
 
         val networkCancel = KhizrAuthManager.executeGoogleSignIn(
             clientId = validWebClientId,
@@ -132,6 +155,7 @@ class KhizrAuthFlowTest {
             firebaseSignIn = { null }
         )
         assertTrue(noCredCancel is AuthSignInOutcome.Error)
+        assertTrue((noCredCancel as AuthSignInOutcome.Error).message.contains("No eligible Google account"))
     }
 
     @Test
@@ -207,7 +231,20 @@ class KhizrAuthFlowTest {
         assertTrue(KhizrAuthManager.isGenuineUserCancellation(null, "activity is cancelled by the user."))
         assertTrue(KhizrAuthManager.isGenuineUserCancellation(null, "User dismissed dialog"))
         assertFalse(KhizrAuthManager.isGenuineUserCancellation(null, "10: DEVELOPER_ERROR"))
+        assertFalse(KhizrAuthManager.isGenuineUserCancellation(null, "[16] Account reauth failed."))
         assertFalse(KhizrAuthManager.isGenuineUserCancellation(null, "SHA-1 mismatch"))
-        assertFalse(KhizrAuthManager.isGenuineUserCancellation(null, "Reauth failed"))
+        assertFalse(KhizrAuthManager.isGenuineUserCancellation(null, "OAuth consent screen blocked"))
+    }
+
+    @Test
+    fun sanitizeAuthDiagnostic_redactsEmailsJwtAndLongSecrets() {
+        val raw = "Failed for user@example.com with eyJhbGciOi.payloadPart12.sigPart34 and ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=="
+        val sanitized = KhizrAuthManager.sanitizeAuthDiagnostic(raw)
+        assertFalse(sanitized.contains("user@example.com"))
+        assertFalse(sanitized.contains("eyJhbGciOi"))
+        assertFalse(sanitized.contains("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+        assertTrue(sanitized.contains("[email]"))
+        assertTrue(sanitized.contains("[token]"))
+        assertTrue(sanitized.contains("[redacted]"))
     }
 }

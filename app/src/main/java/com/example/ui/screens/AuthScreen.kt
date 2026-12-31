@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -36,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -83,12 +86,21 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context.applicationContext) {
+        CredentialManager.create(context.applicationContext)
+    }
+
+    DisposableEffect(context) {
+        KhizrAuthManager.attachActivity(context)
+        onDispose {}
+    }
 
     var isCheckingSession by remember { mutableStateOf(true) }
     val signInState by KhizrAuthManager.signInState.collectAsStateWithLifecycle()
     val isSigningIn = signInState.isSigningIn
     val errorMessage = signInState.errorMessage
+    val diagnosticDetails = signInState.diagnosticDetails
+    val isCancelledNotice = signInState.isCancelledNotice
 
     LaunchedEffect(Unit) {
         if (KhizrAuthManager.signInState.value.isSigningIn) {
@@ -201,18 +213,42 @@ fun AuthScreen(
                 }
 
                 if (!errorMessage.isNullOrBlank()) {
+                    val bannerColor = if (isCancelledNotice) {
+                        DeepNavy.copy(alpha = 0.92f)
+                    } else {
+                        AlertCoralContainer.copy(alpha = 0.92f)
+                    }
+                    val bannerBorder = if (isCancelledNotice) GoldBorderBright else AlertCoral
                     Surface(
-                        color = AlertCoralContainer.copy(alpha = 0.9f),
-                        border = BorderStroke(1.dp, AlertCoral),
+                        color = bannerColor,
+                        border = BorderStroke(1.dp, bannerBorder),
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_error_banner")
                     ) {
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = FrostWhite,
-                            modifier = Modifier.padding(14.dp)
-                        )
+                        SelectionContainer {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = errorMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = FrostWhite
+                                )
+                                if (!diagnosticDetails.isNullOrBlank()) {
+                                    Text(
+                                        text = diagnosticDetails.orEmpty(),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = FontFamily.Monospace
+                                        ),
+                                        color = BrushedSilver,
+                                        modifier = Modifier.testTag("auth_diagnostic_details")
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 

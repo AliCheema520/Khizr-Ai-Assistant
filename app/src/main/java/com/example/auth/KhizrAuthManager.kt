@@ -3,9 +3,12 @@ package com.example.auth
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.MutableContextWrapper
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.util.Base64
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
@@ -15,6 +18,7 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialCustomException
+import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.GetCredentialInterruptedException
 import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
 import androidx.credentials.exceptions.GetCredentialUnsupportedException
@@ -35,6 +39,7 @@ import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
@@ -47,6 +52,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.lang.ref.WeakReference
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
@@ -60,14 +67,22 @@ private const val TAG = "KhizrAuthManager"
  */
 data class AuthSignInState(
     val isSigningIn: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val diagnosticDetails: String? = null,
+    val isCancelledNotice: Boolean = false
 )
 
 sealed interface AuthSignInOutcome {
     data class Success(val userId: String) : AuthSignInOutcome
-    data object Cancelled : AuthSignInOutcome
-    data class Error(val message: String) : AuthSignInOutcome
+    data class Cancelled(val message: String = DEFAULT_CANCEL_MESSAGE) : AuthSignInOutcome
+    data class Error(
+        val message: String,
+        val diagnosticDetails: String? = null
+    ) : AuthSignInOutcome
 }
+
+private const val DEFAULT_CANCEL_MESSAGE =
+    "Google Sign-In was cancelled before finishing. Tap Continue with Google to try again."
 
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -89,15 +104,33 @@ object KhizrAuthManager {
     // is NOT cancelled when AuthScreen leaves composition or MainActivity recreates on resume.
     private val signInScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val interactiveSignInInFlight = AtomicBoolean(false)
+    private var autoSignInJob: Job? = null
+    private var activeCredentialContextRef: WeakReference<MutableContextWrapper>? = null
 
     private val _signInState = MutableStateFlow(AuthSignInState())
     val signInState: StateFlow<AuthSignInState> = _signInState.asStateFlow()
 
     fun clearError() {
-        _signInState.value = _signInState.value.copy(errorMessage = null)
+        _signInState.value = _signInState.value.copy(
+            errorMessage = null,
+            diagnosticDetails = null,
+            isCancelledNotice = false
+        )
+    }
+
+    /**
+     * Keeps the active [MutableContextWrapper] synced with the latest foreground [Activity]
+     * if Android recreates MainActivity while the Credential Manager sheet is displayed.
+     */
+    fun attachActivity(context: Context) {
+        val activity = context.findActivity() ?: return
+        activeCredentialContextRef?.get()?.baseContext = activity
     }
 
     internal fun resetStateForTesting() {
+        autoSignInJob?.cancel()
+        autoSignInJob = null
+        activeCredentialContextRef = null
         interactiveSignInInFlight.set(false)
         _signInState.value = AuthSignInState()
     }
@@ -108,8 +141,26 @@ object KhizrAuthManager {
     }
 
     /**
+     * Redacts emails, JWT-like tokens, long opaque strings, and control characters so
+     * Play Services diagnostic codes remain visible on-device without exposing PII or secrets.
+     */
+    internal fun sanitizeAuthDiagnostic(raw: String?, maxLen: Int = 180): String {
+        if (raw.isNullOrBlank()) return ""
+        var cleaned = raw
+            .replace(Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"""), "[email]")
+            .replace(Regex("""eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+"""), "[token]")
+            .replace(Regex("""[A-Za-z0-9_\-+/=]{40,}"""), "[redacted]")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        if (cleaned.length > maxLen) {
+            cleaned = cleaned.take(maxLen - 1) + "…"
+        }
+        return cleaned
+    }
+
+    /**
      * Distinguishes true user dismissal of the Google account chooser from Play Services /
-     * OAuth / SHA-1 failures that some Android versions wrap in GetCredentialCancellationException.
+     * OAuth / SHA-1 / reauth failures that Android wraps in GetCredentialCancellationException.
      */
     internal fun isGenuineUserCancellation(errorType: String?, errorMessage: String?): Boolean {
         val combined = "${errorType.orEmpty()} ${errorMessage.orEmpty()}".trim().lowercase(Locale.ROOT)
@@ -118,9 +169,18 @@ object KhizrAuthManager {
         val failureIndicators = listOf(
             "developer",
             "28444",
+            "28436",
+            "28433",
             "10:",
+            "[10]",
+            "16:",
+            "[16]",
+            "reauth",
             "sha",
             "oauth",
+            "consent",
+            "test user",
+            "unregistered",
             "misconfig",
             "configuration",
             "not set up",
@@ -133,8 +193,9 @@ object KhizrAuthManager {
             "cannot find",
             "no credential",
             "credential manager",
-            "reauth",
             "permission",
+            "sync account",
+            "account",
             "failed"
         )
         if (failureIndicators.any { combined.contains(it) }) {
@@ -151,27 +212,116 @@ object KhizrAuthManager {
 
     internal fun mapCredentialOrAuthError(err: Throwable): String {
         val detail = err.message.orEmpty().lowercase(Locale.ROOT)
+        val typeText = (err as? GetCredentialException)?.type.orEmpty().lowercase(Locale.ROOT)
+        val combined = "$typeText $detail"
         return when {
-            err is FirebaseNetworkException || detail.contains("network") || detail.contains("unable to resolve host") ->
+            err is FirebaseNetworkException ||
+                combined.contains("network") ||
+                combined.contains("unable to resolve host") ||
+                combined.contains("unreachable") ->
                 "No internet connection detected. Check your network and try Continue with Google again."
             err is FirebaseAuthException ->
                 "Firebase Sign-In failed (${err.errorCode}). Please try again or verify Firebase Authentication setup."
-            err is NoCredentialException ->
-                "No eligible Google account was returned by Android. Add or select a Google account on this device and try again."
-            err is GetCredentialProviderConfigurationException || err is GetCredentialUnsupportedException ->
+            err is NoCredentialException ||
+                combined.contains("cannot find") ||
+                combined.contains("no credential") ->
+                "No eligible Google account was returned by Android. Check that a Google account is signed in and 'Sign in with Google' prompts are enabled in Google Account settings."
+            err is GetCredentialProviderConfigurationException ||
+                err is GetCredentialUnsupportedException ->
                 "Google Sign-In services are unavailable or outdated on this device. Update Google Play Services and try again."
-            err is GetCredentialInterruptedException ->
-                "Google Sign-In was interrupted before completing. Please tap Continue with Google again."
-            err is GoogleIdTokenParsingException ->
-                "Google returned an unreadable sign-in token. Please try again."
-            detail.contains("28444") || detail.contains("developer") || detail.contains("10:") || detail.contains("not set up") || detail.contains("sha") ->
-                "Google Sign-In configuration mismatch (SHA-1 / OAuth). Ensure this APK's signing fingerprint is registered in Firebase Console for com.aistudio.khizr.kzrmqx."
+            err is GetCredentialInterruptedException || combined.contains("timeout") ->
+                "Google Sign-In was interrupted or timed out before completing. Please tap Continue with Google again."
+            err is GoogleIdTokenParsingException ||
+                (combined.contains("invalid") && combined.contains("token")) ->
+                "Google returned an invalid or unreadable sign-in token. Please try again."
+            combined.contains("[16]") || combined.contains("16:") || combined.contains("reauth") ->
+                "Google Play Services aborted after account selection (reauth/authorization failed). Verify that this APK's SHA-1 fingerprint is registered in Firebase Console, that your account is allowed on the OAuth consent screen (Test Users if in Testing mode), and that your device Google account has a screen lock and active session."
+            combined.contains("28444") ||
+                combined.contains("developer") ||
+                combined.contains("10:") ||
+                combined.contains("[10]") ||
+                combined.contains("not set up") ||
+                combined.contains("unregistered") ||
+                combined.contains("sha") ||
+                combined.contains("oauth") ||
+                combined.contains("consent") ||
+                combined.contains("test user") ||
+                combined.contains("misconfig") ||
+                combined.contains("configuration") ->
+                "Google Sign-In configuration mismatch (SHA-1 / OAuth). Ensure this APK's signing fingerprint is registered in Firebase Console for com.aistudio.khizr.kzrmqx and check the OAuth consent screen."
+            combined.contains("internal error") || combined.contains("sync account") ->
+                "Google Play Services reported an internal account error while signing in. Update Google Play Services or re-check your Google account on this device."
             err is GetCredentialCustomException ->
-                "Google Sign-In could not complete (${err.type}). Please try again."
+                "Google Sign-In could not complete (${sanitizeAuthDiagnostic(err.type, 80)}). Please try again."
+            err is GetCredentialCancellationException ->
+                "Google Sign-In could not finish after account selection. Check the diagnostic details below (SHA-1, OAuth consent screen, or Play Services status)."
             else ->
                 "Google Sign-In failed (${err::class.java.simpleName}). Please try again."
         }
     }
+
+    internal fun buildAuthDiagnosticSummary(
+        err: Throwable,
+        apkSha1: String? = null,
+        packageName: String? = null,
+        playServicesVersion: String? = null
+    ): String {
+        val parts = mutableListOf<String>()
+        val excType = (err as? GetCredentialException)?.type?.takeIf { it.isNotBlank() }
+        parts.add(
+            if (excType != null) {
+                "Error: ${err::class.java.simpleName} (${sanitizeAuthDiagnostic(excType, 90)})"
+            } else {
+                "Error: ${err::class.java.simpleName}"
+            }
+        )
+        val sanitizedMsg = sanitizeAuthDiagnostic(err.message)
+        if (sanitizedMsg.isNotEmpty()) {
+            parts.add("Reason: $sanitizedMsg")
+        }
+        if (!packageName.isNullOrBlank()) {
+            parts.add("Package: $packageName")
+        }
+        if (!apkSha1.isNullOrBlank()) {
+            parts.add("APK SHA-1: $apkSha1")
+        }
+        if (!playServicesVersion.isNullOrBlank()) {
+            parts.add("Play Services: $playServicesVersion")
+        }
+        return parts.joinToString("\n")
+    }
+
+    /**
+     * Reads the public SHA-1 certificate fingerprint of the currently installed APK
+     * (never accesses private keys or secrets) to aid on-device troubleshooting.
+     */
+    internal fun readInstalledApkSha1(context: Context): String? = runCatching {
+        val pm = context.packageManager
+        val pkgName = context.packageName
+        val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNING_CERTIFICATES)
+            val signingInfo = info.signingInfo ?: return@runCatching null
+            val sig = if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners.firstOrNull()
+            } else {
+                signingInfo.signingCertificateHistory.firstOrNull()
+            }
+            sig?.toByteArray()
+        } else {
+            @Suppress("DEPRECATION")
+            val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNATURES)
+            @Suppress("DEPRECATION")
+            info.signatures?.firstOrNull()?.toByteArray()
+        } ?: return@runCatching null
+
+        val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+        digest.joinToString(":") { byte -> "%02X".format(byte) }
+    }.getOrNull()
+
+    private fun readPlayServicesVersion(context: Context): String? = runCatching {
+        @Suppress("DEPRECATION")
+        context.packageManager.getPackageInfo("com.google.android.gms", 0).versionName
+    }.getOrNull()
 
     internal fun extractGoogleIdToken(credential: Credential): Result<String> {
         if (credential !is CustomCredential || credential.type != TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
@@ -199,27 +349,47 @@ object KhizrAuthManager {
         credentialProvider: suspend () -> Credential,
         firebaseSignIn: suspend (String) -> FirebaseUser?,
         idTokenExtractor: (Credential) -> Result<String> = ::extractGoogleIdToken,
-        userIdResolver: (FirebaseUser?) -> String? = { it?.uid }
+        userIdResolver: (FirebaseUser?) -> String? = { it?.uid },
+        apkSha1Provider: () -> String? = { null },
+        packageName: String? = null,
+        playServicesVersionProvider: () -> String? = { null }
     ): AuthSignInOutcome {
         if (!isValidWebClientId(clientId)) {
             return AuthSignInOutcome.Error(
-                "Google Sign-In configuration missing or invalid: default_web_client_id must be a Web OAuth client ID."
+                message = "Google Sign-In configuration missing or invalid: default_web_client_id must be a Web OAuth client ID."
             )
         }
         val credential = try {
             credentialProvider()
         } catch (e: GetCredentialCancellationException) {
+            val sanitizedDetail = sanitizeAuthDiagnostic(e.message)
             if (isGenuineUserCancellation(e.type, e.message)) {
-                Log.i(TAG, "Google Sign-In cancelled by user")
-                return AuthSignInOutcome.Cancelled
+                Log.w(TAG, "Google Sign-In cancelled by user (type=${sanitizeAuthDiagnostic(e.type, 60)}, msg=${sanitizedDetail.ifEmpty { "none" }})")
+                return AuthSignInOutcome.Cancelled()
             }
-            Log.w(TAG, "Google Sign-In cancellation masked a failure (${e::class.java.simpleName})")
-            return AuthSignInOutcome.Error(mapCredentialOrAuthError(e))
+            Log.w(TAG, "Google Sign-In cancellation masked a failure (type=${sanitizeAuthDiagnostic(e.type, 60)}, msg=$sanitizedDetail)")
+            return AuthSignInOutcome.Error(
+                message = mapCredentialOrAuthError(e),
+                diagnosticDetails = buildAuthDiagnosticSummary(
+                    err = e,
+                    apkSha1 = apkSha1Provider(),
+                    packageName = packageName,
+                    playServicesVersion = playServicesVersionProvider()
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Credential Manager sign-in failed (${e::class.java.simpleName})")
-            return AuthSignInOutcome.Error(mapCredentialOrAuthError(e))
+            Log.e(TAG, "Credential Manager sign-in failed (${e::class.java.simpleName}: ${sanitizeAuthDiagnostic(e.message)})")
+            return AuthSignInOutcome.Error(
+                message = mapCredentialOrAuthError(e),
+                diagnosticDetails = buildAuthDiagnosticSummary(
+                    err = e,
+                    apkSha1 = apkSha1Provider(),
+                    packageName = packageName,
+                    playServicesVersion = playServicesVersionProvider()
+                )
+            )
         }
 
         val token = idTokenExtractor(credential).getOrElse { err ->
@@ -230,7 +400,15 @@ object KhizrAuthManager {
                     "Google returned an empty sign-in token. Please try again."
                 else -> "Unexpected credential returned by Credential Manager."
             }
-            return AuthSignInOutcome.Error(message)
+            return AuthSignInOutcome.Error(
+                message = message,
+                diagnosticDetails = buildAuthDiagnosticSummary(
+                    err = err,
+                    apkSha1 = apkSha1Provider(),
+                    packageName = packageName,
+                    playServicesVersion = playServicesVersionProvider()
+                )
+            )
         }
 
         return try {
@@ -240,7 +418,9 @@ object KhizrAuthManager {
             }
             if (signedInUid == null) {
                 Log.e(TAG, "Firebase signInWithCredential completed without a confirmed user.")
-                AuthSignInOutcome.Error("Firebase did not confirm your Google account. Please try again.")
+                AuthSignInOutcome.Error(
+                    message = "Firebase did not confirm your Google account. Please try again."
+                )
             } else {
                 Log.i(TAG, "Google Sign-In confirmed by Firebase.")
                 AuthSignInOutcome.Success(signedInUid)
@@ -248,12 +428,21 @@ object KhizrAuthManager {
         } catch (e: Exception) {
             val codeNote = if (e is FirebaseAuthException) " code=${e.errorCode}" else ""
             Log.e(TAG, "Firebase credential exchange failed (${e::class.java.simpleName}$codeNote)")
-            AuthSignInOutcome.Error(mapCredentialOrAuthError(e))
+            AuthSignInOutcome.Error(
+                message = mapCredentialOrAuthError(e),
+                diagnosticDetails = buildAuthDiagnosticSummary(
+                    err = e,
+                    apkSha1 = apkSha1Provider(),
+                    packageName = packageName,
+                    playServicesVersion = playServicesVersionProvider()
+                )
+            )
         }
     }
 
     /**
      * Silent startup sign-in attempt using `GetGoogleIdOption` (strictly one option per request).
+     * Never retries in a loop and cancels cleanly if the user taps interactive Google Sign-In.
      */
     fun attemptAutoSignIn(
         context: Context,
@@ -267,7 +456,7 @@ object KhizrAuthManager {
             return
         }
         if (Firebase.auth.currentUser != null) {
-            _signInState.value = AuthSignInState(isSigningIn = false, errorMessage = null)
+            _signInState.value = AuthSignInState(isSigningIn = false)
             onAuthSuccess()
             return
         }
@@ -298,39 +487,47 @@ object KhizrAuthManager {
             .addCredentialOption(googleIdOption)
             .build()
 
-        scope.launch {
+        val mutableContext = MutableContextWrapper(activity)
+        activeCredentialContextRef = WeakReference(mutableContext)
+
+        autoSignInJob?.cancel()
+        autoSignInJob = scope.launch {
+            var completedSuccess = false
             try {
-                val cred = credentialManager.getCredential(activity, request).credential
-                val token = extractGoogleIdToken(cred).getOrNull() ?: run {
-                    onUnauthenticated()
-                    return@launch
-                }
+                val cred = credentialManager.getCredential(mutableContext, request).credential
+                val token = extractGoogleIdToken(cred).getOrNull() ?: return@launch
                 val result = withContext(NonCancellable) {
                     Firebase.auth.signInWithCredential(
                         GoogleAuthProvider.getCredential(token, null)
                     ).await()
                 }
                 if (result.user != null) {
-                    _signInState.value = AuthSignInState(isSigningIn = false, errorMessage = null)
+                    completedSuccess = true
+                    _signInState.value = AuthSignInState(isSigningIn = false)
                     onAuthSuccess()
-                } else {
-                    onUnauthenticated()
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (e !is NoCredentialException && e !is GetCredentialCancellationException) {
-                    Log.w(TAG, "Silent auto sign-in did not complete (${e::class.java.simpleName})")
+                if (e !is NoCredentialException) {
+                    Log.w(TAG, "Silent auto sign-in did not complete (${e::class.java.simpleName}: ${sanitizeAuthDiagnostic(e.message)})")
                 }
-                onUnauthenticated()
+            } finally {
+                if (activeCredentialContextRef?.get() === mutableContext) {
+                    activeCredentialContextRef = null
+                }
+                autoSignInJob = null
+                if (!completedSuccess) {
+                    onUnauthenticated()
+                }
             }
         }
     }
 
     /**
      * Interactive Google Sign-In using `GetSignInWithGoogleOption` (strictly one option per request).
-     * Runs on [signInScope] so Activity recreation or AuthScreen recomposition while the chooser
-     * closes cannot silently cancel the sign-in flow.
+     * Runs on [signInScope] with a [MutableContextWrapper] so Activity recreation or AuthScreen
+     * recomposition while the chooser closes cannot silently cancel the sign-in flow or leak Activity.
      */
     fun onGoogleSignInClicked(
         context: Context,
@@ -343,6 +540,10 @@ object KhizrAuthManager {
         if (!interactiveSignInInFlight.compareAndSet(false, true)) {
             return
         }
+        // Prevent any overlapping silent auto-sign-in request from colliding in Play Services.
+        autoSignInJob?.cancel()
+        autoSignInJob = null
+
         val activity = context.findActivity() ?: run {
             interactiveSignInInFlight.set(false)
             val msg = "Unable to launch Google Sign-In without an Activity context."
@@ -350,8 +551,9 @@ object KhizrAuthManager {
             onAuthError(msg)
             return
         }
+        val appContext = activity.applicationContext
         val clientId = try {
-            context.getString(R.string.default_web_client_id)
+            appContext.getString(R.string.default_web_client_id)
         } catch (_: Exception) {
             interactiveSignInInFlight.set(false)
             val msg = "Google Sign-In configuration missing: default_web_client_id not found."
@@ -360,12 +562,15 @@ object KhizrAuthManager {
             return
         }
 
-        _signInState.value = AuthSignInState(isSigningIn = true, errorMessage = null)
+        _signInState.value = AuthSignInState(isSigningIn = true)
 
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(signInOption)
             .build()
+
+        val mutableContext = MutableContextWrapper(activity)
+        activeCredentialContextRef = WeakReference(mutableContext)
 
         // Suppress unused-parameter warning while preserving the existing call signature.
         @Suppress("UNUSED_EXPRESSION")
@@ -375,33 +580,56 @@ object KhizrAuthManager {
             val outcome = try {
                 executeGoogleSignIn(
                     clientId = clientId,
-                    credentialProvider = { credentialManager.getCredential(activity, request).credential },
+                    credentialProvider = { credentialManager.getCredential(mutableContext, request).credential },
                     firebaseSignIn = { token ->
                         Firebase.auth.signInWithCredential(
                             GoogleAuthProvider.getCredential(token, null)
                         ).await().user
-                    }
+                    },
+                    apkSha1Provider = { readInstalledApkSha1(appContext) },
+                    packageName = appContext.packageName,
+                    playServicesVersionProvider = { readPlayServicesVersion(appContext) }
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Unexpected sign-in error (${e::class.java.simpleName})")
-                AuthSignInOutcome.Error(mapCredentialOrAuthError(e))
+                AuthSignInOutcome.Error(
+                    message = mapCredentialOrAuthError(e),
+                    diagnosticDetails = buildAuthDiagnosticSummary(
+                        err = e,
+                        apkSha1 = readInstalledApkSha1(appContext),
+                        packageName = appContext.packageName,
+                        playServicesVersion = readPlayServicesVersion(appContext)
+                    )
+                )
             } finally {
+                if (activeCredentialContextRef?.get() === mutableContext) {
+                    activeCredentialContextRef = null
+                }
                 interactiveSignInInFlight.set(false)
             }
 
             when (outcome) {
                 is AuthSignInOutcome.Success -> {
-                    _signInState.value = AuthSignInState(isSigningIn = false, errorMessage = null)
+                    _signInState.value = AuthSignInState(isSigningIn = false)
                     onAuthSuccess()
                 }
-                AuthSignInOutcome.Cancelled -> {
-                    _signInState.value = AuthSignInState(isSigningIn = false, errorMessage = null)
+                is AuthSignInOutcome.Cancelled -> {
+                    _signInState.value = AuthSignInState(
+                        isSigningIn = false,
+                        errorMessage = outcome.message,
+                        isCancelledNotice = true
+                    )
                     onAuthCancelled()
                 }
                 is AuthSignInOutcome.Error -> {
-                    _signInState.value = AuthSignInState(isSigningIn = false, errorMessage = outcome.message)
+                    _signInState.value = AuthSignInState(
+                        isSigningIn = false,
+                        errorMessage = outcome.message,
+                        diagnosticDetails = outcome.diagnosticDetails,
+                        isCancelledNotice = false
+                    )
                     onAuthError(outcome.message)
                 }
             }
@@ -417,6 +645,8 @@ object KhizrAuthManager {
         beforeFirebaseSignOut: suspend () -> Unit = {},
         onSignOutComplete: () -> Unit = {}
     ) {
+        autoSignInJob?.cancel()
+        autoSignInJob = null
         scope.launch {
             withContext(NonCancellable) {
                 try {
@@ -431,7 +661,7 @@ object KhizrAuthManager {
                 } finally {
                     Firebase.auth.signOut()
                     interactiveSignInInFlight.set(false)
-                    _signInState.value = AuthSignInState(isSigningIn = false, errorMessage = null)
+                    _signInState.value = AuthSignInState(isSigningIn = false)
                     onSignOutComplete()
                 }
             }
