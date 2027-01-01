@@ -40,7 +40,8 @@ enum class SpeechRecognitionPhase {
 class KhizrSpeechRecognizer(private val context: Context) {
 
     companion object {
-        internal const val END_OF_SPEECH_WATCHDOG_MS = 2_500L
+        internal const val END_OF_SPEECH_WATCHDOG_MS = 1_900L
+        internal const val END_OF_SPEECH_FRAGMENT_WATCHDOG_MS = 3_200L
         internal const val READY_TIMEOUT_MS = 3_000L
         internal const val MIN_SPEECH_INPUT_MS = 700L
         internal const val COMPLETE_SILENCE_MS = 950L
@@ -66,23 +67,60 @@ class KhizrSpeechRecognizer(private val context: Context) {
             LanguageMode.URDU -> "ur-PK"
         }
 
-        private val BRAND_HOMOPHONE_REGEX = Regex("(?i)\\b(?:khizar|khizer|khezer|khidr)\\b")
+        private val BRAND_HOMOPHONE_REGEX = Regex("(?i)\\b(?:khizar|khizer|khezer|khezr|khidr|khedar|kizar|khijar|hizar)\\b")
         private val GREETING_KIDHAR_REGEX = Regex(
-            "(?i)(^|(?:hello|hi|hey|ok|okay|salam|salaam|assalam[-\\s]?o[-\\s]?alaikum|assalamualaikum|aoa|dear|yaar)[,\\s]+)kidhar\\b"
+            "(?i)(^|(?:hello|hi|hey|ok|okay|salam|salaam|assalam[-\\s]?o[-\\s]?alaikum|assalamualaikum|aoa|dear|yaar|suno|sunno|aey|ae|bhai|janab)[,\\s]+)kidhar\\b"
         )
         private val DEVANAGARI_KHIZR_REGEX = Regex("खिज[़]?र")
+        private val URDU_SCRIPT_REGEX = Regex("[\\u0600-\\u06FF\\u0750-\\u077F]")
+        private val LATIN_ALPHA_REGEX = Regex("[A-Za-z]")
+        private val MULTI_SPACE_REGEX = Regex("\\s+")
 
         internal fun normalizeRecognizedTranscript(
             transcript: String,
             languageMode: LanguageMode
         ): String {
-            val trimmed = transcript.trim()
+            val trimmed = transcript.trim().replace(MULTI_SPACE_REGEX, " ")
             if (trimmed.isEmpty()) return ""
             val replacement = if (languageMode == LanguageMode.URDU) "خِضر" else "KHIZR"
             return trimmed
                 .replace(BRAND_HOMOPHONE_REGEX, replacement)
                 .replace(GREETING_KIDHAR_REGEX) { match -> "${match.groupValues[1]}$replacement" }
                 .replace(DEVANAGARI_KHIZR_REGEX, replacement)
+        }
+
+        /**
+         * Ranks Android SpeechRecognizer hypotheses to prefer script-aligned, richer,
+         * and wake-word-clean transcripts over noisy single-word guesses.
+         */
+        internal fun selectBestRecognitionMatch(
+            matches: List<String>,
+            languageMode: LanguageMode
+        ): String {
+            val candidates = matches.map { it.trim() }.filter { it.isNotEmpty() }
+            if (candidates.isEmpty()) return ""
+            if (candidates.size == 1) return candidates.first()
+
+            return candidates.withIndex().maxByOrNull { (index, text) ->
+                var score = (candidates.size - index) * 4 // Preserve slight preference for top OS hypothesis
+                val wordCount = text.split(MULTI_SPACE_REGEX).count { it.isNotBlank() }
+                score += wordCount.coerceAtMost(10) * 2
+                val hasUrdu = URDU_SCRIPT_REGEX.containsMatchIn(text)
+                val hasLatin = LATIN_ALPHA_REGEX.containsMatchIn(text)
+                when (languageMode) {
+                    LanguageMode.URDU -> if (hasUrdu) score += 12
+                    LanguageMode.ENGLISH, LanguageMode.ROMAN_URDU -> if (hasLatin && !hasUrdu) score += 12
+                    LanguageMode.AUTO -> if (hasUrdu || hasLatin) score += 2
+                }
+                if (BRAND_HOMOPHONE_REGEX.containsMatchIn(text) ||
+                    text.contains("khizr", ignoreCase = true) ||
+                    text.contains("خضر") ||
+                    text.contains("خِضر")
+                ) {
+                    score += 5
+                }
+                score
+            }?.value.orEmpty()
         }
 
         internal fun mapSpeechError(errorCode: Int, localeTag: String = "en-US"): String = when (errorCode) {
@@ -144,6 +182,7 @@ class KhizrSpeechRecognizer(private val context: Context) {
     private var activeOnError: ((String) -> Unit)? = null
     private var retriedWithFallbackLocale: Boolean = false
     private var retriedAfterBusy: Boolean = false
+    private var retriedAfterAudioError: Boolean = false
     private var resultDelivered: Boolean = false
     private var currentLocale: String = "en-US"
     private var currentLanguageMode: LanguageMode = LanguageMode.AUTO
@@ -208,6 +247,7 @@ class KhizrSpeechRecognizer(private val context: Context) {
             activeMinSpeechMs = minSpeechMs.coerceIn(400L, 2_500L)
             retriedWithFallbackLocale = false
             retriedAfterBusy = false
+            retriedAfterAudioError = false
             resultDelivered = false
             currentLanguageMode = languageMode
             latestPartial = ""
@@ -316,6 +356,22 @@ class KhizrSpeechRecognizer(private val context: Context) {
                     return
                 }
 
+                // Recover once from transient ERROR_AUDIO (common right after TTS releases audio focus)
+                if (error == SpeechRecognizer.ERROR_AUDIO &&
+                    !retriedAfterAudioError &&
+                    latestPartial.isBlank()
+                ) {
+                    retriedAfterAudioError = true
+                    needsRecreateRecognizer = true
+                    Log.w(TAG, "SpeechRecognizer transient ERROR_AUDIO; recreating cleanly and retrying once.")
+                    mainHandler.postDelayed({
+                        if (token == activeSessionToken && !resultDelivered) {
+                            beginRecognition(token, currentLocale, forceFresh = true)
+                        }
+                    }, 150L)
+                    return
+                }
+
                 // Recover automatically from busy/stale binder state once with a fresh instance
                 if ((error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
                         error == SpeechRecognizer.ERROR_CLIENT) && !retriedAfterBusy
@@ -343,7 +399,8 @@ class KhizrSpeechRecognizer(private val context: Context) {
                 val salvaged = latestPartial.trim()
                 if (salvaged.isNotEmpty() &&
                     (error == SpeechRecognizer.ERROR_NO_MATCH ||
-                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                        error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT)
                 ) {
                     Log.i(TAG, "Recovering partial transcript on error=$error (len=${salvaged.length})")
                     deliverFinal(token, salvaged)
@@ -373,7 +430,7 @@ class KhizrSpeechRecognizer(private val context: Context) {
                 }
 
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                val best = matches.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                val best = selectBestRecognitionMatch(matches, currentLanguageMode)
                     .ifBlank { latestPartial.trim() }
 
                 if (best.isNotEmpty()) {
@@ -427,6 +484,12 @@ class KhizrSpeechRecognizer(private val context: Context) {
 
     private fun armEndOfSpeechWatchdog(token: Long) {
         clearEndOfSpeechWatchdog()
+        val completeness = KhizrAlwaysActivePolicy.evaluateTrailingCommand(latestPartial)
+        val timeoutMs = if (completeness == TrailingCommandCompleteness.INCOMPLETE_FRAGMENT) {
+            END_OF_SPEECH_FRAGMENT_WATCHDOG_MS
+        } else {
+            END_OF_SPEECH_WATCHDOG_MS
+        }
         val runnable = Runnable {
             if (token != activeSessionToken || resultDelivered) return@Runnable
             val salvaged = latestPartial.trim()
@@ -444,7 +507,7 @@ class KhizrSpeechRecognizer(private val context: Context) {
             }
         }
         endOfSpeechWatchdogRunnable = runnable
-        mainHandler.postDelayed(runnable, END_OF_SPEECH_WATCHDOG_MS)
+        mainHandler.postDelayed(runnable, timeoutMs)
     }
 
     private fun clearReadyTimeout() {

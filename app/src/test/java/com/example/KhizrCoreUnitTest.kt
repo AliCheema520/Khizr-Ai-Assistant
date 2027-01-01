@@ -276,6 +276,7 @@ class KhizrCoreUnitTest {
             .filter { it.isSupported }
             .map { it.id }
             .toSet()
+        assertTrue(com.example.model.AiToolId.AI_VIDEO_GEN in liveToolIds)
         assertTrue(com.example.model.AiToolId.AI_IMAGE_GEN in liveToolIds)
         assertTrue(com.example.model.AiToolId.PHOTO_EDITING in liveToolIds)
         assertTrue(com.example.model.AiToolId.VOICE_GEN in liveToolIds)
@@ -285,8 +286,8 @@ class KhizrCoreUnitTest {
             .filter { !it.isSupported }
             .map { it.id }
             .toSet()
-        assertTrue(com.example.model.AiToolId.AI_VIDEO_GEN in unsupportedToolIds)
         assertTrue(com.example.model.AiToolId.VIDEO_EDITING in unsupportedToolIds)
+        assertTrue(com.example.model.AiToolId.VIDEO_EFFECTS in unsupportedToolIds)
         assertTrue(com.example.model.AiToolId.BG_REMOVER in unsupportedToolIds)
     }
 
@@ -306,7 +307,8 @@ class KhizrCoreUnitTest {
         assertEquals("gemini-4-hydrogen", KhizrAiRepository.PRIMARY_CHAT_MODEL)
         assertEquals("gemini-3.5-flash-lite", KhizrAiRepository.FALLBACK_CHAT_MODEL)
         assertEquals(3_000L, com.example.voice.KhizrSpeechRecognizer.READY_TIMEOUT_MS)
-        assertEquals(2_500L, com.example.voice.KhizrSpeechRecognizer.END_OF_SPEECH_WATCHDOG_MS)
+        assertEquals(1_900L, com.example.voice.KhizrSpeechRecognizer.END_OF_SPEECH_WATCHDOG_MS)
+        assertEquals(3_200L, com.example.voice.KhizrSpeechRecognizer.END_OF_SPEECH_FRAGMENT_WATCHDOG_MS)
         assertEquals(10_000L, com.example.voice.KhizrNeuralTtsFallback.FIRST_AUDIO_TIMEOUT_PRIMARY_MS)
         assertEquals(12_000L, com.example.voice.KhizrNeuralTtsFallback.FIRST_AUDIO_TIMEOUT_FALLBACK_MS)
     }

@@ -8,8 +8,10 @@ package com.example.smart
 enum class AutomationStepStatus {
     PENDING,
     RUNNING,
+    PAUSED,
     WAITING_CONFIRMATION,
     COMPLETED,
+    SKIPPED,
     FAILED,
     CANCELLED
 }
@@ -59,6 +61,7 @@ data class AutomationStep(
 
 data class AutomationExecutionState(
     val isRunning: Boolean = false,
+    val isPaused: Boolean = false,
     val currentGoal: String = "",
     val steps: List<AutomationStep> = emptyList(),
     val currentStepIndex: Int = -1,
@@ -74,7 +77,9 @@ data class AutomationTaskRecord(
     val totalSteps: Int,
     val statusLabel: String,
     val errorReason: String? = null,
-    val timestampMillis: Long
+    val timestampMillis: Long,
+    val failedSteps: Int = 0,
+    val skippedSteps: Int = 0
 )
 
 data class VoiceActionHistoryEntry(

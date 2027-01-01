@@ -14,15 +14,17 @@
 
 ## 2. Subscription Tiers & Entitlement Mapping
 
-| Plan Code | Price (USD) | Billing | Validity | Credits / Mo | Max Devices | Server Docs Updated |
-|---|---:|---|---|---:|---:|---|
-| `FREE` | `$0` | Free Core | Permanent | `100` | `1` | Default when no paid doc exists |
-| `MONTHLY` | `$10` | Monthly | `+30 days` (`expiresAtMillis`) | `2,500` | `2` | `/subscriptions/{uid}` + `/entitlements/{uid}` |
-| `YEARLY` | `$70` | Annual | `+365 days` (`expiresAtMillis`) | `2,500` | `3` | `/subscriptions/{uid}` + `/entitlements/{uid}` |
-| `LIFETIME` | `$350` | One-time | `isLifetime = true`, `expiresAtMillis = null` | `10,000` | `5` | `/subscriptions/{uid}` + `/entitlements/{uid}` |
+> **Policy Status:** No free customer plan. Credit allowances, Lifetime credit renewal policy, and payment provider selection/integration remain **PENDING APPROVAL**. Do not invent unapproved credit counts.
+
+| Plan Code | Price (USD) | Billing | Validity | Credits | Max Devices | Server Docs Updated |
+|---|---:|---|---|---|---|---|
+| `OWNER` | Internal | Owner UID (`/config/owner`) | Permanent | **Unlimited** | `5` (default) | `/config/owner` + `/entitlements/{uid}` |
+| `MONTHLY` | `$20` | Monthly | `+30 days` (`expiresAtMillis`) | `PENDING_APPROVAL` | `2` | `/subscriptions/{uid}` + `/entitlements/{uid}` + `/credit_wallets/{uid}` |
+| `YEARLY` | `$90` | Annual | `+365 days` (`expiresAtMillis`) | `PENDING_APPROVAL` | `3` | `/subscriptions/{uid}` + `/entitlements/{uid}` + `/credit_wallets/{uid}` |
+| `LIFETIME` | `$350` | One-time | `isLifetime = true`, `expiresAtMillis = null` | Renewal policy `PENDING_APPROVAL` | `5` | `/subscriptions/{uid}` + `/entitlements/{uid}` + `/credit_wallets/{uid}` |
 
 ### Server-Side Enforcement Rules
-1. **Android & Web Clients Never Write Entitlements**: `firestore.rules` sets `allow create, update, delete: if false;` on both `/entitlements/{userId}` and `/subscriptions/{userId}`.
+1. **Android & Web Clients Never Write Entitlements**: `firestore.rules` sets `allow create, update, delete: if false;` on `/entitlements/{userId}`, `/subscriptions/{userId}`, `/credit_wallets/{userId}`, `/credit_ledger/{txId}`, `/topups/{orderId}`, `/payments/{paymentId}`, and `/admin_audit_logs/{logId}`.
 2. **Webhook Verification**: Payment webhooks from Stripe (`stripe-signature`) or Safepay/PayFast (`X-SFPY-SIGNATURE` HMAC verification) MUST be verified inside HTTPS Cloud Functions before using the **Firebase Admin SDK** to update `/subscriptions/{uid}` and `/entitlements/{uid}`.
 3. **Lifetime Immunity Rule**:
    - Scheduled expiry jobs and webhook downgrade handlers **MUST** check:

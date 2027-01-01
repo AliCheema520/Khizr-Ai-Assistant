@@ -623,6 +623,16 @@ object SmartActionReportFormatter {
                 }
             }
 
+            !summary.stoppedEarly && summary.failedStepErrors.isNotEmpty() -> {
+                lines.add("Completed ${summary.completedSteps} of ${summary.totalSteps} steps (${summary.failedStepErrors.size} step(s) failed):")
+                summary.outputMessages.forEach { msg ->
+                    if (msg.isNotBlank()) lines.add("• $msg")
+                }
+                if (summary.retriedStepsCount > 0) {
+                    lines.add("Retried ${summary.retriedStepsCount} step(s) automatically.")
+                }
+            }
+
             else -> {
                 if (summary.outputMessages.size == 1) {
                     lines.add(summary.outputMessages.first())
@@ -633,6 +643,9 @@ object SmartActionReportFormatter {
                     }
                 } else {
                     lines.add("Smart action completed.")
+                }
+                if (summary.retriedStepsCount > 0) {
+                    lines.add("Recovered after retrying ${summary.retriedStepsCount} step(s).")
                 }
             }
         }

@@ -111,6 +111,12 @@ class KhizrLiveVisionAnalyzer {
             val nameNote = userDisplayName?.takeIf { it.isNotBlank() && !it.equals("Friend", true) }
                 ?.let { "User name: $it. " }.orEmpty()
 
+            val elemSummary = if (visibleElements.isEmpty()) {
+                "None available (rely on visual screenshot text & UI layout)"
+            } else {
+                "Detected ${visibleElements.size} UI controls (showing up to 20):\n$elemLines"
+            }
+
             return """
                 You are KHIZR Live Screen Assistant. ${nameNote}Style: ${responseStyle.displayName}. $langHint
                 Analyze the attached live Android screenshot together with the user instruction.
@@ -119,12 +125,12 @@ class KhizrLiveVisionAnalyzer {
                 Recent completed actions: $actionsText
                 User instruction: ${userInstruction.ifBlank { "Observe the screen and concisely report anything important (loading, errors, or requested UI element)." }}
                 Accessible UI elements (if enabled):
-                ${elemLines.ifBlank { "None available" }}
+                $elemSummary
 
                 Return ONLY valid JSON with this exact schema:
                 {
                   "screenSummary": "concise factual description of visible screen",
-                  "spokenReply": "concise helpful reply to user",
+                  "spokenReply": "concise natural spoken reply with no markdown, asterisks, or bullet lists",
                   "activeAppName": "human-readable app name",
                   "isLoading": false,
                   "isErrorVisible": false,
@@ -149,7 +155,9 @@ class KhizrLiveVisionAnalyzer {
                     "stepDescription": "short action description"
                   }
                 }
-                Safety rules:
+                Guidance & safety rules:
+                - Read exact visible text, warnings, and error messages accurately when explaining the screen.
+                - Keep spokenReply concise and clear for voice playback (no markdown symbols).
                 - Never interact with passwords, OTPs, CAPTCHAs, or authentication bypasses (use BLOCKED_RESTRICTED).
                 - Mark sending messages, calls, purchases, deletes, or account setting changes as NEEDS_CONFIRMATION.
                 - Use GUIDE_ONLY if the user only asked where something is or to explain the screen.

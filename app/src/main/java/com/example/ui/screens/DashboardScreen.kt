@@ -97,6 +97,8 @@ fun DashboardScreen(
     onOpenQuickTool: (AiToolId) -> Unit,
     onSelectDisambiguationApp: (InstalledAppInfo) -> Unit = {},
     onStopAutomation: () -> Unit = {},
+    onPauseAutomation: () -> Unit = {},
+    onResumeAutomation: () -> Unit = {},
     onConfirmAutomationStep: (Boolean) -> Unit = {},
     onSelectContactDisambiguation: (ResolvedContact) -> Unit = {},
     onDismissContactDisambiguation: () -> Unit = {},
@@ -185,7 +187,9 @@ fun DashboardScreen(
                 AutomationLiveBannerCard(
                     uiState = uiState,
                     onStopAutomation = onStopAutomation,
-                    onConfirmStep = onConfirmAutomationStep
+                    onConfirmStep = onConfirmAutomationStep,
+                    onPauseAutomation = onPauseAutomation,
+                    onResumeAutomation = onResumeAutomation
                 )
             } else if (uiState.taskHistory.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(theme.sectionGap))
@@ -193,7 +197,9 @@ fun DashboardScreen(
                     automationState = uiState.automationState,
                     taskHistory = uiState.taskHistory,
                     onStopTask = onStopAutomation,
-                    onConfirmStep = onConfirmAutomationStep
+                    onConfirmStep = onConfirmAutomationStep,
+                    onPauseTask = onPauseAutomation,
+                    onResumeTask = onResumeAutomation
                 )
             }
 

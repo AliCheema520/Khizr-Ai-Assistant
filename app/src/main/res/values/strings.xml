@@ -108,6 +108,7 @@
     <string name="wake_notification_pause">Pause</string>
     <string name="wake_notification_resume">Resume KHIZR</string>
     <string name="wake_notification_stop">Stop</string>
+    <string name="wake_notification_talk">Talk</string>
     <string name="always_active_boot_ready_title">KHIZR Always Active Ready</string>
     <string name="always_active_boot_ready_body">Phone restarted. Tap Resume KHIZR to activate hands-free voice and reconnect Gemini.</string>
 

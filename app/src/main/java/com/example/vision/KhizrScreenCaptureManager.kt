@@ -221,14 +221,28 @@ object KhizrScreenCaptureManager {
 
     internal fun buildScreenQuestionPrompt(rawQuestion: String): String {
         val clean = rawQuestion.trim()
-        return if (clean.isBlank() ||
+        val isGenericExplain = clean.isBlank() ||
             clean.contains("samjho", ignoreCase = true) ||
             clean.contains("understand my screen", ignoreCase = true) ||
-            clean.contains("share screen", ignoreCase = true)
-        ) {
-            "Look carefully at this live Android screen capture. Explain concisely what is visible on screen, highlight any errors/warnings or important messages, and suggest what the user can do next."
+            clean.contains("explain this screen", ignoreCase = true) ||
+            clean.contains("explain screen", ignoreCase = true) ||
+            clean.contains("is screen par kya", ignoreCase = true) ||
+            clean.contains("kya likha hai", ignoreCase = true) ||
+            clean.contains("share screen", ignoreCase = true) ||
+            clean.contains("اسکرین")
+        return if (isGenericExplain) {
+            "Look carefully at this live Android screen capture. Explain concisely in plain spoken language (no markdown) what is visible on screen, read key visible text or UI controls, highlight any errors or warnings, and suggest the best next step."
         } else {
-            "Live Android screen understanding request from the user: \"$clean\". Read any visible UI text, error codes, forms, or instructions in this screenshot and answer accurately and concisely."
+            "Live Android screen understanding request from the user: \"$clean\". Read any visible UI text, labels, error codes, forms, or instructions in this screenshot and answer accurately and concisely in plain spoken language."
+        }
+    }
+
+    internal fun buildImageQuestionPrompt(rawQuestion: String, sourceLabel: String = "photo"): String {
+        val clean = rawQuestion.trim()
+        return if (clean.isBlank()) {
+            "Inspect this $sourceLabel carefully. Identify visible objects, extract any readable text accurately, flag any warnings or errors, and explain clearly what the user is looking at."
+        } else {
+            "Image understanding request ($sourceLabel): \"$clean\". Carefully inspect the image, read any visible text or labels, and answer concisely and accurately."
         }
     }
 

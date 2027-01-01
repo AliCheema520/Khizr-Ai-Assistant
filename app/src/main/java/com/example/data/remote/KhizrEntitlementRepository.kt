@@ -95,13 +95,16 @@ class KhizrEntitlementRepository private constructor(
             }
             emit(
                 KhizrEntitlementState(
-                    tier = "FREE",
-                    planCode = "FREE",
+                    tier = "NONE",
+                    planCode = "NONE",
                     status = "OFFLINE_FALLBACK",
                     premiumThemesUnlocked = false,
                     unlockedThemeIds = emptySet(),
                     isLoading = false,
                     source = "server_error",
+                    usageLimit = null,
+                    isUnlimitedCredits = false,
+                    creditAllowancePending = true,
                     isOfflineFallback = true,
                     errorMessage = firestoreError?.localizedMessage ?: error.localizedMessage
                 )
@@ -120,10 +123,12 @@ class KhizrEntitlementRepository private constructor(
             check(currentUid == userId) { "Refusing cross-user entitlement lookup." }
             val entSnap = db.collection("entitlements").document(userId).get().await()
             val subSnap = runCatching { db.collection("subscriptions").document(userId).get().await() }.getOrNull()
+            val walletSnap = runCatching { db.collection("credit_wallets").document(userId).get().await() }.getOrNull()
             Result.success(
                 parseSubscriptionAndEntitlement(
                     entitlementSnap = entSnap,
                     subscriptionSnap = subSnap,
+                    walletSnap = walletSnap,
                     nowMillis = System.currentTimeMillis()
                 )
             )
@@ -203,11 +208,13 @@ class KhizrEntitlementRepository private constructor(
         fun parseSubscriptionAndEntitlement(
             entitlementSnap: DocumentSnapshot?,
             subscriptionSnap: DocumentSnapshot?,
+            walletSnap: DocumentSnapshot? = null,
             nowMillis: Long = System.currentTimeMillis()
         ): KhizrEntitlementState {
             return parseSubscriptionAndEntitlementMaps(
                 entitlementData = if (entitlementSnap?.exists() == true) entitlementSnap.data else null,
                 subscriptionData = if (subscriptionSnap?.exists() == true) subscriptionSnap.data else null,
+                walletData = if (walletSnap?.exists() == true) walletSnap.data else null,
                 isFromCache = entitlementSnap?.metadata?.isFromCache == true,
                 nowMillis = nowMillis
             )
@@ -216,6 +223,7 @@ class KhizrEntitlementRepository private constructor(
         internal fun parseSubscriptionAndEntitlementMaps(
             entitlementData: Map<String, Any?>?,
             subscriptionData: Map<String, Any?>?,
+            walletData: Map<String, Any?>? = null,
             isFromCache: Boolean = false,
             nowMillis: Long = System.currentTimeMillis()
         ): KhizrEntitlementState {
@@ -223,15 +231,19 @@ class KhizrEntitlementRepository private constructor(
             val subExists = subscriptionData != null
             if (!entExists && !subExists) {
                 return KhizrEntitlementState(
-                    tier = "FREE",
-                    planCode = "FREE",
-                    status = "ACTIVE",
+                    tier = "NONE",
+                    planCode = "NONE",
+                    status = "SUBSCRIPTION_REQUIRED",
                     premiumThemesUnlocked = false,
                     unlockedThemeIds = emptySet(),
                     isLoading = false,
                     source = "server_default",
                     usageUsed = 0,
-                    usageLimit = 100,
+                    usageLimit = null,
+                    isUnlimitedCredits = false,
+                    creditAllowancePending = true,
+                    lifetimeCreditPolicy = "PENDING_APPROVAL",
+                    paymentIntegrationStatus = "PENDING",
                     maxDevices = 1
                 )
             }
@@ -248,8 +260,6 @@ class KhizrEntitlementRepository private constructor(
             if (isOwner) {
                 val usageUsed = ((subscriptionData?.get("usageUsed") as? Number)
                     ?: (entitlementData?.get("usageUsed") as? Number))?.toInt() ?: 0
-                val usageLimit = ((subscriptionData?.get("usageLimit") as? Number)
-                    ?: (entitlementData?.get("usageLimit") as? Number))?.toInt() ?: 10_000
                 val maxDevices = ((subscriptionData?.get("maxDevices") as? Number)
                     ?: (entitlementData?.get("maxDevices") as? Number))?.toInt() ?: 5
                 val purchasedAt = extractEpochMillis(subscriptionData, "purchasedAtMillis", "purchasedAt")
@@ -267,23 +277,28 @@ class KhizrEntitlementRepository private constructor(
                     isLoading = false,
                     source = "firestore_owner",
                     usageUsed = usageUsed,
-                    usageLimit = usageLimit,
+                    usageLimit = null,
+                    isUnlimitedCredits = true,
+                    creditAllowancePending = false,
+                    lifetimeCreditPolicy = "UNLIMITED_OWNER",
+                    paymentIntegrationStatus = "PENDING",
                     maxDevices = maxDevices,
                     isOfflineFallback = isFromCache
                 )
             }
 
             val paidTiers = setOf("PREMIUM", "PRO", "VIP", "FOUNDER", "MONTHLY", "YEARLY", "LIFETIME")
-            val blockedStatuses = setOf("EXPIRED", "REVOKED", "CANCELLED", "CANCELED")
+            val hardBlockedStatuses = setOf("REVOKED", "SUSPENDED", "PAST_DUE", "UNPAID", "PAUSED")
+            val blockedStatuses = hardBlockedStatuses + setOf("EXPIRED", "CANCELLED", "CANCELED")
 
             val rawPlan = ((subscriptionData?.get("planCode") as? String)
                 ?: (entitlementData?.get("planCode") as? String)
                 ?: (entitlementData?.get("tier") as? String)
-                ?: "FREE").uppercase()
+                ?: "NONE").uppercase()
             val rawTier = rawEntTier.ifBlank { rawPlan }
             val rawSubStatus = (subscriptionData?.get("status") as? String)?.uppercase()
             val rawEntStatus = (entitlementData?.get("status") as? String)?.uppercase()
-            val rawStatus = rawSubStatus ?: rawEntStatus ?: "ACTIVE"
+            val rawStatus = rawSubStatus ?: rawEntStatus ?: "SUBSCRIPTION_REQUIRED"
             val isLifetime = (subscriptionData?.get("isLifetime") as? Boolean) == true ||
                 (entitlementData?.get("isLifetime") as? Boolean) == true ||
                 rawPlan == "LIFETIME" ||
@@ -295,15 +310,17 @@ class KhizrEntitlementRepository private constructor(
             val expiresAt = subExpiresAt ?: entExpiresAt
 
             val entUnlocked = (entitlementData?.get("premiumThemesUnlocked") as? Boolean) == true
-            val isRevoked = rawSubStatus == "REVOKED" || rawEntStatus == "REVOKED"
+            val hardBlockedStatus = listOfNotNull(rawSubStatus, rawEntStatus)
+                .firstOrNull { it in hardBlockedStatuses }
+            val isRevoked = hardBlockedStatus == "REVOKED"
             val hasBlockedStatus = rawSubStatus in blockedStatuses || rawEntStatus in blockedStatuses
             val hasExpiredTimestamp = (subExpiresAt != null && subExpiresAt <= nowMillis) ||
                 (entExpiresAt != null && entExpiresAt <= nowMillis)
 
-            val isExpired = isRevoked || (
+            val isExpired = hardBlockedStatus != null || (
                 !isLifetime && (
                     hasBlockedStatus ||
-                        (hasExpiredTimestamp && (rawPlan != "FREE" || entUnlocked || rawTier in paidTiers))
+                        (hasExpiredTimestamp && (rawPlan !in setOf("NONE", "FREE") || entUnlocked || rawTier in paidTiers))
                     )
                 )
 
@@ -314,7 +331,7 @@ class KhizrEntitlementRepository private constructor(
                 )
 
             val rawThemes = entitlementData?.get("unlockedThemeIds") as? List<*>
-            val parsedThemeIds = if (isExpired) {
+            val parsedThemeIds = if (isExpired || !hasPaidEntitlement) {
                 emptySet()
             } else {
                 rawThemes
@@ -323,23 +340,28 @@ class KhizrEntitlementRepository private constructor(
                     ?: emptySet()
             }
 
-            val effectivePlan = if (isExpired) "FREE" else rawPlan
-            val effectiveTier = if (isExpired) {
-                "FREE"
-            } else if (hasPaidEntitlement) {
-                rawTier.takeIf { it != "FREE" } ?: effectivePlan
+            // No free customer plan: legacy "FREE" or expired states resolve to "NONE".
+            val normalizedRawPlan = if (rawPlan == "FREE") "NONE" else rawPlan
+            val effectivePlan = if (isExpired || !hasPaidEntitlement) "NONE" else normalizedRawPlan
+            val effectiveTier = if (isExpired || !hasPaidEntitlement) {
+                "NONE"
             } else {
-                "FREE"
+                rawTier.takeIf { it !in setOf("NONE", "FREE") } ?: effectivePlan
             }
-            val defaultLimit = when (effectivePlan) {
-                "LIFETIME" -> 10_000
-                "YEARLY", "MONTHLY" -> 2_500
-                else -> 100
-            }
-            val usageUsed = ((subscriptionData?.get("usageUsed") as? Number)
-                ?: (entitlementData?.get("usageUsed") as? Number))?.toInt() ?: 0
-            val usageLimit = ((subscriptionData?.get("usageLimit") as? Number)
-                ?: (entitlementData?.get("usageLimit") as? Number))?.toInt() ?: defaultLimit
+
+            val usageUsed = ((walletData?.get("usageUsed") as? Number)
+                ?: (subscriptionData?.get("usageUsed") as? Number)
+                ?: (entitlementData?.get("usageUsed") as? Number))?.toInt()?.coerceAtLeast(0) ?: 0
+            // Never invent unapproved credit allowances; only read positive server-configured limits.
+            val serverUsageLimit = ((walletData?.get("usageLimit") as? Number)
+                ?: (walletData?.get("creditLimit") as? Number)
+                ?: (subscriptionData?.get("usageLimit") as? Number)
+                ?: (entitlementData?.get("usageLimit") as? Number))?.toInt()?.takeIf { it > 0 }
+            val lifetimePolicy = ((subscriptionData?.get("lifetimeCreditPolicy") as? String)
+                ?: (entitlementData?.get("lifetimeCreditPolicy") as? String))
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: "PENDING_APPROVAL"
             val maxDevices = ((subscriptionData?.get("maxDevices") as? Number)
                 ?: (entitlementData?.get("maxDevices") as? Number))?.toInt()
                 ?: when (effectivePlan) {
@@ -350,9 +372,11 @@ class KhizrEntitlementRepository private constructor(
                 }
 
             val effectiveStatus = when {
+                hardBlockedStatus != null -> hardBlockedStatus
                 isRevoked -> "REVOKED"
                 isLifetime -> "LIFETIME_ACTIVE"
                 isExpired -> "EXPIRED"
+                !hasPaidEntitlement -> "SUBSCRIPTION_REQUIRED"
                 else -> rawStatus
             }
 
@@ -369,7 +393,11 @@ class KhizrEntitlementRepository private constructor(
                 isLoading = false,
                 source = if (subExists) "firestore_subscription" else "firestore_entitlements",
                 usageUsed = usageUsed,
-                usageLimit = usageLimit,
+                usageLimit = serverUsageLimit,
+                isUnlimitedCredits = false,
+                creditAllowancePending = serverUsageLimit == null,
+                lifetimeCreditPolicy = lifetimePolicy,
+                paymentIntegrationStatus = "PENDING",
                 maxDevices = maxDevices,
                 isOfflineFallback = isFromCache
             )

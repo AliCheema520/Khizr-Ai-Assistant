@@ -88,6 +88,17 @@ fun SettingsScreen(
     onSaveVoicePreference: (KhizrVoiceOption) -> Unit = {},
     onOpenEditProfile: (() -> Unit)? = null,
     onOpenThemeCustomizer: (() -> Unit)? = null,
+    onToggleContinuousVoice: (Boolean) -> Unit = {},
+    onToggleAlwaysActiveGreeting: (Boolean) -> Unit = {},
+    onToggleQuietHours: (Boolean) -> Unit = {},
+    onAdjustQuietStartHour: (Int) -> Unit = {},
+    onAdjustQuietEndHour: (Int) -> Unit = {},
+    onToggleOptInReminders: (Boolean) -> Unit = {},
+    onAdjustReminderHour: (Int) -> Unit = {},
+    onAdjustReminderMinute: (Int) -> Unit = {},
+    onSaveReminderLabel: (String) -> Unit = {},
+    onDismissTodayReminder: () -> Unit = {},
+    onOpenPermissions: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBackToVoice)
@@ -784,6 +795,34 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+
+                // Phase 9: Assistant Behaviour & Quiet Hours
+                AssistantBehaviourCard(
+                    uiState = uiState,
+                    onToggleContinuousVoice = onToggleContinuousVoice,
+                    onToggleAlwaysActiveGreeting = onToggleAlwaysActiveGreeting,
+                    onToggleQuietHours = onToggleQuietHours,
+                    onAdjustQuietStartHour = onAdjustQuietStartHour,
+                    onAdjustQuietEndHour = onAdjustQuietEndHour
+                )
+
+                // Phase 9: Strictly Opt-In Daily Reminders
+                OptInRemindersCard(
+                    uiState = uiState,
+                    onToggleOptInReminders = onToggleOptInReminders,
+                    onAdjustReminderHour = onAdjustReminderHour,
+                    onAdjustReminderMinute = onAdjustReminderMinute,
+                    onSaveReminderLabel = onSaveReminderLabel,
+                    onDismissTodayReminder = onDismissTodayReminder
+                )
+
+                // Phase 9: Permission Management Shortcut
+                if (onOpenPermissions != null) {
+                    PermissionsShortcutCard(
+                        uiState = uiState,
+                        onOpenPermissions = onOpenPermissions
+                    )
                 }
             }
         }

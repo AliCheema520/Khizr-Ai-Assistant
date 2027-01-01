@@ -592,7 +592,7 @@ fun PrivacySecurityScreen(
                             "Google Play Public (Release)"
                         }
                         val appCheckLabel = if (BuildConfig.DEBUG) {
-                            "Debug App Check Provider"
+                            "Debug App Check (one-time sideload registration)"
                         } else {
                             "Google Play Integrity"
                         }
@@ -602,7 +602,7 @@ fun PrivacySecurityScreen(
                             color = theme.textPrimary
                         )
                         Text(
-                            text = "Edition: $variantLabel\nApp ID: ${BuildConfig.APPLICATION_ID}\nApp Check: $appCheckLabel\nAutomation: Intent-Based + Opt-In Notification Reader & MediaProjection (Zero Accessibility Service)\nCloud Backup: Disabled (local Room & DataStore stay on-device)",
+                            text = "Edition: $variantLabel\nApp ID: ${BuildConfig.APPLICATION_ID}\nApp Check: $appCheckLabel\nAutomation: Intent-Based + Opt-In Notification Reader, MediaProjection & Accessibility Service (protected by Safety Guard)\nAI Gateway: Direct Firebase AI Logic (Authenticated Backend Proxy pending deployment)\nCloud Backup: Disabled (local Room & DataStore stay on-device)",
                             style = MaterialTheme.typography.bodySmall,
                             color = theme.primaryAccent
                         )

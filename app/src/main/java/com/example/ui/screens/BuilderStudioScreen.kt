@@ -2,9 +2,13 @@ package com.example.ui.screens
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.os.Build
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -34,12 +38,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -47,6 +58,9 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
@@ -62,6 +76,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -85,6 +100,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.builder.KhizrWebsiteProjectManager
 import com.example.model.BuilderTargetType
 import com.example.model.KhizrDefaults
 import com.example.ui.KhizrUiState
@@ -103,6 +119,18 @@ fun BuilderStudioScreen(
     onClearProject: () -> Unit,
     onSaveToNotes: () -> Unit,
     onBack: () -> Unit,
+    onToggleEditCode: (Boolean) -> Unit = {},
+    onManualCodeChange: (String) -> Unit = {},
+    onRevisionInstructionChange: (String) -> Unit = {},
+    onApplyRevision: (String) -> Unit = {},
+    onDebugFix: () -> Unit = {},
+    onUndoRevision: () -> Unit = {},
+    onRevalidate: () -> Unit = {},
+    onRuntimeError: (String) -> Unit = {},
+    onSelectProjectFile: (String) -> Unit = {},
+    onAddProjectFile: (String) -> Unit = {},
+    onDeleteProjectFile: (String) -> Unit = {},
+    onAddBackendScaffold: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -115,6 +143,76 @@ fun BuilderStudioScreen(
     var showPreviewTab by remember { mutableStateOf(builder.targetType.supportsLivePreview) }
     var fullscreenPreview by remember { mutableStateOf(false) }
     var webReloadNonce by remember { mutableIntStateOf(0) }
+    var showAddFileDialog by remember { mutableStateOf(false) }
+    var newFileName by remember { mutableStateOf("") }
+    val previewHtml = if (builder.targetType == BuilderTargetType.WEBSITE && builder.previewHtmlOverride.isNotBlank()) {
+        builder.previewHtmlOverride
+    } else {
+        builder.generatedCode
+    }
+
+    val exportBundleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val bundle = KhizrWebsiteProjectManager.exportProjectAsBundleText(
+                    projectTitle = builder.generatedTitle,
+                    files = builder.projectFiles
+                )
+                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(bundle.toByteArray(Charsets.UTF_8))
+                } ?: error("Unable to open destination file.")
+            }.onSuccess {
+                Toast.makeText(context, "Exported website project bundle", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(context, "Bundle export failed: ${err.localizedMessage ?: "error"}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    if (showAddFileDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddFileDialog = false },
+            containerColor = theme.surfacePrimary,
+            title = { Text("Add Website File", color = theme.textPrimary) },
+            text = {
+                OutlinedTextField(
+                    value = newFileName,
+                    onValueChange = { newFileName = it },
+                    placeholder = { Text("e.g., about.html, extra.css, utils.js", color = theme.textMuted) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = theme.textPrimary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("builder_new_file_name_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAddProjectFile(newFileName)
+                        newFileName = ""
+                        showAddFileDialog = false
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Create")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        newFileName = ""
+                        showAddFileDialog = false
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Cancel", color = theme.textSecondary)
+                }
+            }
+        )
+    }
 
     val exportHtmlLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/html")
@@ -206,9 +304,10 @@ fun BuilderStudioScreen(
                         }
                     }
                     SandboxedBuilderWebView(
-                        html = builder.generatedCode,
+                        html = previewHtml,
                         reloadNonce = webReloadNonce,
                         backgroundColorInt = theme.voidBackground.toArgb(),
+                        onConsoleError = onRuntimeError,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -580,9 +679,10 @@ fun BuilderStudioScreen(
                                         }
                                     }
                                     SandboxedBuilderWebView(
-                                        html = builder.generatedCode,
+                                        html = previewHtml,
                                         reloadNonce = webReloadNonce,
                                         backgroundColorInt = theme.voidBackground.toArgb(),
+                                        onConsoleError = onRuntimeError,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 380.dp, max = 500.dp)
@@ -591,30 +691,310 @@ fun BuilderStudioScreen(
                                     )
                                 }
                             } else {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 180.dp, max = 380.dp)
-                                        .clip(theme.tileShape)
-                                        .background(theme.voidBackground)
-                                        .border(1.dp, theme.borderBright.copy(alpha = 0.55f), theme.tileShape)
-                                        .verticalScroll(rememberScrollState())
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(12.dp)
+                                if (!builder.isGenerating &&
+                                    builder.targetType == BuilderTargetType.WEBSITE &&
+                                    builder.projectFiles.isNotEmpty()
                                 ) {
-                                    SelectionContainer {
-                                        Text(
-                                            text = builder.generatedCode.ifBlank { "// Generating…" },
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                fontFamily = FontFamily.Monospace
-                                            ),
-                                            color = theme.primaryAccent
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.FolderOpen,
+                                            contentDescription = "Project files",
+                                            tint = theme.secondaryAccent,
+                                            modifier = Modifier.size(18.dp)
                                         )
+                                        builder.projectFiles.forEach { file ->
+                                            val isSelected = file.path == builder.selectedFilePath
+                                            AssistChip(
+                                                onClick = { onSelectProjectFile(file.path) },
+                                                label = {
+                                                    Text(
+                                                        file.displayName,
+                                                        color = if (isSelected) theme.onPrimaryAccent else theme.textPrimary
+                                                    )
+                                                },
+                                                trailingIcon = if (!file.path.equals("index.html", ignoreCase = true)) {
+                                                    {
+                                                        IconButton(
+                                                            onClick = { onDeleteProjectFile(file.path) },
+                                                            modifier = Modifier.size(48.dp)
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Rounded.DeleteOutline,
+                                                                contentDescription = "Delete ${file.displayName}",
+                                                                tint = if (isSelected) theme.onPrimaryAccent else theme.errorColor,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                } else null,
+                                                colors = AssistChipDefaults.assistChipColors(
+                                                    containerColor = if (isSelected) theme.primaryAccent else theme.surfaceContainer
+                                                ),
+                                                border = BorderStroke(1.dp, if (isSelected) theme.primaryAccent else theme.borderSubtle),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("builder_file_chip_${file.displayName.replace('.', '_')}")
+                                            )
+                                        }
+                                        if (!builder.includeBackendScaffold) {
+                                            AssistChip(
+                                                onClick = onAddBackendScaffold,
+                                                leadingIcon = {
+                                                    Icon(Icons.Rounded.Dns, contentDescription = null, tint = theme.secondaryAccent, modifier = Modifier.size(16.dp))
+                                                },
+                                                label = { Text("+ Backend", color = theme.secondaryAccent) },
+                                                border = BorderStroke(1.dp, theme.secondaryAccent.copy(alpha = 0.6f)),
+                                                colors = AssistChipDefaults.assistChipColors(containerColor = theme.surfaceContainer),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("builder_add_backend_button")
+                                            )
+                                        }
+                                        AssistChip(
+                                            onClick = { showAddFileDialog = true },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.Add, contentDescription = null, tint = theme.primaryAccent, modifier = Modifier.size(16.dp))
+                                            },
+                                            label = { Text("+ File", color = theme.primaryAccent) },
+                                            border = BorderStroke(1.dp, theme.borderSubtle),
+                                            colors = AssistChipDefaults.assistChipColors(containerColor = theme.surfaceContainer),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("builder_add_file_button")
+                                        )
+                                    }
+                                }
+                                if (!builder.isGenerating) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { onToggleEditCode(!builder.isEditingCode) },
+                                            shape = theme.buttonShape,
+                                            border = BorderStroke(1.dp, theme.primaryAccent.copy(alpha = 0.65f)),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("builder_edit_code_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Edit, contentDescription = null, tint = theme.primaryAccent, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(if (builder.isEditingCode) "Done" else "Edit", color = theme.primaryAccent)
+                                        }
+                                        if (builder.revisionHistory.isNotEmpty()) {
+                                            OutlinedButton(
+                                                onClick = onUndoRevision,
+                                                shape = theme.buttonShape,
+                                                border = BorderStroke(1.dp, theme.secondaryAccent.copy(alpha = 0.65f)),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("builder_undo_button")
+                                            ) {
+                                                Icon(Icons.Rounded.Undo, contentDescription = null, tint = theme.secondaryAccent, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Undo", color = theme.secondaryAccent)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (builder.isEditingCode && !builder.isGenerating) {
+                                    OutlinedTextField(
+                                        value = builder.generatedCode,
+                                        onValueChange = onManualCodeChange,
+                                        textStyle = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            color = theme.textPrimary
+                                        ),
+                                        minLines = 10,
+                                        maxLines = 20,
+                                        shape = theme.tileShape,
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = theme.primaryAccent,
+                                            unfocusedBorderColor = theme.borderBright.copy(alpha = 0.6f),
+                                            focusedContainerColor = theme.voidBackground,
+                                            unfocusedContainerColor = theme.voidBackground,
+                                            cursorColor = theme.primaryAccent
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("builder_code_editor_input")
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 180.dp, max = 380.dp)
+                                            .clip(theme.tileShape)
+                                            .background(theme.voidBackground)
+                                            .border(1.dp, theme.borderBright.copy(alpha = 0.55f), theme.tileShape)
+                                            .verticalScroll(rememberScrollState())
+                                            .horizontalScroll(rememberScrollState())
+                                            .padding(12.dp)
+                                    ) {
+                                        SelectionContainer {
+                                            Text(
+                                                text = builder.generatedCode.ifBlank { "// Generating…" },
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontFamily = FontFamily.Monospace
+                                                ),
+                                                color = theme.primaryAccent
+                                            )
+                                        }
                                     }
                                 }
                             }
 
                             if (!builder.isGenerating && builder.generatedCode.isNotBlank()) {
+                                val hasIssues = builder.validationErrors.isNotEmpty() ||
+                                    builder.validationWarnings.isNotEmpty() ||
+                                    builder.runtimeConsoleErrors.isNotEmpty()
+                                val statusColor = when {
+                                    builder.validationErrors.isNotEmpty() || builder.runtimeConsoleErrors.isNotEmpty() -> theme.errorColor
+                                    builder.validationWarnings.isNotEmpty() -> theme.warningColor
+                                    else -> theme.successColor
+                                }
+                                Surface(
+                                    color = theme.surfaceContainer.copy(alpha = 0.72f),
+                                    shape = theme.tileShape,
+                                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("builder_diagnostics_card")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (hasIssues) Icons.Rounded.Warning else Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
+                                                tint = statusColor,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = builder.validationStatusLabel.ifBlank { "Ready to validate" },
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = statusColor
+                                                )
+                                                val metaParts = buildList {
+                                                    if (builder.editModeLabel.isNotBlank()) add(builder.editModeLabel)
+                                                    if (builder.lastBuildDurationMs > 0L) add("${"%.1f".format(builder.lastBuildDurationMs / 1000f)}s")
+                                                    if (builder.runtimeConsoleErrors.isNotEmpty()) add("${builder.runtimeConsoleErrors.size} runtime error(s)")
+                                                }
+                                                if (metaParts.isNotEmpty()) {
+                                                    Text(
+                                                        text = metaParts.joinToString(" • "),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = theme.textMuted
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        builder.validationErrors.take(4).forEach { msg ->
+                                            Text(msg, style = MaterialTheme.typography.labelSmall, color = theme.errorColor)
+                                        }
+                                        builder.runtimeConsoleErrors.take(3).forEach { msg ->
+                                            Text("Runtime JS: $msg", style = MaterialTheme.typography.labelSmall, color = theme.errorColor)
+                                        }
+                                        builder.validationWarnings.take(4).forEach { msg ->
+                                            Text(msg, style = MaterialTheme.typography.labelSmall, color = theme.warningColor)
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = onRevalidate,
+                                                shape = theme.buttonShape,
+                                                border = BorderStroke(1.dp, theme.borderSubtle),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("builder_validate_button")
+                                            ) {
+                                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = theme.primaryAccent, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Check Code", color = theme.primaryAccent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Button(
+                                                onClick = onDebugFix,
+                                                shape = theme.buttonShape,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = if (hasIssues) theme.warningColor else theme.secondaryAccent,
+                                                    contentColor = theme.voidBackground
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("builder_debug_fix_button")
+                                            ) {
+                                                Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(if (hasIssues) "AI Fix Errors" else "AI Debug", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = builder.revisionInstruction,
+                                        onValueChange = onRevisionInstructionChange,
+                                        placeholder = {
+                                            Text("Ask AI to edit or add a feature…", color = theme.textMuted, maxLines = 1)
+                                        },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodySmall.copy(color = theme.textPrimary),
+                                        shape = theme.tileShape,
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = theme.secondaryAccent,
+                                            unfocusedBorderColor = theme.borderSubtle,
+                                            focusedContainerColor = theme.surfaceContainer.copy(alpha = 0.72f),
+                                            unfocusedContainerColor = theme.surfaceContainer.copy(alpha = 0.48f),
+                                            cursorColor = theme.secondaryAccent
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("builder_revision_input")
+                                    )
+                                    Button(
+                                        onClick = { onApplyRevision(builder.revisionInstruction) },
+                                        enabled = builder.revisionInstruction.isNotBlank(),
+                                        shape = theme.buttonShape,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = theme.secondaryAccent,
+                                            contentColor = theme.voidBackground
+                                        ),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("builder_apply_edit_button")
+                                    ) {
+                                        Text("Apply Edit")
+                                    }
+                                }
+
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -641,11 +1021,20 @@ fun BuilderStudioScreen(
                                         }
                                         OutlinedButton(
                                             onClick = {
-                                                val suggestedName = suggestExportFileName(builder.generatedTitle, builder.targetType)
-                                                if (builder.targetType == BuilderTargetType.ANDROID_APP) {
-                                                    exportKotlinLauncher.launch(suggestedName)
+                                                if (builder.targetType == BuilderTargetType.WEBSITE && builder.projectFiles.size > 1) {
+                                                    val bundleName = "${builder.generatedTitle.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifBlank { "khizr-website" }}-bundle.txt"
+                                                    exportBundleLauncher.launch(bundleName)
                                                 } else {
-                                                    exportHtmlLauncher.launch(suggestedName)
+                                                    val suggestedName = if (builder.targetType == BuilderTargetType.WEBSITE && builder.selectedFilePath.isNotBlank()) {
+                                                        builder.selectedFilePath.substringAfterLast('/')
+                                                    } else {
+                                                        suggestExportFileName(builder.generatedTitle, builder.targetType)
+                                                    }
+                                                    if (builder.targetType == BuilderTargetType.ANDROID_APP) {
+                                                        exportKotlinLauncher.launch(suggestedName)
+                                                    } else {
+                                                        exportHtmlLauncher.launch(suggestedName)
+                                                    }
                                                 }
                                             },
                                             shape = theme.buttonShape,
@@ -657,7 +1046,60 @@ fun BuilderStudioScreen(
                                         ) {
                                             Icon(Icons.Rounded.Download, contentDescription = null, tint = theme.primaryAccent, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text("Export File", color = theme.primaryAccent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(
+                                                if (builder.targetType == BuilderTargetType.WEBSITE && builder.projectFiles.size > 1) "Export Bundle" else "Export File",
+                                                color = theme.primaryAccent,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
+                                    if (builder.targetType == BuilderTargetType.WEBSITE && builder.projectFiles.isNotEmpty()) {
+                                        val readiness = remember(
+                                            builder.projectFiles,
+                                            builder.validationErrors,
+                                            builder.runtimeConsoleErrors
+                                        ) {
+                                            KhizrWebsiteProjectManager.buildDeploymentReadiness(
+                                                files = builder.projectFiles,
+                                                validationErrors = builder.validationErrors,
+                                                runtimeConsoleErrors = builder.runtimeConsoleErrors
+                                            )
+                                        }
+                                        val readyColor = if (readiness.isReadyForExport) theme.successColor else theme.warningColor
+                                        Surface(
+                                            color = theme.surfaceContainer.copy(alpha = 0.65f),
+                                            shape = theme.tileShape,
+                                            border = BorderStroke(1.dp, readyColor.copy(alpha = 0.4f)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("builder_deployment_readiness_card")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Deployment Readiness • ${readiness.summaryLabel}",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = readyColor
+                                                )
+                                                readiness.checks.forEach { chk ->
+                                                    Text(
+                                                        text = "${if (chk.passed) "✓" else "!"} ${chk.label}: ${chk.detail}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (chk.passed) theme.textSecondary else theme.warningColor
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "Exports verified files only — publish manually to your authorized host (Firebase Hosting, Netlify, Vercel, or Node server).",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = theme.textMuted
+                                                )
+                                            }
                                         }
                                     }
 
@@ -739,8 +1181,24 @@ private fun SandboxedBuilderWebView(
     html: String,
     reloadNonce: Int,
     backgroundColorInt: Int,
+    onConsoleError: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.let { view ->
+                runCatching {
+                    view.stopLoading()
+                    view.loadUrl("about:blank")
+                    view.clearHistory()
+                    view.removeAllViews()
+                    view.destroy()
+                }
+            }
+            webViewRef = null
+        }
+    }
     AndroidView(
         factory = { context ->
             WebView(context).apply {
@@ -751,15 +1209,38 @@ private fun SandboxedBuilderWebView(
                 setBackgroundColor(backgroundColorInt)
                 settings.apply {
                     javaScriptEnabled = true
+                    javaScriptCanOpenWindowsAutomatically = false
                     domStorageEnabled = true
+                    @Suppress("DEPRECATION")
+                    databaseEnabled = false
+                    @Suppress("DEPRECATION")
+                    saveFormData = false
+                    setGeolocationEnabled(false)
                     allowFileAccess = false
                     allowContentAccess = false
                     @Suppress("DEPRECATION")
                     allowFileAccessFromFileURLs = false
                     @Suppress("DEPRECATION")
                     allowUniversalAccessFromFileURLs = false
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        safeBrowsingEnabled = true
+                    }
                     useWideViewPort = true
                     loadWithOverviewMode = true
+                }
+                webChromeClient = object : WebChromeClient() {
+                    override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                        if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                            val lineInfo = consoleMessage.lineNumber()
+                            val msg = consoleMessage.message().orEmpty().take(180)
+                            if (msg.isNotBlank()) {
+                                val formatted = if (lineInfo > 0) "Line $lineInfo: $msg" else msg
+                                onConsoleError(formatted)
+                            }
+                        }
+                        return super.onConsoleMessage(consoleMessage)
+                    }
                 }
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
@@ -789,6 +1270,7 @@ private fun SandboxedBuilderWebView(
                         )
                     }
                 }
+                webViewRef = this
             }
         },
         update = { webView ->
@@ -813,8 +1295,8 @@ internal fun isAllowedBuilderSandboxUrl(url: String): Boolean {
     val clean = url.trim().lowercase()
     return clean == "https://khizr.local" ||
         clean.startsWith("https://khizr.local/") ||
-        clean.startsWith("data:") ||
-        clean.startsWith("blob:")
+        clean.startsWith("data:image/") ||
+        clean.startsWith("blob:https://khizr.local/")
 }
 
 private fun targetIcon(target: BuilderTargetType): ImageVector = when (target) {

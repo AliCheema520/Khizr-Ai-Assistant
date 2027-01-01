@@ -38,13 +38,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -99,13 +104,19 @@ fun KhizrInAppPresenceOverlay(
     onRetry: () -> Unit,
     onOpenLiveScreen: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onToggleExpandSize: () -> Unit = {},
+    onMinimizeToOrb: () -> Unit = onTogglePanel,
+    onVoiceTalk: () -> Unit = {},
+    onInterruptVoice: () -> Unit = {}
 ) {
     val theme = LocalKhizrTheme.current
     if (!snapshot.isSessionActive && snapshot.indicatorState != KhizrIndicatorState.ERROR) return
 
-    var offsetX by remember { mutableFloatStateOf(0f) }
-    var offsetY by remember { mutableFloatStateOf(0f) }
+    var orbOffsetX by remember { mutableFloatStateOf(0f) }
+    var orbOffsetY by remember { mutableFloatStateOf(0f) }
+    var panelOffsetX by remember { mutableFloatStateOf(0f) }
+    var panelOffsetY by remember { mutableFloatStateOf(0f) }
 
     val stateAccent = when (snapshot.indicatorState) {
         KhizrIndicatorState.IDLE_READY -> theme.primaryAccent
@@ -118,14 +129,23 @@ fun KhizrInAppPresenceOverlay(
         KhizrIndicatorState.ERROR -> theme.errorColor
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        // Expandable compact Live Control Panel
+    val panelMaxWidth = if (snapshot.isPanelExpandedLarge) 360.dp else 310.dp
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val maxDragLeftPx = with(density) { (maxWidth - 96.dp).toPx().coerceAtLeast(120f) }
+        val maxDragUpPx = with(density) { (maxHeight - 160.dp).toPx().coerceAtLeast(240f) }
+        val maxPanelDragLeftPx = with(density) { (maxWidth - 220.dp).toPx().coerceAtLeast(80f) }
+        val maxPanelDragUpPx = with(density) { (maxHeight - 260.dp).toPx().coerceAtLeast(120f) }
+
+        // Expandable, independently movable compact/expanded assistant panel
         AnimatedVisibility(
             visible = snapshot.isPanelExpanded,
             enter = fadeIn() + scaleIn(initialScale = 0.92f),
             exit = fadeOut() + scaleOut(targetScale = 0.92f),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
+                .offset { IntOffset(panelOffsetX.roundToInt(), panelOffsetY.roundToInt()) }
                 .padding(end = 16.dp, bottom = 154.dp, start = 16.dp)
         ) {
             Surface(
@@ -134,7 +154,7 @@ fun KhizrInAppPresenceOverlay(
                 shape = RoundedCornerShape(20.dp),
                 shadowElevation = 10.dp,
                 modifier = Modifier
-                    .widthIn(max = 310.dp)
+                    .widthIn(max = panelMaxWidth)
                     .fillMaxWidth()
                     .testTag("in_app_live_control_panel")
             ) {
@@ -142,11 +162,33 @@ fun KhizrInAppPresenceOverlay(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    // Draggable handle pill so user can move the assistant panel anywhere
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pointerInput(maxPanelDragLeftPx, maxPanelDragUpPx) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    panelOffsetX = (panelOffsetX + dragAmount.x).coerceIn(-maxPanelDragLeftPx, 0f)
+                                    panelOffsetY = (panelOffsetY + dragAmount.y).coerceIn(-maxPanelDragUpPx, 64f)
+                                }
+                            }
+                            .testTag("presence_panel_drag_handle"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .width(40.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(theme.textSecondary.copy(alpha = 0.45f))
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                         Image(
                             painter = painterResource(id = R.drawable.img_khizr_official_logo),
                             contentDescription = "KHIZR official crowned K logo",
@@ -183,12 +225,31 @@ fun KhizrInAppPresenceOverlay(
                             )
                         }
                         IconButton(
-                            onClick = onTogglePanel,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("presence_panel_close")
+                            onClick = onToggleExpandSize,
+                            modifier = Modifier.testTag("presence_panel_expand_toggle")
                         ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close control panel", tint = theme.textSecondary)
+                            Icon(
+                                imageVector = if (snapshot.isPanelExpandedLarge) {
+                                    Icons.Rounded.CloseFullscreen
+                                } else {
+                                    Icons.Rounded.OpenInFull
+                                },
+                                contentDescription = if (snapshot.isPanelExpandedLarge) "Compact panel" else "Expand panel",
+                                tint = theme.textSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onMinimizeToOrb,
+                            modifier = Modifier.testTag("presence_panel_close")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Remove,
+                                contentDescription = "Minimize panel to floating icon",
+                                tint = theme.textSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         }
                     }
 
@@ -198,7 +259,8 @@ fun KhizrInAppPresenceOverlay(
                                 when {
                                     snapshot.isMuted -> "Mic: Muted"
                                     snapshot.isMicActive -> "Mic: Listening"
-                                    else -> "Mic: Off"
+                                    snapshot.isVoiceSpeaking -> "Voice: Speaking"
+                                    else -> "Mic: Standby"
                                 }
                             )
                             append("  •  ")
@@ -207,6 +269,51 @@ fun KhizrInAppPresenceOverlay(
                         style = MaterialTheme.typography.labelSmall,
                         color = theme.textSecondary
                     )
+
+                    if (snapshot.isMicActive && !snapshot.isMuted) {
+                        LinearProgressIndicator(
+                            progress = { snapshot.rmsLevel.coerceIn(0.06f, 1f) },
+                            color = theme.successColor,
+                            trackColor = theme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(50))
+                                .testTag("presence_rms_meter")
+                        )
+                    }
+
+                    if (snapshot.lastUtterancePreview.isNotBlank() || snapshot.replyPreview.isNotBlank()) {
+                        Surface(
+                            color = theme.surfaceContainer.copy(alpha = 0.72f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                if (snapshot.lastUtterancePreview.isNotBlank()) {
+                                    Text(
+                                        text = "You: ${snapshot.lastUtterancePreview}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = theme.textSecondary,
+                                        maxLines = if (snapshot.isPanelExpandedLarge) 3 else 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (snapshot.replyPreview.isNotBlank()) {
+                                    Text(
+                                        text = "KHIZR: ${snapshot.replyPreview}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = theme.textPrimary,
+                                        maxLines = if (snapshot.isPanelExpandedLarge) 5 else 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     if (snapshot.currentTaskTitle.isNotBlank()) {
                         Text(
@@ -221,19 +328,64 @@ fun KhizrInAppPresenceOverlay(
                         text = snapshot.currentActionLabel,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (snapshot.indicatorState == KhizrIndicatorState.ERROR) theme.errorColor else theme.textPrimary,
-                        maxLines = 2,
+                        maxLines = if (snapshot.isPanelExpandedLarge) 4 else 2,
                         overflow = TextOverflow.Ellipsis
                     )
 
                     snapshot.taskProgressPercent?.let { pct ->
-                        LinearProgressIndicator(
-                            progress = { pct / 100f },
-                            color = stateAccent,
-                            trackColor = theme.surfaceContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(50))
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            snapshot.stepProgressLabel?.let { stepLabel ->
+                                Text(
+                                    text = stepLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = stateAccent,
+                                    modifier = Modifier.testTag("presence_step_progress_label")
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { pct / 100f },
+                                color = stateAccent,
+                                trackColor = theme.surfaceContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(50))
+                            )
+                        }
+                    }
+
+                    val canInterrupt = snapshot.isVoiceSpeaking ||
+                        snapshot.indicatorState == KhizrIndicatorState.THINKING
+                    Button(
+                        onClick = { if (canInterrupt) onInterruptVoice() else onVoiceTalk() },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (snapshot.isMicActive) theme.successColor else theme.primaryAccent,
+                            contentColor = theme.onPrimaryAccent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("presence_voice_button")
+                    ) {
+                        Icon(
+                            imageVector = if (snapshot.isMicActive || canInterrupt) {
+                                Icons.Rounded.GraphicEq
+                            } else {
+                                Icons.Rounded.Mic
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = when {
+                                canInterrupt -> "Interrupt & Talk"
+                                snapshot.isMicActive -> "Listening…"
+                                else -> "Talk to KHIZR"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -342,7 +494,7 @@ fun KhizrInAppPresenceOverlay(
             }
         }
 
-        // Movable official KHIZR crowned K floating emblem
+        // Movable, edge-snapping official KHIZR crowned K floating emblem
         KhizrAnimatedLogoEmblem(
             state = snapshot.indicatorState,
             rmsLevel = snapshot.rmsLevel,
@@ -351,13 +503,17 @@ fun KhizrInAppPresenceOverlay(
             accent = stateAccent,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
+                .offset { IntOffset(orbOffsetX.roundToInt(), orbOffsetY.roundToInt()) }
                 .padding(end = 16.dp, bottom = 84.dp)
-                .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
+                .pointerInput(maxDragLeftPx, maxDragUpPx) {
+                    detectDragGestures(
+                        onDragEnd = {
+                            orbOffsetX = if (orbOffsetX < -maxDragLeftPx / 2f) -maxDragLeftPx else 0f
+                        }
+                    ) { change, dragAmount ->
                         change.consume()
-                        offsetX = (offsetX + dragAmount.x).coerceIn(-600f, 0f)
-                        offsetY = (offsetY + dragAmount.y).coerceIn(-900f, 0f)
+                        orbOffsetX = (orbOffsetX + dragAmount.x).coerceIn(-maxDragLeftPx, 0f)
+                        orbOffsetY = (orbOffsetY + dragAmount.y).coerceIn(-maxDragUpPx, 0f)
                     }
                 }
                 .clickable(onClick = onTogglePanel)

@@ -32,6 +32,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -499,6 +500,8 @@ fun TaskManagerSection(
     taskHistory: List<AutomationTaskRecord>,
     onStopTask: () -> Unit,
     onConfirmStep: (Boolean) -> Unit,
+    onPauseTask: () -> Unit = {},
+    onResumeTask: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val hasActive = automationState.isRunning || automationState.steps.isNotEmpty() || automationState.pendingConfirmationStep != null
@@ -534,39 +537,77 @@ fun TaskManagerSection(
                     )
                 }
                 if (automationState.isRunning || automationState.pendingConfirmationStep != null) {
-                    Button(
-                        onClick = onStopTask,
-                        shape = theme.buttonShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = theme.errorColor,
-                            contentColor = theme.textPrimary
-                        ),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("task_manager_stop_button")
-                    ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Stop Task")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (automationState.isRunning && automationState.pendingConfirmationStep == null) {
+                            OutlinedButton(
+                                onClick = if (automationState.isPaused) onResumeTask else onPauseTask,
+                                shape = theme.buttonShape,
+                                border = BorderStroke(1.dp, if (automationState.isPaused) theme.successColor else theme.secondaryAccent),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(if (automationState.isPaused) "task_manager_resume_button" else "task_manager_pause_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (automationState.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                    contentDescription = if (automationState.isPaused) "Resume Task" else "Pause Task",
+                                    tint = if (automationState.isPaused) theme.successColor else theme.secondaryAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (automationState.isPaused) "Resume" else "Pause",
+                                    color = if (automationState.isPaused) theme.successColor else theme.secondaryAccent
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onStopTask,
+                            shape = theme.buttonShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = theme.errorColor,
+                                contentColor = theme.textPrimary
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("task_manager_stop_button")
+                        ) {
+                            Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Stop")
+                        }
                     }
                 }
             }
 
             if (hasActive) {
+                if (automationState.steps.isNotEmpty()) {
+                    val doneCount = automationState.steps.count { it.status == AutomationStepStatus.COMPLETED }
+                    val progress = (doneCount.toFloat() / automationState.steps.size.toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        color = if (automationState.isPaused) theme.warningColor else theme.primaryAccent,
+                        trackColor = theme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .testTag("task_manager_progress_bar")
+                    )
+                }
                 if (automationState.statusNote.isNotBlank()) {
                     Text(
                         text = automationState.statusNote,
                         style = MaterialTheme.typography.bodySmall,
-                        color = theme.secondaryAccent
+                        color = if (automationState.isPaused) theme.warningColor else theme.secondaryAccent
                     )
                 }
                 automationState.steps.forEach { step ->
                     val statusColor = when (step.status) {
                         AutomationStepStatus.COMPLETED -> theme.successColor
                         AutomationStepStatus.RUNNING -> theme.primaryAccent
+                        AutomationStepStatus.PAUSED -> theme.warningColor
                         AutomationStepStatus.WAITING_CONFIRMATION -> theme.secondaryAccent
                         AutomationStepStatus.FAILED, AutomationStepStatus.CANCELLED -> theme.errorColor
-                        AutomationStepStatus.PENDING -> theme.textMuted
+                        AutomationStepStatus.SKIPPED, AutomationStepStatus.PENDING -> theme.textMuted
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -632,10 +673,12 @@ fun TaskManagerSection(
                     color = theme.textMuted
                 )
                 taskHistory.take(5).forEach { record ->
-                    val statusColor = when (record.statusLabel.uppercase(Locale.ROOT)) {
-                        "COMPLETED" -> theme.successColor
-                        "CANCELLED" -> theme.warningColor
-                        "FAILED" -> theme.errorColor
+                    val statusUpper = record.statusLabel.uppercase(Locale.ROOT)
+                    val statusColor = when {
+                        statusUpper.startsWith("COMPLETED WITH ERRORS") -> theme.warningColor
+                        statusUpper.startsWith("COMPLETED") -> theme.successColor
+                        statusUpper.startsWith("CANCELLED") -> theme.warningColor
+                        statusUpper.startsWith("FAILED") -> theme.errorColor
                         else -> theme.primaryAccent
                     }
                     val timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(record.timestampMillis))

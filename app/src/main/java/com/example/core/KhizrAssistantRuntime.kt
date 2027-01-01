@@ -22,6 +22,8 @@ import com.example.data.local.KhizrNotesRepository
 import com.example.data.local.KhizrPreferencesRepository
 import com.example.data.remote.KhizrEntitlementRepository
 import com.example.data.remote.KhizrProfileRepository
+import com.example.data.remote.KhizrRemoteAppConfig
+import com.example.data.remote.KhizrRemoteConfigRepository
 import com.example.ui.theme.KhizrEntitlementState
 import com.example.intelligence.KhizrIntelligenceHub
 import com.example.intelligence.SecurityActionOutcome
@@ -115,6 +117,7 @@ class KhizrAssistantRuntime private constructor(context: Context) {
     val prefsRepo = KhizrPreferencesRepository(appContext)
     val profileRepo: KhizrProfileRepository by lazy { KhizrProfileRepository(appContext) }
     val entitlementRepo: KhizrEntitlementRepository by lazy { KhizrEntitlementRepository(appContext) }
+    val remoteConfigRepo: KhizrRemoteConfigRepository by lazy { KhizrRemoteConfigRepository(appContext) }
     val aiRepo = KhizrAiRepository()
     val imageRepo = KhizrImageRepository()
     val networkMonitor = KhizrNetworkMonitor(appContext)
@@ -184,6 +187,8 @@ class KhizrAssistantRuntime private constructor(context: Context) {
     val selectedSourceBitmap = MutableStateFlow<Bitmap?>(null)
     val pendingAttachment = MutableStateFlow<KhizrPendingAttachment?>(null)
     val builderState = MutableStateFlow(BuilderStudioState())
+    val creativeState = MutableStateFlow(com.example.creative.CreativeStudioState())
+    var activeCreativeJob: Job? = null
     val sharedIncomingText = MutableStateFlow<String?>(null)
     val installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
     val deviceTelemetry = MutableStateFlow(DeviceTelemetryState())
@@ -239,6 +244,9 @@ class KhizrAssistantRuntime private constructor(context: Context) {
     private val _entitlementState = MutableStateFlow(KhizrEntitlementState())
     val entitlementState: StateFlow<KhizrEntitlementState> = _entitlementState.asStateFlow()
 
+    private val _remoteConfig = MutableStateFlow(KhizrRemoteAppConfig())
+    val remoteConfig: StateFlow<KhizrRemoteAppConfig> = _remoteConfig.asStateFlow()
+
     private val _activeDeviceCount = MutableStateFlow(1)
     val activeDeviceCount: StateFlow<Int> = _activeDeviceCount.asStateFlow()
 
@@ -250,6 +258,7 @@ class KhizrAssistantRuntime private constructor(context: Context) {
     private var confirmationVoiceJob: Job? = null
     private var profileObserverJob: Job? = null
     private var entitlementObserverJob: Job? = null
+    private var remoteConfigObserverJob: Job? = null
 
     var inMemorySessionId: Long? = null
     val inMemoryMessages = mutableListOf<ChatMessageEntity>()
@@ -328,6 +337,7 @@ class KhizrAssistantRuntime private constructor(context: Context) {
 
         profileObserverJob?.cancel()
         entitlementObserverJob?.cancel()
+        remoteConfigObserverJob?.cancel()
         if (_activeUserId.value != null && _activeUserId.value != uid) {
             resetTransientConversationState()
         }
@@ -335,6 +345,12 @@ class KhizrAssistantRuntime private constructor(context: Context) {
         _activeProfile.value = null
         _isProfileLoading.value = true
         _entitlementState.value = KhizrEntitlementState(isLoading = true)
+
+        remoteConfigObserverJob = runtimeScope.launch {
+            remoteConfigRepo.observeConfig().collect { cfg ->
+                _remoteConfig.value = cfg
+            }
+        }
 
         entitlementObserverJob = runtimeScope.launch {
             entitlementRepo.observeEntitlement(uid).collect { entitlement ->
@@ -409,12 +425,15 @@ class KhizrAssistantRuntime private constructor(context: Context) {
         profileObserverJob = null
         entitlementObserverJob?.cancel()
         entitlementObserverJob = null
+        remoteConfigObserverJob?.cancel()
+        remoteConfigObserverJob = null
         stopAlwaysActiveCompletely(notifyService = true)
         resetTransientConversationState()
         _activeUserId.value = null
         _activeProfile.value = null
         _isProfileLoading.value = false
         _entitlementState.value = KhizrEntitlementState()
+        _remoteConfig.value = KhizrRemoteAppConfig()
         prefsRepo.clearSessionOnSignOut()
     }
 
@@ -815,9 +834,45 @@ class KhizrAssistantRuntime private constructor(context: Context) {
         }
     }
 
+    /**
+     * Interrupts any in-flight speech synthesis (including buffering), generation, transcription,
+     * or capture, then immediately opens voice listening for a barge-in turn.
+     */
+    fun interruptAndListen(
+        fromHandsFreeWake: Boolean = false,
+        onBeforeErrorOrFinish: () -> Unit = {}
+    ) {
+        if (!checkMicPermissionSync()) {
+            errorMessage.value = "Microphone permission is required for voice commands."
+            onBeforeErrorOrFinish()
+            return
+        }
+        val hadActiveAudio = ttsEngine.isAudioActive() ||
+            audioRecorder.isRecording.value ||
+            speechRecognizer.isListening.value
+        voiceStartJob?.cancel()
+        voiceStartJob = null
+        activeGenerationJob?.cancel()
+        activeGenerationJob = null
+        activeTranscriptionJob?.cancel()
+        activeTranscriptionJob = null
+        isGenerating.value = false
+        isTranscribing.value = false
+        streamingReply.value = ""
+        audioRecorder.cancel()
+        speechRecognizer.cancel()
+        ttsEngine.stop()
+        startCompleteCommandListening(
+            fromHandsFreeWake = fromHandsFreeWake,
+            onBeforeErrorOrFinish = onBeforeErrorOrFinish,
+            forceAudioReleaseDelay = hadActiveAudio
+        )
+    }
+
     fun startCompleteCommandListening(
         fromHandsFreeWake: Boolean,
-        onBeforeErrorOrFinish: () -> Unit = {}
+        onBeforeErrorOrFinish: () -> Unit = {},
+        forceAudioReleaseDelay: Boolean = false
     ) {
         if (!checkMicPermissionSync()) {
             errorMessage.value = "Microphone permission is required for voice commands."
@@ -834,7 +889,7 @@ class KhizrAssistantRuntime private constructor(context: Context) {
             return
         }
 
-        val wasSpeaking = ttsEngine.isSpeaking.value
+        val wasSpeaking = ttsEngine.isAudioActive() || forceAudioReleaseDelay
         val wakeWasRunning = KhizrWakeWordService.isServiceRunning.value
         if (wakeWasRunning) {
             KhizrWakeWordService.pauseForActiveCapture()
@@ -1045,10 +1100,11 @@ class KhizrAssistantRuntime private constructor(context: Context) {
                     }
                 }
 
-                val priorHistory = if (existingSessionId == null) {
-                    emptyList()
-                } else {
-                    withContext(Dispatchers.IO) {
+                val priorHistory = when {
+                    existingSessionId == null -> emptyList()
+                    inMemorySessionId == existingSessionId && inMemoryMessages.isNotEmpty() ->
+                        inMemoryMessages.toList()
+                    else -> withContext(Dispatchers.IO) {
                         historyRepo.getMessagesOnce(existingSessionId)
                     }
                 }
@@ -1350,6 +1406,26 @@ class KhizrAssistantRuntime private constructor(context: Context) {
                     return@launch
                 }
 
+                val currentEntitlement = _entitlementState.value
+                if (currentEntitlement.aiOperationsPaused) {
+                    val pausedText = when (currentLang) {
+                        LanguageMode.URDU -> "آپ کے KHIZR کریڈٹس ختم ہو چکے ہیں۔ AI کارروائیاں عارضی طور پر روک دی گئی ہیں؛ براہ کرم Subscription & Plans میں اپنا اکاؤنٹ سنک کریں۔"
+                        LanguageMode.ROMAN_URDU -> "Aap ke KHIZR credits khatam ho chuke hain. AI operations temporarily pause kar diye gaye hain; barah-e-karam Subscription & Plans mein status sync karein."
+                        else -> currentEntitlement.aiPauseReason
+                            ?: "KHIZR AI operations are paused because your server credits are exhausted. Please sync your plan in Subscription & Plans."
+                    }
+                    commitLocalAssistantTurn(
+                        prompt = prompt,
+                        assistantReply = pausedText,
+                        priorHistory = priorHistory,
+                        existingSessionId = existingSessionId,
+                        sessionPersistDeferred = sessionPersistDeferred,
+                        currentPrefs = currentPrefs,
+                        fromVoice = fromVoice
+                    )
+                    return@launch
+                }
+
                 val finalResponse = aiRepo.generateReply(
                     sessionId = existingSessionId,
                     history = priorHistory,
@@ -1357,6 +1433,7 @@ class KhizrAssistantRuntime private constructor(context: Context) {
                     languageMode = currentLang,
                     responseStyle = currentPrefs.responseStyle,
                     userDisplayName = currentPrefs.userName,
+                    isVoiceTurn = fromVoice,
                     onPartialUpdate = { accumulated -> streamingReply.value = accumulated }
                 )
 

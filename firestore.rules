@@ -59,7 +59,7 @@ service cloud.firestore {
     function isDocNotExpired(data) {
       let exp = data.get('expiresAt', null);
       let expMs = data.get('expiresAtMillis', null);
-      return !(data.get('status', 'ACTIVE') in ['EXPIRED', 'CANCELLED', 'CANCELED']) &&
+      return !(data.get('status', 'ACTIVE') in ['EXPIRED', 'CANCELLED', 'CANCELED', 'SUSPENDED', 'PAST_DUE', 'UNPAID', 'PAUSED']) &&
              !(exp is timestamp && exp <= request.time) &&
              !(expMs is number && expMs <= request.time.toMillis());
     }
@@ -67,6 +67,7 @@ service cloud.firestore {
     function evaluateNonOwnerEntitlement(ent, sub, themeId) {
       let entTier = ent.get('tier', '');
       let ids = ent.get('unlockedThemeIds', []);
+      let blocked = ['REVOKED', 'SUSPENDED', 'PAST_DUE', 'UNPAID', 'PAUSED'];
       let isLifetime = ent.get('isLifetime', false) == true ||
                        ent.get('planCode', '') == 'LIFETIME' ||
                        entTier == 'LIFETIME' ||
@@ -80,8 +81,8 @@ service cloud.firestore {
                       (ids is list && themeId in ids)
                     );
       return granted &&
-             ent.get('status', 'ACTIVE') != 'REVOKED' &&
-             sub.get('status', 'ACTIVE') != 'REVOKED' &&
+             !(ent.get('status', 'ACTIVE') in blocked) &&
+             !(sub.get('status', 'ACTIVE') in blocked) &&
              (isLifetime || (isDocNotExpired(ent) && isDocNotExpired(sub)));
     }
 
@@ -193,6 +194,31 @@ service cloud.firestore {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if isSignedIn() && request.auth.uid == userId;
       allow create, update, delete: if false; // Server webhook / Admin SDK only
+    }
+
+    match /credit_wallets/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list, create, update, delete: if false; // Server AI proxy / Admin SDK only
+    }
+
+    match /credit_ledger/{txId} {
+      allow get: if isSignedIn() && isValidId(txId) && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create, update, delete: if false; // Immutable server ledger only
+    }
+
+    match /topups/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create, update, delete: if false; // Server verified webhook / Admin SDK only
+    }
+
+    match /payments/{paymentId} {
+      allow read, write: if false; // Server/Admin SDK only
+    }
+
+    match /admin_audit_logs/{logId} {
+      allow read, write: if false; // Server/Admin SDK only
     }
 
     match /config/owner {

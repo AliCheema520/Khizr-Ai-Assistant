@@ -103,12 +103,30 @@ object KhizrFloatingLogoController {
                     params.y = clamped.second
                     runCatching { wm.updateViewLayout(logoView, params) }
                     KhizrFloatingPositionStore.save(appCtx, clamped.first, clamped.second)
-                    if (panelView != null) {
+                    if (panelView != null && KhizrFloatingPositionStore.loadPanel(
+                            appCtx,
+                            dm.widthPixels.coerceAtLeast(720),
+                            dm.heightPixels.coerceAtLeast(1280),
+                            panelParams?.width ?: dp(appCtx, 286),
+                            dp(appCtx, 360)
+                        ) == null
+                    ) {
                         repositionPanel(appCtx, wm, params.x, params.y, bubbleSizePx, dm.widthPixels, dm.heightPixels)
                     }
                 },
+                onDragFinished = {
+                    val snappedX = KhizrFloatingPositionStore.snapToEdge(
+                        x = params.x,
+                        screenWidthPx = dm.widthPixels.coerceAtLeast(720),
+                        viewWidthPx = bubbleSizePx,
+                        edgeMarginPx = dp(appCtx, 8)
+                    )
+                    params.x = snappedX
+                    runCatching { wm.updateViewLayout(logoView, params) }
+                    KhizrFloatingPositionStore.save(appCtx, params.x, params.y)
+                },
                 onTap = { KhizrPresenceStateManager.togglePanelExpanded() },
-                onDoubleTap = { KhizrPresenceStateManager.togglePanelExpanded() }
+                onDoubleTap = { KhizrPresenceStateManager.minimizeToOrb() }
             )
             view.updateSnapshot(snapshot)
 
@@ -136,10 +154,24 @@ object KhizrFloatingLogoController {
         screenW: Int,
         screenH: Int
     ) {
-        val currentPanel = panelView ?: buildControlPanelView(context).also { built ->
-            val pWidth = dp(context, 286).coerceAtMost((screenW * 0.88f).toInt())
+        val safeScreenW = screenW.coerceAtLeast(720)
+        val safeScreenH = screenH.coerceAtLeast(1280)
+        val targetWidth = if (snapshot.isPanelExpandedLarge) {
+            dp(context, 340).coerceAtMost((safeScreenW * 0.94f).toInt())
+        } else {
+            dp(context, 286).coerceAtMost((safeScreenW * 0.88f).toInt())
+        }
+        val currentPanel = panelView ?: buildControlPanelView(context, wm, safeScreenW, safeScreenH).also { built ->
+            val savedPanel = KhizrFloatingPositionStore.loadPanel(
+                context = context,
+                screenWidthPx = safeScreenW,
+                screenHeightPx = safeScreenH,
+                panelWidthPx = targetWidth,
+                panelHeightPx = dp(context, 360),
+                topMarginPx = dp(context, 48)
+            )
             val params = WindowManager.LayoutParams(
-                pWidth,
+                targetWidth,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 overlayWindowType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -147,6 +179,10 @@ object KhizrFloatingLogoController {
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
+                if (savedPanel != null) {
+                    x = savedPanel.first
+                    y = savedPanel.second
+                }
             }
             panelParams = params
             runCatching {
@@ -155,10 +191,35 @@ object KhizrFloatingLogoController {
             }
         }
 
+        val pp = panelParams
+        if (pp != null && pp.width != targetWidth) {
+            pp.width = targetWidth
+            val clamped = KhizrFloatingPositionStore.clamp(
+                x = pp.x,
+                y = pp.y,
+                screenWidthPx = safeScreenW,
+                screenHeightPx = safeScreenH,
+                viewWidthPx = targetWidth,
+                viewHeightPx = dp(context, 360),
+                topMarginPx = dp(context, 48)
+            )
+            pp.x = clamped.first
+            pp.y = clamped.second
+            runCatching { wm.updateViewLayout(currentPanel, pp) }
+        }
+
         bindPanelContent(context, currentPanel, snapshot)
+        val savedPanel = KhizrFloatingPositionStore.loadPanel(
+            context = context,
+            screenWidthPx = safeScreenW,
+            screenHeightPx = safeScreenH,
+            panelWidthPx = targetWidth,
+            panelHeightPx = dp(context, 360),
+            topMarginPx = dp(context, 48)
+        )
         val lp = logoParams
-        if (lp != null) {
-            repositionPanel(context, wm, lp.x, lp.y, bubbleSizePx, screenW, screenH)
+        if (savedPanel == null && lp != null) {
+            repositionPanel(context, wm, lp.x, lp.y, bubbleSizePx, safeScreenW, safeScreenH)
         }
     }
 
@@ -174,7 +235,7 @@ object KhizrFloatingLogoController {
         val pView = panelView ?: return
         val pParams = panelParams ?: return
         val pW = pParams.width.coerceAtLeast(dp(context, 240))
-        val estimatedH = dp(context, 310)
+        val estimatedH = dp(context, 360)
         val preferredX = if (bubbleX > screenW / 2) bubbleX - pW - dp(context, 8) else bubbleX + bubbleSizePx + dp(context, 8)
         val clamped = KhizrFloatingPositionStore.clamp(
             x = if (preferredX in 8..(screenW - pW - 8)) preferredX else (screenW - pW) / 2,
@@ -222,19 +283,78 @@ object KhizrFloatingLogoController {
         }.getOrNull()?.also { logoBitmap = it }
     }
 
-    private fun buildControlPanelView(context: Context): LinearLayout {
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildControlPanelView(
+        context: Context,
+        wm: WindowManager,
+        screenW: Int,
+        screenH: Int
+    ): LinearLayout {
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val pad = dp(context, 14)
-            setPadding(pad, pad, pad, pad)
+            setPadding(pad, dp(context, 8), pad, pad)
         }
 
-        // Header row: Logo + Title + State Pill + Close
+        // Movable panel drag handle indicator
+        val dragHandleWrap = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            contentDescription = "Drag to move KHIZR panel"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(context, 18)
+            )
+            addView(View(context).apply {
+                tag = "drag_pill"
+                layoutParams = LinearLayout.LayoutParams(dp(context, 42), dp(context, 4))
+            })
+        }
+        root.addView(dragHandleWrap)
+
+        // Header row: Logo + Title + State Pill (draggable to reposition panel)
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             tag = "header"
+            contentDescription = "Drag header to move KHIZR panel"
         }
+        var dragDownX = 0f
+        var dragDownY = 0f
+        var startPanelX = 0
+        var startPanelY = 0
+        val panelDragListener = View.OnTouchListener { _, event ->
+            val pp = panelParams ?: return@OnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragDownX = event.rawX
+                    dragDownY = event.rawY
+                    startPanelX = pp.x
+                    startPanelY = pp.y
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val clamped = KhizrFloatingPositionStore.clamp(
+                        x = startPanelX + (event.rawX - dragDownX).toInt(),
+                        y = startPanelY + (event.rawY - dragDownY).toInt(),
+                        screenWidthPx = screenW,
+                        screenHeightPx = screenH,
+                        viewWidthPx = pp.width.coerceAtLeast(dp(context, 240)),
+                        viewHeightPx = dp(context, 280),
+                        topMarginPx = dp(context, 48)
+                    )
+                    pp.x = clamped.first
+                    pp.y = clamped.second
+                    runCatching { wm.updateViewLayout(root, pp) }
+                    KhizrFloatingPositionStore.savePanel(context, clamped.first, clamped.second)
+                    true
+                }
+                else -> false
+            }
+        }
+        dragHandleWrap.setOnTouchListener(panelDragListener)
+        header.setOnTouchListener(panelDragListener)
+
         val logo = ImageView(context).apply {
             val s = dp(context, 34)
             layoutParams = LinearLayout.LayoutParams(s, s)
@@ -257,6 +377,8 @@ object KhizrFloatingLogoController {
         titleCol.addView(TextView(context).apply {
             tag = "mode"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         })
         val badge = TextView(context).apply {
             tag = "state_badge"
@@ -277,6 +399,35 @@ object KhizrFloatingLogoController {
         }
         root.addView(statusLine)
 
+        // Live audio level meter (shown while actively listening)
+        root.addView(ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+            tag = "rms_meter"
+            max = 100
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(context, 4)
+            ).apply { bottomMargin = dp(context, 6) }
+            visibility = View.GONE
+        })
+
+        // Live heard command / streaming reply preview
+        root.addView(TextView(context).apply {
+            tag = "utterance_preview"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(context, 2), 0, dp(context, 2))
+            visibility = View.GONE
+        })
+        root.addView(TextView(context).apply {
+            tag = "reply_preview"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(context, 2), 0, dp(context, 4))
+            visibility = View.GONE
+        })
+
         // Task & Action detail
         root.addView(TextView(context).apply {
             tag = "task_title"
@@ -290,7 +441,16 @@ object KhizrFloatingLogoController {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, dp(context, 2), 0, dp(context, 6))
+            setPadding(0, dp(context, 2), 0, dp(context, 4))
+        })
+
+        // Step counter & percentage readout
+        root.addView(TextView(context).apply {
+            tag = "task_progress_label"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(context, 2), 0, dp(context, 2))
+            visibility = View.GONE
         })
 
         // Progress Bar (hidden when totalSteps == 0)
@@ -303,11 +463,36 @@ object KhizrFloatingLogoController {
             ).apply { bottomMargin = dp(context, 8) }
         })
 
+        // Floating Voice Talk / Interrupt Action
+        val voiceBtn = Button(context).apply {
+            tag = "btn_voice"
+            text = "Talk to KHIZR"
+            isAllCaps = false
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            minHeight = dp(context, 48)
+            minimumHeight = dp(context, 48)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(context, 4) }
+            setOnClickListener {
+                val snap = KhizrPresenceStateManager.snapshot.value
+                if (snap.isVoiceSpeaking || snap.indicatorState == KhizrIndicatorState.THINKING) {
+                    KhizrPresenceStateManager.dispatchInterruptVoice()
+                } else {
+                    KhizrPresenceStateManager.dispatchVoiceTalk()
+                }
+            }
+        }
+        root.addView(voiceBtn)
+
         // Error Retry row (shown only on ERROR)
         val retryBtn = Button(context).apply {
             tag = "btn_retry"
             text = "Retry"
-            minHeight = dp(context, 44)
+            minHeight = dp(context, 48)
+            minimumHeight = dp(context, 48)
             isAllCaps = false
             setOnClickListener { KhizrPresenceStateManager.dispatchRetry() }
             visibility = View.GONE
@@ -346,7 +531,7 @@ object KhizrFloatingLogoController {
         })
         root.addView(row2)
 
-        // Footer row: Open App & Hide Panel
+        // Footer row: Open App, Expand/Compact, Minimize to orb
         val row3 = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -354,11 +539,14 @@ object KhizrFloatingLogoController {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(context, 6) }
         }
-        row3.addView(compactBtn(context, "btn_open", "Open KHIZR") {
+        row3.addView(compactBtn(context, "btn_open", "Open") {
             KhizrPresenceStateManager.dispatchOpenApp()
         })
-        row3.addView(compactBtn(context, "btn_close", "Close") {
-            KhizrPresenceStateManager.setPanelExpanded(false)
+        row3.addView(compactBtn(context, "btn_expand_size", "Expand") {
+            KhizrPresenceStateManager.togglePanelExpandedSize()
+        })
+        row3.addView(compactBtn(context, "btn_close", "Minimize") {
+            KhizrPresenceStateManager.minimizeToOrb()
         })
         root.addView(row3)
 
@@ -391,6 +579,10 @@ object KhizrFloatingLogoController {
             setStroke(dp(context, 1), accent)
         }
 
+        root.findViewWithTag<View>("drag_pill")?.background = GradientDrawable().apply {
+            setColor(withAlpha(p.textSecondaryArgb, 130))
+            cornerRadius = dp(context, 50).toFloat()
+        }
         root.findViewWithTag<TextView>("title")?.setTextColor(p.textPrimaryArgb)
         root.findViewWithTag<TextView>("mode")?.apply {
             text = "${snapshot.interactionModeLabel} • ${p.themeName}"
@@ -408,12 +600,35 @@ object KhizrFloatingLogoController {
         root.findViewWithTag<TextView>("status_line")?.apply {
             val micTxt = when {
                 snapshot.isMuted -> "Mic: Muted"
-                snapshot.isMicActive -> "Mic: Active"
-                else -> "Mic: Off"
+                snapshot.isMicActive -> "Mic: Listening"
+                snapshot.isVoiceSpeaking -> "Voice: Speaking"
+                else -> "Mic: Standby"
             }
             val scrTxt = if (snapshot.isScreenSharingActive) "Screen: Live" else "Screen: Off"
             text = "$micTxt  •  $scrTxt"
             setTextColor(p.textSecondaryArgb)
+        }
+        root.findViewWithTag<ProgressBar>("rms_meter")?.apply {
+            if (snapshot.isMicActive && !snapshot.isMuted) {
+                visibility = View.VISIBLE
+                progress = (snapshot.rmsLevel.coerceIn(0.05f, 1f) * 100f).toInt()
+            } else {
+                visibility = View.GONE
+            }
+        }
+        root.findViewWithTag<TextView>("utterance_preview")?.apply {
+            val show = snapshot.lastUtterancePreview.isNotBlank()
+            visibility = if (show) View.VISIBLE else View.GONE
+            maxLines = if (snapshot.isPanelExpandedLarge) 3 else 1
+            text = "You: ${snapshot.lastUtterancePreview}"
+            setTextColor(p.textSecondaryArgb)
+        }
+        root.findViewWithTag<TextView>("reply_preview")?.apply {
+            val show = snapshot.replyPreview.isNotBlank()
+            visibility = if (show) View.VISIBLE else View.GONE
+            maxLines = if (snapshot.isPanelExpandedLarge) 5 else 2
+            text = "KHIZR: ${snapshot.replyPreview}"
+            setTextColor(p.textPrimaryArgb)
         }
         root.findViewWithTag<TextView>("task_title")?.apply {
             val hasTask = snapshot.currentTaskTitle.isNotBlank()
@@ -423,7 +638,18 @@ object KhizrFloatingLogoController {
         }
         root.findViewWithTag<TextView>("action_detail")?.apply {
             text = snapshot.currentActionLabel
+            maxLines = if (snapshot.isPanelExpandedLarge) 4 else 2
             setTextColor(if (snapshot.indicatorState == KhizrIndicatorState.ERROR) p.errorArgb else p.textPrimaryArgb)
+        }
+        root.findViewWithTag<TextView>("task_progress_label")?.apply {
+            val label = snapshot.stepProgressLabel
+            if (label != null) {
+                visibility = View.VISIBLE
+                text = label
+                setTextColor(accent)
+            } else {
+                visibility = View.GONE
+            }
         }
         root.findViewWithTag<ProgressBar>("task_progress")?.apply {
             val pct = snapshot.taskProgressPercent
@@ -433,6 +659,17 @@ object KhizrFloatingLogoController {
             } else {
                 visibility = View.GONE
             }
+        }
+        root.findViewWithTag<Button>("btn_voice")?.apply {
+            text = when {
+                snapshot.isVoiceSpeaking || snapshot.indicatorState == KhizrIndicatorState.THINKING ->
+                    "Interrupt & Talk"
+                snapshot.isMicActive -> "Listening…"
+                else -> "Talk to KHIZR"
+            }
+            val voiceAccent = if (snapshot.isMicActive) p.successArgb else p.primaryAccentArgb
+            background = pillDrawable(withAlpha(voiceAccent, 56), voiceAccent, dp(context, 12))
+            setTextColor(p.textPrimaryArgb)
         }
         root.findViewWithTag<Button>("btn_retry")?.apply {
             visibility = if (snapshot.indicatorState == KhizrIndicatorState.ERROR) View.VISIBLE else View.GONE
@@ -460,6 +697,11 @@ object KhizrFloatingLogoController {
         }
         root.findViewWithTag<Button>("btn_open")?.apply {
             background = pillDrawable(withAlpha(p.elevatedArgb, 230), p.borderArgb, dp(context, 12))
+            setTextColor(p.textPrimaryArgb)
+        }
+        root.findViewWithTag<Button>("btn_expand_size")?.apply {
+            text = if (snapshot.isPanelExpandedLarge) "Compact" else "Expand"
+            background = pillDrawable(withAlpha(p.elevatedArgb, 210), p.borderArgb, dp(context, 12))
             setTextColor(p.textPrimaryArgb)
         }
         root.findViewWithTag<Button>("btn_close")?.apply {
@@ -497,6 +739,7 @@ object KhizrFloatingLogoController {
         context: Context,
         private val logoBitmapProvider: () -> Bitmap?,
         private val onMoveBy: (Int, Int) -> Unit,
+        private val onDragFinished: () -> Unit,
         private val onTap: () -> Unit,
         private val onDoubleTap: () -> Unit
     ) : View(context) {
@@ -509,6 +752,7 @@ object KhizrFloatingLogoController {
         private var startRawY = 0f
         private var viewStartX = 0
         private var viewStartY = 0
+        private var movedDuringGesture = false
         private var phase = 0f
         private var animating = false
 
@@ -586,6 +830,7 @@ object KhizrFloatingLogoController {
                     startRawY = event.rawY
                     viewStartX = lp.x
                     viewStartY = lp.y
+                    movedDuringGesture = false
                     gestureTracker.onDown(event.rawX, event.rawY, now)
                     true
                 }
@@ -595,6 +840,7 @@ object KhizrFloatingLogoController {
                         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     }
                     if (outcome == FloatingGestureOutcome.DRAG_MOVED) {
+                        movedDuringGesture = true
                         val dx = (event.rawX - startRawX).toInt()
                         val dy = (event.rawY - startRawY).toInt()
                         onMoveBy(viewStartX + dx, viewStartY + dy)
@@ -602,6 +848,8 @@ object KhizrFloatingLogoController {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
+                    val wasMoved = movedDuringGesture
+                    movedDuringGesture = false
                     when (gestureTracker.onUp(now)) {
                         FloatingGestureOutcome.TAP_TOGGLE_PANEL -> {
                             performClick()
@@ -609,7 +857,7 @@ object KhizrFloatingLogoController {
                         }
                         FloatingGestureOutcome.DOUBLE_TAP_TOGGLE_VISIBILITY -> onDoubleTap()
                         FloatingGestureOutcome.LONG_PRESS_DRAG_ARMED -> performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        else -> Unit
+                        else -> if (wasMoved) onDragFinished()
                     }
                     true
                 }

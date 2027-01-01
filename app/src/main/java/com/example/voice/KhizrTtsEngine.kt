@@ -255,6 +255,8 @@ class KhizrTtsEngine(
         runGeminiVoicePrimary(request)
     }
 
+    fun isAudioActive(): Boolean = _isSpeaking.value || _isPreparingSpeech.value
+
     fun stop() {
         stopInternal()
     }

@@ -87,11 +87,19 @@ data class KhizrPresenceSnapshot(
     val hasAccessibilityEnabled: Boolean = false,
     val hasMicPermission: Boolean = false,
     val isPanelExpanded: Boolean = false,
+    val isPanelExpandedLarge: Boolean = false,
     val isOverlayHiddenByUser: Boolean = false,
+    val lastUtterancePreview: String = "",
+    val replyPreview: String = "",
     val palette: KhizrPresencePalette = KhizrPresencePalette()
 ) {
     val taskProgressPercent: Int?
         get() = if (totalSteps > 0) ((completedSteps.coerceIn(0, totalSteps) * 100) / totalSteps) else null
+
+    val stepProgressLabel: String?
+        get() = taskProgressPercent?.let { pct ->
+            "Step ${completedSteps.coerceIn(0, totalSteps)}/$totalSteps • $pct%"
+        }
 }
 
 /**
@@ -104,7 +112,9 @@ data class KhizrPresenceActions(
     val onManualControl: () -> Unit = {},
     val onToggleMute: () -> Unit = {},
     val onRetry: () -> Unit = {},
-    val onOpenApp: () -> Unit = {}
+    val onOpenApp: () -> Unit = {},
+    val onVoiceTalk: () -> Unit = {},
+    val onInterruptVoice: () -> Unit = {}
 )
 
 /**
@@ -115,6 +125,9 @@ object KhizrFloatingPositionStore {
     private const val KEY_POS_X = "floating_pos_x"
     private const val KEY_POS_Y = "floating_pos_y"
     private const val KEY_HAS_POS = "floating_has_pos"
+    private const val KEY_PANEL_X = "floating_panel_x"
+    private const val KEY_PANEL_Y = "floating_panel_y"
+    private const val KEY_HAS_PANEL_POS = "floating_has_panel_pos"
 
     fun clamp(
         x: Int,
@@ -128,6 +141,22 @@ object KhizrFloatingPositionStore {
         val maxX = (screenWidthPx - viewWidthPx).coerceAtLeast(0)
         val maxY = (screenHeightPx - viewHeightPx).coerceAtLeast(topMarginPx)
         return x.coerceIn(0, maxX) to y.coerceIn(topMarginPx.coerceAtMost(maxY), maxY)
+    }
+
+    /**
+     * Snaps a dragged floating icon cleanly to the nearer left or right screen edge.
+     */
+    fun snapToEdge(
+        x: Int,
+        screenWidthPx: Int,
+        viewWidthPx: Int,
+        edgeMarginPx: Int = 12
+    ): Int {
+        val maxX = (screenWidthPx - viewWidthPx).coerceAtLeast(0)
+        val leftX = edgeMarginPx.coerceIn(0, maxX)
+        val rightX = (maxX - edgeMarginPx).coerceIn(0, maxX)
+        val center = x + (viewWidthPx / 2)
+        return if (center <= screenWidthPx / 2) leftX else rightX
     }
 
     fun save(context: Context, x: Int, y: Int) {
@@ -161,6 +190,39 @@ object KhizrFloatingPositionStore {
                 viewHeightPx = viewHeightPx
             )
         }
+    }
+
+    fun savePanel(context: Context, x: Int, y: Int) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putInt(KEY_PANEL_X, x)
+            .putInt(KEY_PANEL_Y, y)
+            .putBoolean(KEY_HAS_PANEL_POS, true)
+            .apply()
+    }
+
+    fun loadPanel(
+        context: Context,
+        screenWidthPx: Int,
+        screenHeightPx: Int,
+        panelWidthPx: Int,
+        panelHeightPx: Int,
+        topMarginPx: Int = 48
+    ): Pair<Int, Int>? {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_HAS_PANEL_POS, false)) return null
+        val rawX = prefs.getInt(KEY_PANEL_X, (screenWidthPx - panelWidthPx) / 2)
+        val rawY = prefs.getInt(KEY_PANEL_Y, screenHeightPx / 4)
+        return clamp(rawX, rawY, screenWidthPx, screenHeightPx, panelWidthPx, panelHeightPx, topMarginPx)
+    }
+
+    fun clearPanel(context: Context) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_PANEL_X)
+            .remove(KEY_PANEL_Y)
+            .remove(KEY_HAS_PANEL_POS)
+            .apply()
     }
 
     fun clear(context: Context) {
@@ -296,7 +358,9 @@ object KhizrPresenceStateManager {
         activeControlTask: String?,
         hasMicPermission: Boolean,
         assistantError: String?,
-        palette: KhizrPresencePalette
+        palette: KhizrPresencePalette,
+        lastUtterancePreview: String = "",
+        replyPreview: String = ""
     ) {
         val paused = liveState.phase == LiveSessionPhase.PAUSED || liveState.isScreenStreamPaused
         val manual = liveState.phase == LiveSessionPhase.MANUAL_CONTROL
@@ -366,6 +430,7 @@ object KhizrPresenceStateManager {
         }
 
         val prev = _snapshot.value
+        val keepExpanded = prev.isPanelExpanded && (anySessionActive || resolved == KhizrIndicatorState.ERROR)
         _snapshot.value = KhizrPresenceSnapshot(
             indicatorState = resolved,
             isSessionActive = anySessionActive,
@@ -387,24 +452,50 @@ object KhizrPresenceStateManager {
             hasOverlayPermission = liveState.isFloatingOverlayPermissionGranted,
             hasAccessibilityEnabled = liveState.isAccessibilityEnabled,
             hasMicPermission = hasMicPermission,
-            isPanelExpanded = prev.isPanelExpanded && (anySessionActive || resolved == KhizrIndicatorState.ERROR),
+            isPanelExpanded = keepExpanded,
+            isPanelExpandedLarge = prev.isPanelExpandedLarge && keepExpanded,
             isOverlayHiddenByUser = prev.isOverlayHiddenByUser,
+            lastUtterancePreview = lastUtterancePreview.trim(),
+            replyPreview = replyPreview.trim(),
             palette = palette
         )
     }
 
     fun setPanelExpanded(expanded: Boolean) {
-        _snapshot.value = _snapshot.value.copy(isPanelExpanded = expanded)
+        _snapshot.value = _snapshot.value.copy(
+            isPanelExpanded = expanded,
+            isPanelExpandedLarge = if (!expanded) false else _snapshot.value.isPanelExpandedLarge
+        )
     }
 
     fun togglePanelExpanded() {
-        _snapshot.value = _snapshot.value.copy(isPanelExpanded = !_snapshot.value.isPanelExpanded)
+        val next = !_snapshot.value.isPanelExpanded
+        _snapshot.value = _snapshot.value.copy(
+            isPanelExpanded = next,
+            isPanelExpandedLarge = if (!next) false else _snapshot.value.isPanelExpandedLarge
+        )
+    }
+
+    fun togglePanelExpandedSize() {
+        val curr = _snapshot.value
+        _snapshot.value = curr.copy(
+            isPanelExpanded = true,
+            isPanelExpandedLarge = !curr.isPanelExpandedLarge
+        )
+    }
+
+    fun minimizeToOrb() {
+        _snapshot.value = _snapshot.value.copy(
+            isPanelExpanded = false,
+            isPanelExpandedLarge = false
+        )
     }
 
     fun setOverlayHiddenByUser(hidden: Boolean) {
         _snapshot.value = _snapshot.value.copy(
             isOverlayHiddenByUser = hidden,
-            isPanelExpanded = if (hidden) false else _snapshot.value.isPanelExpanded
+            isPanelExpanded = if (hidden) false else _snapshot.value.isPanelExpanded,
+            isPanelExpandedLarge = if (hidden) false else _snapshot.value.isPanelExpandedLarge
         )
     }
 
@@ -418,14 +509,16 @@ object KhizrPresenceStateManager {
         }
     }
     fun dispatchStopSession() {
-        _snapshot.value = _snapshot.value.copy(isPanelExpanded = false)
+        _snapshot.value = _snapshot.value.copy(isPanelExpanded = false, isPanelExpandedLarge = false)
         actions.onStopSession()
     }
     fun dispatchManualControl() = actions.onManualControl()
     fun dispatchToggleMute() = actions.onToggleMute()
     fun dispatchRetry() = actions.onRetry()
+    fun dispatchVoiceTalk() = actions.onVoiceTalk()
+    fun dispatchInterruptVoice() = actions.onInterruptVoice()
     fun dispatchOpenApp() {
-        _snapshot.value = _snapshot.value.copy(isPanelExpanded = false)
+        _snapshot.value = _snapshot.value.copy(isPanelExpanded = false, isPanelExpandedLarge = false)
         actions.onOpenApp()
     }
 

@@ -478,4 +478,63 @@ class KhizrAlwaysActiveTest {
         assertTrue(KhizrBatteryOemHelper.oemBackgroundGuidance("Huawei").contains("EMUI"))
         assertTrue(KhizrBatteryOemHelper.oemBackgroundGuidance("Google").contains("Unrestricted"))
     }
+
+    @Test
+    fun `phase 3 background service health summaries and failure tracking stay truthful`() {
+        val stopped = com.example.voice.BackgroundServiceHealth(isRunning = false)
+        assertEquals("Background standby stopped", stopped.statusSummary())
+
+        val paused = com.example.voice.BackgroundServiceHealth(isRunning = true, isPaused = true, isOnline = true)
+        assertEquals("Paused by user (microphone off)", paused.statusSummary())
+
+        val offline = com.example.voice.BackgroundServiceHealth(isRunning = true, isPaused = false, isOnline = false)
+        assertEquals("Waiting for internet reconnection", offline.statusSummary())
+
+        val screenOff = com.example.voice.BackgroundServiceHealth(
+            isRunning = true, isPaused = false, isOnline = true, isScreenInteractive = false
+        )
+        assertEquals("Screen off — paused until unlock", screenOff.statusSummary())
+
+        val recovering = com.example.voice.BackgroundServiceHealth(
+            isRunning = true,
+            isPaused = false,
+            isOnline = true,
+            isScreenInteractive = true,
+            isRecovering = true,
+            consecutiveHardErrors = 2,
+            recoveryAttempts = 3,
+            lastRecoveryReason = "watchdog"
+        )
+        assertTrue(recovering.statusSummary().contains("watchdog"))
+
+        val healthy = com.example.voice.BackgroundServiceHealth(
+            isRunning = true, isPaused = false, isOnline = true, isScreenInteractive = true
+        )
+        assertEquals("Listening smoothly in standby", healthy.statusSummary())
+
+        val backoff = WakeRecognizerBackoffController()
+        assertEquals(0, backoff.failureCount)
+        backoff.nextDelayMs(isOnline = true, hardError = true)
+        backoff.nextDelayMs(isOnline = true, hardError = true)
+        assertEquals(2, backoff.failureCount)
+        backoff.recordSuccess()
+        assertEquals(0, backoff.failureCount)
+    }
+
+    @Test
+    fun `phase 3 connectivity offline duration and ready watchdog bounds are valid`() {
+        val offlineSnap = com.example.core.KhizrConnectivitySnapshot(
+            isOnline = false,
+            networkLabel = "Offline",
+            lastChangedAtMs = 1_000L,
+            offlineSinceMs = 1_000L
+        )
+        assertEquals(4_000L, offlineSnap.offlineDurationMs(nowMs = 5_000L))
+
+        val onlineSnap = offlineSnap.copy(isOnline = true, networkLabel = "Wi-Fi", offlineSinceMs = 0L, reconnectCount = 2)
+        assertEquals(0L, onlineSnap.offlineDurationMs(nowMs = 5_000L))
+        assertEquals(2, onlineSnap.reconnectCount)
+
+        assertTrue(com.example.voice.KhizrWakeWordService.READY_WATCHDOG_MS in 5_001L..20_000L)
+    }
 }

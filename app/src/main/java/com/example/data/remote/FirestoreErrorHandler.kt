@@ -41,7 +41,7 @@ fun handleFirestoreError(
     }?.joinToString("/")
 
     val errorInfoJson = JSONObject().apply {
-        put("error", rootError.message ?: rootError.javaClass.simpleName)
+        put("error", redactDiagnosticMessage(rootError.message ?: rootError.javaClass.simpleName))
         put("operationType", operationType.value)
         put("path", sanitizedPath)
         put("authInfo", authInfoJson)
@@ -50,4 +50,16 @@ fun handleFirestoreError(
     val jsonString = errorInfoJson.toString()
     Log.e("FirestoreError", "Firestore Error: $jsonString")
     return jsonString
+}
+
+private val EMAIL_REGEX = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+private val LONG_TOKEN_REGEX = Regex("\\b[A-Za-z0-9_-]{24,}\\b")
+
+internal fun redactDiagnosticMessage(raw: String, maxLen: Int = 220): String {
+    return raw
+        .replace(EMAIL_REGEX, "<email>")
+        .replace(LONG_TOKEN_REGEX, "<redacted>")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .take(maxLen)
 }

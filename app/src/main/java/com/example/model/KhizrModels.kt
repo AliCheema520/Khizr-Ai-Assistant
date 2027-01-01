@@ -1,5 +1,7 @@
 package com.example.model
 
+import com.example.builder.BuilderProjectFile
+
 enum class KhizrTab(val route: String) {
     VOICE("voice_core"),
     CHAT("neural_chat"),
@@ -74,7 +76,20 @@ data class BuilderStudioState(
     val isGenerating: Boolean = false,
     val generatedTitle: String = "",
     val generatedCode: String = "",
-    val error: String? = null
+    val error: String? = null,
+    val isEditingCode: Boolean = false,
+    val revisionInstruction: String = "",
+    val revisionHistory: List<String> = emptyList(),
+    val validationErrors: List<String> = emptyList(),
+    val validationWarnings: List<String> = emptyList(),
+    val runtimeConsoleErrors: List<String> = emptyList(),
+    val validationStatusLabel: String = "",
+    val lastBuildDurationMs: Long = 0L,
+    val editModeLabel: String = "",
+    val projectFiles: List<BuilderProjectFile> = emptyList(),
+    val selectedFilePath: String = "index.html",
+    val includeBackendScaffold: Boolean = false,
+    val previewHtmlOverride: String = ""
 )
 
 data class BuilderStarterTemplate(
@@ -250,6 +265,11 @@ data class KhizrUserPreferences(
     val quietHoursEnabled: Boolean = false,
     val quietHoursStartHour: Int = 22,
     val quietHoursEndHour: Int = 7,
+    val optInRemindersEnabled: Boolean = false,
+    val reminderHour: Int = 9,
+    val reminderMinute: Int = 0,
+    val reminderLabel: String = "Daily KHIZR check-in",
+    val lastReminderDate: String = "",
     val allowedNotificationPackages: Set<String> = emptySet(),
     val themeCustomization: com.example.ui.theme.KhizrThemeCustomization = com.example.ui.theme.KhizrThemeCustomization()
 ) {
@@ -290,11 +310,11 @@ object KhizrDefaults {
     val aiTools = listOf(
         AiToolSpec(
             id = AiToolId.AI_VIDEO_GEN,
-            title = "AI Video Generation",
-            subtitle = "Text-to-video synthesis",
-            isSupported = false,
-            statusBadge = "API REQUIRED",
-            limitationNote = "Cloud video synthesis (such as Veo / Vertex AI video endpoint) is not yet enabled in the Android Firebase client SDK without a dedicated backend API."
+            title = "AI Video Workflow",
+            subtitle = "Storyboard, script & keyframes",
+            isSupported = true,
+            statusBadge = "WORKFLOW LIVE",
+            limitationNote = "Builds timed scenes, voiceover scripts, edit cues, and Gemini keyframe images (gemini-nano-banana-2.1). Direct cloud MP4 video rendering (e.g., Veo) requires a separate paid backend API."
         ),
         AiToolSpec(
             id = AiToolId.AI_IMAGE_GEN,
@@ -366,7 +386,7 @@ object KhizrDefaults {
         SystemModuleInfo(
             id = "gemini_core",
             title = "AI Conversation & Neural Core",
-            subtitle = "Connected via Firebase AI Logic (Gemini 3.8 Flash + 3.5 Flash-Lite) with English, Urdu & Roman Urdu support plus Response Style presets.",
+            subtitle = "Connected via Firebase AI Logic (gemini-4-hydrogen + gemini-3.5-flash-lite) with English, Urdu & Roman Urdu support plus Response Style presets.",
             state = IntegrationState.ACTIVE,
             badgeLabel = "LIVE"
         ),
@@ -400,10 +420,10 @@ object KhizrDefaults {
         ),
         SystemModuleInfo(
             id = "smart_intents",
-            title = "Intent-Based Smart Automation & Device Control",
-            subtitle = "Mobile App Manager (<queries>), Alarm/Timer/Calendar Intents, YouTube/Maps/Play/Spotify/Web search, Email/SMS/WhatsApp/Dialer drafts, and Hardware/Battery/Storage controls — zero Accessibility or Notification Listener permissions.",
+            title = "Smart Automation & Device Control",
+            subtitle = "Mobile App Manager (<queries>), Alarm/Timer/Calendar Intents, YouTube/Maps/Play/Spotify/Web search, drafts, hardware controls, plus opt-in Notification Reader, MediaProjection & Accessibility Service guarded by KhizrSafetyGuard.",
             state = IntegrationState.ON_DEVICE,
-            badgeLabel = "PLAY-SAFE"
+            badgeLabel = "SAFETY-GUARDED"
         ),
         SystemModuleInfo(
             id = "local_history",
@@ -413,9 +433,23 @@ object KhizrDefaults {
             badgeLabel = "LOCAL DB"
         ),
         SystemModuleInfo(
+            id = "remote_config",
+            title = "Remote Config (/config/app_config)",
+            subtitle = "Read-only Firestore config contract for dynamic model IDs, feature flags, proxy endpoint, and pricing metadata without APK rebuilds.",
+            state = IntegrationState.ON_DEVICE,
+            badgeLabel = "READY"
+        ),
+        SystemModuleInfo(
+            id = "ai_backend_proxy",
+            title = "Authenticated AI Backend Proxy & Credit Gate",
+            subtitle = "Server-side contract prepared in backend-contracts/ai_proxy_contract.ts to keep secrets off-device and enforce paid plans & credits. Not yet deployed.",
+            state = IntegrationState.READY_FOR_API,
+            badgeLabel = "PENDING DEPLOY"
+        ),
+        SystemModuleInfo(
             id = "external_video_weather",
             title = "AI Video & Live Weather Telemetry APIs",
-            subtitle = "Dedicated Video Generation/Editing and live Weather API feeds require external provider keys or backend endpoints (never simulated).",
+            subtitle = "Dedicated Video Generation/Editing requires external provider APIs; weather uses live Open-Meteo telemetry (never simulated).",
             state = IntegrationState.READY_FOR_API,
             badgeLabel = "NEEDS API"
         )
@@ -468,76 +502,75 @@ object KhizrDefaults {
 data class SubscriptionPlanSpec(
     val code: String,
     val title: String,
+    val priceUsdCents: Int,
     val priceUsdLabel: String,
     val billingCycleLabel: String,
     val badge: String?,
     val maxDevices: Int,
-    val monthlyCredits: Int,
+    /**
+     * Null until credit allowances are explicitly approved by the owner.
+     */
+    val monthlyCredits: Int?,
+    val creditPolicyLabel: String,
     val highlights: List<String>
 )
 
 object KhizrSubscriptionCatalog {
     const val CHEEMAAITECH_PRICING_URL = "https://cheemaaitech.com/khizr/pricing"
+    const val CUSTOMER_FREE_PLAN_ENABLED = false
+    const val PAYMENT_INTEGRATION_STATUS = "PENDING"
+    const val LIFETIME_CREDIT_RENEWAL_POLICY = "PENDING_APPROVAL"
 
     val plans: List<SubscriptionPlanSpec> = listOf(
         SubscriptionPlanSpec(
-            code = "FREE",
-            title = "Free Core",
-            priceUsdLabel = "$0",
-            billingCycleLabel = "Always Free",
-            badge = null,
-            maxDevices = 1,
-            monthlyCredits = 100,
-            highlights = listOf(
-                "3 Core HUD Themes (Classic Blue, Midnight Black, Neon Purple)",
-                "Dual Male & Female Neural Voices + Offline Fallback",
-                "Smart Device Intents, Weather Dashboard & Notes",
-                "1 Signed-in Android Device"
-            )
-        ),
-        SubscriptionPlanSpec(
             code = "MONTHLY",
-            title = "KHIZR Pro Monthly",
-            priceUsdLabel = "$10",
+            title = "KHIZR Monthly",
+            priceUsdCents = 2_000,
+            priceUsdLabel = "$20",
             billingCycleLabel = "per month",
             badge = "FLEXIBLE",
             maxDevices = 2,
-            monthlyCredits = 2_500,
+            monthlyCredits = null,
+            creditPolicyLabel = "Allowance pending approval",
             highlights = listOf(
                 "All 9 Premium & Classic HUD Themes Unlocked",
-                "2,500 Monthly Cloud AI & Vision Credits",
+                "Credit allowance: Pending approval",
                 "Up to 2 Synced Devices + Priority Support",
-                "Automatic CheemaAiTech Account Sync"
+                "Payment integration: Pending provider selection"
             )
         ),
         SubscriptionPlanSpec(
             code = "YEARLY",
-            title = "KHIZR Pro Yearly",
-            priceUsdLabel = "$70",
-            billingCycleLabel = "per year (Save 42%)",
+            title = "KHIZR Yearly",
+            priceUsdCents = 9_000,
+            priceUsdLabel = "$90",
+            billingCycleLabel = "per year",
             badge = "POPULAR",
             maxDevices = 3,
-            monthlyCredits = 2_500,
+            monthlyCredits = null,
+            creditPolicyLabel = "Allowance pending approval",
             highlights = listOf(
                 "All 9 Premium & Classic HUD Themes Unlocked",
-                "2,500 Monthly Cloud AI & Vision Credits",
+                "Credit allowance: Pending approval",
                 "Up to 3 Synced Devices + Early Feature Access",
-                "Automatic CheemaAiTech Account Sync"
+                "Payment integration: Pending provider selection"
             )
         ),
         SubscriptionPlanSpec(
             code = "LIFETIME",
-            title = "KHIZR Founder Lifetime",
+            title = "KHIZR Lifetime",
+            priceUsdCents = 35_000,
             priceUsdLabel = "$350",
             billingCycleLabel = "One-time purchase • Never expires",
-            badge = "BEST VALUE",
+            badge = "FOUNDER",
             maxDevices = 5,
-            monthlyCredits = 10_000,
+            monthlyCredits = null,
+            creditPolicyLabel = "Renewal policy pending approval",
             highlights = listOf(
                 "Permanent Access — Immune to Monthly/Yearly Expiry",
                 "All 9 Themes + All Future Premium HUDs",
-                "10,000 Monthly Priority AI & Screen Vision Credits",
-                "Up to 5 Synced Devices Across Android & Web"
+                "Credit renewal policy: Pending approval",
+                "Up to 5 Synced Devices • Payment integration pending"
             )
         )
     )

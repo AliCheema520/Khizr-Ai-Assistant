@@ -59,10 +59,18 @@ object KhizrAlwaysActivePolicy {
     private val danglingCommandFragments = setOf(
         "open", "launch", "start", "search", "find", "play", "send", "write", "compose",
         "email", "sms", "whatsapp", "call", "dial", "set", "set alarm", "set timer",
-        "remind", "note", "save", "check", "tell", "tell me", "please", "can you",
+        "remind", "remind me", "note", "save", "check", "tell", "tell me", "please", "can you",
         "could you", "would you", "khizr", "sir", "main", "aaj", "kya", "mera", "meri",
         "mere", "mujhe", "kholo", "bhejo", "batao", "batayein", "lagao", "karo", "krdo",
-        "کھولو", "بھیجو", "بتائیں", "بتاؤ", "لگاؤ", "کرو"
+        "message", "chat", "alarm", "timer", "send message", "send email", "set alarm for",
+        "set timer for", "search for", "play on", "whatsapp par", "youtube par", "google par",
+        "کھولو", "بھیجو", "بتائیں", "بتاؤ", "لگاؤ", "کرو", "میسج", "کال", "سرچ"
+    )
+
+    private val danglingTrailingWords = setOf(
+        "for", "to", "on", "in", "at", "with", "from", "about", "and", "or",
+        "ke", "ka", "ki", "ko", "par", "pe", "mein", "me", "se", "aur", "ya", "kaun",
+        "کے", "کا", "کی", "کو", "پر", "میں", "سے", "اور", "یا"
     )
 
     fun evaluateTrailingCommand(trailingCommand: String): TrailingCommandCompleteness {
@@ -78,9 +86,9 @@ object KhizrAlwaysActivePolicy {
         if (words.size == 1 && words.first().length <= 2) {
             return TrailingCommandCompleteness.INCOMPLETE_FRAGMENT
         }
-        val endsWithDanglingPreposition = words.size <= 2 &&
-            words.last() in setOf("for", "to", "on", "in", "about", "ke", "ka", "ki", "ko", "par", "mein")
-        if (endsWithDanglingPreposition) {
+        // Catch short fragments ending on a preposition or connector (e.g. "open for", "ali ko", "send email to")
+        val endsWithDanglingConnector = words.size <= 3 && words.last() in danglingTrailingWords
+        if (endsWithDanglingConnector) {
             return TrailingCommandCompleteness.INCOMPLETE_FRAGMENT
         }
         return TrailingCommandCompleteness.COMPLETE
@@ -230,6 +238,9 @@ class AlwaysActiveGreetingPolicy(
 class WakeRecognizerBackoffController {
     private var consecutiveFailures: Int = 0
 
+    val failureCount: Int
+        get() = consecutiveFailures
+
     fun recordSuccess() {
         consecutiveFailures = 0
     }
@@ -252,6 +263,30 @@ class WakeRecognizerBackoffController {
 }
 
 /**
+ * Pure snapshot of background wake-word service health, reconnection, and self-recovery telemetry.
+ */
+data class BackgroundServiceHealth(
+    val isRunning: Boolean = false,
+    val isPaused: Boolean = false,
+    val isOnline: Boolean = false,
+    val isScreenInteractive: Boolean = true,
+    val isRecovering: Boolean = false,
+    val consecutiveHardErrors: Int = 0,
+    val recoveryAttempts: Int = 0,
+    val lastRecoveryReason: String = ""
+) {
+    fun statusSummary(): String = when {
+        !isRunning -> "Background standby stopped"
+        isPaused -> "Paused by user (microphone off)"
+        !isOnline -> "Waiting for internet reconnection"
+        !isScreenInteractive -> "Screen off — paused until unlock"
+        isRecovering && consecutiveHardErrors > 0 ->
+            "Recovering listener (${lastRecoveryReason.ifBlank { "auto-retry" }})"
+        else -> "Listening smoothly in standby"
+    }
+}
+
+/**
  * Parses spoken confirmation answers in English, Roman Urdu, and Urdu script
  * before consequential actions execute hands-free.
  */
@@ -267,12 +302,18 @@ object VoiceConfirmationMatcher {
         "go ahead",
         "do it",
         "kar do",
+        "kar dein",
+        "ji han",
+        "ji haan",
+        "bilkul karo",
         "bhej do",
         "theek hai",
         "thik hai",
         "yes please",
         "confirm it",
         "کر دو",
+        "کر دیں",
+        "ٹھیک ہے",
         "بھیج دو"
     )
 
@@ -284,13 +325,18 @@ object VoiceConfirmationMatcher {
     private val rejectPhrases = listOf(
         "mat karo",
         "nahi karo",
+        "cancel kar do",
         "band karo",
         "ruk jao",
         "rehne do",
+        "rehne dein",
+        "chor do",
         "don't do it",
         "do not",
         "مت کرو",
-        "بند کرو"
+        "بند کرو",
+        "رہنے دو",
+        "رہنے دیں"
     )
 
     fun evaluate(transcript: String): VoiceConfirmationDecision {

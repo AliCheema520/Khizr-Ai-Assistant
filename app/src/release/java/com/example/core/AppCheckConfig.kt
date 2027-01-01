@@ -9,23 +9,36 @@ import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderF
 
 private const val TAG = "AppCheckInit"
 
+@Volatile
+private var isProviderInstalled = false
+
 /**
  * Release-only Firebase App Check configuration backed by Google Play Integrity.
  * Contains zero DebugAppCheckProvider references or debug token storage helpers.
  */
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+        val appCtx = context.applicationContext
+        if (FirebaseApp.getApps(appCtx).isEmpty()) {
+            FirebaseApp.initializeApp(appCtx)
         }
-        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-            PlayIntegrityAppCheckProviderFactory.getInstance()
-        )
-        Log.d(TAG, "PlayIntegrityAppCheckProviderFactory installed.")
+        if (!isProviderInstalled) {
+            synchronized(TAG) {
+                if (!isProviderInstalled) {
+                    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                        PlayIntegrityAppCheckProviderFactory.getInstance()
+                    )
+                    isProviderInstalled = true
+                    Log.d(TAG, "PlayIntegrityAppCheckProviderFactory installed.")
+                }
+            }
+        }
     } catch (e: Exception) {
         Log.e(TAG, "Failed to initialize Play Integrity Firebase App Check", e)
     }
 }
+
+fun getAppCheckModeLabel(): String = "Google Play Integrity"
 
 fun readDebugAppCheckSecret(context: Context): String? = null
 

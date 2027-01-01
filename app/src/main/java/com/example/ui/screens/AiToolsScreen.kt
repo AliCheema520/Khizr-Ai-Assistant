@@ -75,6 +75,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.creative.CreativeAspectPreset
+import com.example.creative.CreativeStylePreset
+import com.example.creative.CreativeTextFormat
 import com.example.data.ai.KhizrImageState
 import com.example.model.AiToolId
 import com.example.model.AiToolSpec
@@ -98,6 +101,17 @@ fun AiToolsScreen(
     onAttachDocumentAndOpenChat: (Uri) -> Unit = {},
     onSpeakText: (String) -> Unit,
     onStopSpeaking: () -> Unit,
+    onSelectCreativeStyle: (CreativeStylePreset) -> Unit = {},
+    onSelectCreativeAspect: (CreativeAspectPreset) -> Unit = {},
+    onSelectCreativeDuration: (Int) -> Unit = {},
+    onSelectCreativeTextFormat: (CreativeTextFormat) -> Unit = {},
+    onGenerateStyledImage: (String, CreativeStylePreset, CreativeAspectPreset, Boolean) -> Unit = { p, _, _, c -> onGenerateImage(p, c) },
+    onGenerateCreativeText: (String, CreativeTextFormat) -> Unit = { _, _ -> },
+    onGenerateVideoWorkflow: (String, Int, CreativeAspectPreset) -> Unit = { _, _, _ -> },
+    onSpeakCreativeContent: (String) -> Unit = onSpeakText,
+    onRunCreativePipeline: (String, Boolean, Boolean, Boolean, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onCancelCreativePipeline: () -> Unit = {},
+    onClearCreativeStudio: () -> Unit = {},
     onNavigate: (KhizrDestination) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -108,7 +122,7 @@ fun AiToolsScreen(
     var activeStudioTool by remember(initialSelectedTool) {
         mutableStateOf(
             when (initialSelectedTool) {
-                AiToolId.AI_IMAGE_GEN, AiToolId.PHOTO_EDITING, AiToolId.VOICE_GEN, AiToolId.TEXT_TO_SPEECH -> initialSelectedTool
+                AiToolId.AI_VIDEO_GEN, AiToolId.AI_IMAGE_GEN, AiToolId.PHOTO_EDITING, AiToolId.VOICE_GEN, AiToolId.TEXT_TO_SPEECH -> initialSelectedTool
                 else -> AiToolId.AI_IMAGE_GEN
             }
         )
@@ -209,8 +223,8 @@ fun AiToolsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             KhizrTopBar(
-                title = "KHIZR AI Tools",
-                subtitle = "All AI Tools in One Place",
+                title = "KHIZR Creative Studio",
+                subtitle = "Images, Video Workflow, Voice & Copy",
                 onBack = onBack
             )
 
@@ -259,6 +273,28 @@ fun AiToolsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         when (activeStudioTool) {
+                            AiToolId.AI_VIDEO_GEN -> {
+                                CreativeVideoWorkflowPanel(
+                                    creativeState = uiState.creativeState,
+                                    isImageLoading = uiState.imageState is KhizrImageState.Loading,
+                                    isSpeakingBusy = uiState.isSpeaking || uiState.isPreparingSpeech,
+                                    onSelectDuration = onSelectCreativeDuration,
+                                    onSelectAspect = onSelectCreativeAspect,
+                                    onGenerateVideoWorkflow = onGenerateVideoWorkflow,
+                                    onGenerateKeyframeImage = { scenePrompt ->
+                                        onGenerateStyledImage(
+                                            scenePrompt,
+                                            uiState.creativeState.selectedStyle,
+                                            uiState.creativeState.selectedAspect,
+                                            false
+                                        )
+                                    },
+                                    onSpeakNarration = onSpeakCreativeContent,
+                                    onStopSpeaking = onStopSpeaking,
+                                    onCancelJob = onCancelCreativePipeline
+                                )
+                            }
+
                             AiToolId.AI_IMAGE_GEN -> {
                                 Text(
                                     text = "AI Image Generation • Gemini Nano Banana 2.1",
@@ -266,9 +302,15 @@ fun AiToolsScreen(
                                     color = theme.secondaryAccent
                                 )
                                 Text(
-                                    text = "Creates live 1:1 images via Firebase AI Logic (takes ~30–60s; requires active Firebase Blaze quota).",
+                                    text = "Creates live images via Firebase AI Logic (takes ~30–60s; requires active Firebase Blaze quota).",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = theme.textSecondary
+                                )
+                                CreativeStyleAspectControls(
+                                    selectedStyle = uiState.creativeState.selectedStyle,
+                                    selectedAspect = uiState.creativeState.selectedAspect,
+                                    onSelectStyle = onSelectCreativeStyle,
+                                    onSelectAspect = onSelectCreativeAspect
                                 )
                                 OutlinedTextField(
                                     value = imagePrompt,
@@ -286,7 +328,14 @@ fun AiToolsScreen(
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Button(
-                                        onClick = { onGenerateImage(imagePrompt, false) },
+                                        onClick = {
+                                            onGenerateStyledImage(
+                                                imagePrompt,
+                                                uiState.creativeState.selectedStyle,
+                                                uiState.creativeState.selectedAspect,
+                                                false
+                                            )
+                                        },
                                         enabled = imagePrompt.isNotBlank() && uiState.imageState !is KhizrImageState.Loading,
                                         shape = theme.buttonShape,
                                         colors = ButtonDefaults.buttonColors(containerColor = theme.secondaryAccent, contentColor = theme.onSecondaryAccent),
@@ -298,7 +347,12 @@ fun AiToolsScreen(
                                     }
                                     OutlinedButton(
                                         onClick = {
-                                            onGenerateImage(imagePrompt, true)
+                                            onGenerateStyledImage(
+                                                imagePrompt,
+                                                uiState.creativeState.selectedStyle,
+                                                uiState.creativeState.selectedAspect,
+                                                true
+                                            )
                                             onNavigate(KhizrDestination.AI_CHAT)
                                         },
                                         enabled = imagePrompt.isNotBlank() && uiState.imageState !is KhizrImageState.Loading,
@@ -505,6 +559,25 @@ fun AiToolsScreen(
                         }
                     }
                 }
+
+                // Phase 8: AI Text & Copy Studio
+                CreativeTextStudioCard(
+                    creativeState = uiState.creativeState,
+                    isSpeakingBusy = uiState.isSpeaking || uiState.isPreparingSpeech,
+                    onSelectFormat = onSelectCreativeTextFormat,
+                    onGenerateText = onGenerateCreativeText,
+                    onSpeakText = onSpeakCreativeContent,
+                    onStopSpeaking = onStopSpeaking,
+                    onCancelJob = onCancelCreativePipeline
+                )
+
+                // Phase 8: Editing Workflow Automation Pipeline
+                CreativeAutomationPipelineCard(
+                    creativeState = uiState.creativeState,
+                    onRunPipeline = onRunCreativePipeline,
+                    onCancelPipeline = onCancelCreativePipeline,
+                    onClearWorkspace = onClearCreativeStudio
+                )
 
                 // Video & Document AI Analyzer Card (Zero-Permission Pickers)
                 KhizrGlassCard(

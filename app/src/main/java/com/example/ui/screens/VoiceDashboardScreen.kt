@@ -95,6 +95,8 @@ fun VoiceDashboardScreen(
     onSelectContactDisambiguation: (ResolvedContact) -> Unit = {},
     onDismissContactDisambiguation: () -> Unit = {},
     onStopAutomation: () -> Unit = {},
+    onPauseAutomation: () -> Unit = {},
+    onResumeAutomation: () -> Unit = {},
     onConfirmAutomationStep: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -321,7 +323,9 @@ fun VoiceDashboardScreen(
                     automationState = uiState.automationState,
                     taskHistory = uiState.taskHistory,
                     onStopTask = onStopAutomation,
-                    onConfirmStep = onConfirmAutomationStep
+                    onConfirmStep = onConfirmAutomationStep,
+                    onPauseTask = onPauseAutomation,
+                    onResumeTask = onResumeAutomation
                 )
 
                 Spacer(modifier = Modifier.height(theme.sectionGap))

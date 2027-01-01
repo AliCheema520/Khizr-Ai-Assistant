@@ -326,6 +326,36 @@ private fun KhizrAuthenticatedAppContent(
                     }
                     runCatching { context.startActivity(bringToFront) }
                     viewModel.navigateTo(KhizrDestination.LIVE_INTERACTION)
+                },
+                onVoiceTalk = {
+                    val hasMic = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    viewModel.updateMicPermission(hasMic)
+                    if (hasMic) {
+                        viewModel.onVoiceCorePressed(openListeningScreen = false)
+                    } else {
+                        val bringToFront = Intent(context, com.example.MainActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+                        }
+                        runCatching { context.startActivity(bringToFront) }
+                    }
+                },
+                onInterruptVoice = {
+                    val hasMic = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    viewModel.updateMicPermission(hasMic)
+                    if (hasMic) {
+                        viewModel.interruptAndStartVoiceListening()
+                    } else {
+                        val bringToFront = Intent(context, com.example.MainActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+                        }
+                        runCatching { context.startActivity(bringToFront) }
+                    }
                 }
             )
         )
@@ -539,6 +569,8 @@ private fun KhizrAuthenticatedAppContent(
         uiState.activeControlTask,
         uiState.hasMicPermission,
         uiState.errorMessage,
+        uiState.lastUserUtterance,
+        uiState.streamingReply,
         themeSpec
     ) {
         val auto = uiState.automationState
@@ -561,7 +593,9 @@ private fun KhizrAuthenticatedAppContent(
             activeControlTask = uiState.activeControlTask,
             hasMicPermission = uiState.hasMicPermission,
             assistantError = uiState.errorMessage,
-            palette = KhizrPresencePalette.fromThemeSpec(themeSpec)
+            palette = KhizrPresencePalette.fromThemeSpec(themeSpec),
+            lastUtterancePreview = uiState.lastUserUtterance,
+            replyPreview = uiState.streamingReply
         )
     }
 
@@ -998,6 +1032,8 @@ private fun KhizrAuthenticatedAppContent(
                                                 },
                                                 onSelectDisambiguationApp = viewModel::selectDisambiguationApp,
                                                 onStopAutomation = viewModel::stopAutomationImmediately,
+                                                onPauseAutomation = viewModel::pauseAutomation,
+                                                onResumeAutomation = viewModel::resumeAutomation,
                                                 onConfirmAutomationStep = viewModel::resolveAutomationConfirmation,
                                                 onSelectContactDisambiguation = viewModel::selectContactDisambiguation,
                                                 onDismissContactDisambiguation = viewModel::dismissContactDisambiguation,
@@ -1035,6 +1071,8 @@ private fun KhizrAuthenticatedAppContent(
                                                 },
                                                 onSelectDisambiguationApp = viewModel::selectDisambiguationApp,
                                                 onStopAutomation = viewModel::stopAutomationImmediately,
+                                                onPauseAutomation = viewModel::pauseAutomation,
+                                                onResumeAutomation = viewModel::resumeAutomation,
                                                 onConfirmAutomationStep = viewModel::resolveAutomationConfirmation,
                                                 onDismissActionClarification = viewModel::dismissPendingActionClarification,
                                                 onBack = { viewModel.navigateBack() }
@@ -1068,6 +1106,8 @@ private fun KhizrAuthenticatedAppContent(
                                                 onSelectContactDisambiguation = viewModel::selectContactDisambiguation,
                                                 onDismissContactDisambiguation = viewModel::dismissContactDisambiguation,
                                                 onStopAutomation = viewModel::stopAutomationImmediately,
+                                                onPauseAutomation = viewModel::pauseAutomation,
+                                                onResumeAutomation = viewModel::resumeAutomation,
                                                 onConfirmAutomationStep = viewModel::resolveAutomationConfirmation
                                             )
 
@@ -1098,6 +1138,17 @@ private fun KhizrAuthenticatedAppContent(
                                         },
                                         onSpeakText = viewModel::speakMessage,
                                         onStopSpeaking = viewModel::stopSpeaking,
+                                        onSelectCreativeStyle = viewModel::selectCreativeStyle,
+                                        onSelectCreativeAspect = viewModel::selectCreativeAspect,
+                                        onSelectCreativeDuration = viewModel::selectCreativeDuration,
+                                        onSelectCreativeTextFormat = viewModel::selectCreativeTextFormat,
+                                        onGenerateStyledImage = viewModel::generateStyledAiImage,
+                                        onGenerateCreativeText = viewModel::generateCreativeText,
+                                        onGenerateVideoWorkflow = viewModel::generateVideoWorkflow,
+                                        onSpeakCreativeContent = viewModel::speakCreativeContent,
+                                        onRunCreativePipeline = viewModel::runCreativePipeline,
+                                        onCancelCreativePipeline = viewModel::cancelCreativePipeline,
+                                        onClearCreativeStudio = viewModel::clearCreativeStudio,
                                         onNavigate = { target -> viewModel.navigateTo(target) },
                                         onBack = { viewModel.navigateBack() }
                                     )
@@ -1116,7 +1167,18 @@ private fun KhizrAuthenticatedAppContent(
                                         onPreviewVoice = { voice -> viewModel.previewVoice(voice) },
                                         onSaveVoicePreference = { voice -> viewModel.saveVoiceSelection(voice) },
                                         onOpenEditProfile = { viewModel.navigateTo(KhizrDestination.PROFILE_EDIT) },
-                                        onOpenThemeCustomizer = { viewModel.navigateTo(KhizrDestination.THEME_CUSTOMIZER) }
+                                        onOpenThemeCustomizer = { viewModel.navigateTo(KhizrDestination.THEME_CUSTOMIZER) },
+                                        onToggleContinuousVoice = viewModel::setContinuousVoiceMode,
+                                        onToggleAlwaysActiveGreeting = viewModel::setAlwaysActiveGreetingEnabled,
+                                        onToggleQuietHours = viewModel::setQuietHoursEnabled,
+                                        onAdjustQuietStartHour = viewModel::adjustQuietStartHour,
+                                        onAdjustQuietEndHour = viewModel::adjustQuietEndHour,
+                                        onToggleOptInReminders = viewModel::setOptInRemindersEnabled,
+                                        onAdjustReminderHour = viewModel::adjustReminderHour,
+                                        onAdjustReminderMinute = viewModel::adjustReminderMinute,
+                                        onSaveReminderLabel = viewModel::setReminderLabel,
+                                        onDismissTodayReminder = viewModel::dismissTodayReminder,
+                                        onOpenPermissions = { viewModel.navigateTo(KhizrDestination.PRIVACY_SECURITY) }
                                     )
 
                                     KhizrDestination.WAKE_WORD -> WakeWordScreen(
@@ -1161,6 +1223,8 @@ private fun KhizrAuthenticatedAppContent(
                                         onOpenAppSettings = openAndroidAppSettings,
                                         onRunAutomationCommand = { cmd -> viewModel.sendMessage(cmd) },
                                         onStopAutomation = viewModel::stopAutomationImmediately,
+                                        onPauseAutomation = viewModel::pauseAutomation,
+                                        onResumeAutomation = viewModel::resumeAutomation,
                                         onConfirmAutomationStep = viewModel::resolveAutomationConfirmation,
                                         onDismissActionClarification = viewModel::dismissPendingActionClarification,
                                         onNotify = { msg ->
@@ -1272,6 +1336,18 @@ private fun KhizrAuthenticatedAppContent(
                                                 }
                                             }
                                         },
+                                        onToggleEditCode = viewModel::toggleBuilderCodeEditMode,
+                                        onManualCodeChange = viewModel::updateBuilderCodeManually,
+                                        onRevisionInstructionChange = viewModel::updateBuilderRevisionInstruction,
+                                        onApplyRevision = viewModel::applyBuilderRevision,
+                                        onDebugFix = viewModel::debugAndFixBuilderProject,
+                                        onUndoRevision = viewModel::undoBuilderRevision,
+                                        onRevalidate = viewModel::revalidateBuilderProject,
+                                        onRuntimeError = viewModel::recordBuilderRuntimeError,
+                                        onSelectProjectFile = viewModel::selectBuilderProjectFile,
+                                        onAddProjectFile = viewModel::addBuilderProjectFile,
+                                        onDeleteProjectFile = viewModel::deleteBuilderProjectFile,
+                                        onAddBackendScaffold = viewModel::addWebsiteBackendScaffold,
                                         onBack = { viewModel.navigateBack() }
                                     )
 
@@ -1341,13 +1417,23 @@ private fun KhizrAuthenticatedAppContent(
                         KhizrInAppPresenceOverlay(
                             snapshot = presenceSnapshot,
                             onTogglePanel = { KhizrPresenceStateManager.togglePanelExpanded() },
+                            onToggleExpandSize = { KhizrPresenceStateManager.togglePanelExpandedSize() },
+                            onMinimizeToOrb = { KhizrPresenceStateManager.minimizeToOrb() },
+                            onVoiceTalk = { requestMicAndOptionallyListen(true, false) },
+                            onInterruptVoice = {
+                                if (checkMicPermission()) {
+                                    viewModel.interruptAndStartVoiceListening()
+                                } else {
+                                    requestMicAndOptionallyListen(true, false)
+                                }
+                            },
                             onPauseOrResume = { KhizrPresenceStateManager.dispatchPauseOrResume() },
                             onToggleMute = { KhizrPresenceStateManager.dispatchToggleMute() },
                             onManualControl = { KhizrPresenceStateManager.dispatchManualControl() },
                             onStopSession = { KhizrPresenceStateManager.dispatchStopSession() },
                             onRetry = { KhizrPresenceStateManager.dispatchRetry() },
                             onOpenLiveScreen = {
-                                KhizrPresenceStateManager.setPanelExpanded(false)
+                                KhizrPresenceStateManager.minimizeToOrb()
                                 viewModel.navigateTo(KhizrDestination.LIVE_INTERACTION)
                             },
                             onRequestOverlayPermission = {

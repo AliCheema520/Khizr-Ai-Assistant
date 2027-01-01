@@ -164,17 +164,38 @@ fun SubscriptionScreen(
                                 color = theme.textSecondary
                             )
                         }
+                        val statusLabel = when {
+                            ent.isOwner -> "Validity: Permanent Owner Access (All 9 themes • Unlimited credits • No expiry)"
+                            ent.isSuspendedOrPastDue -> "Validity: ${ent.status} — AI themes & subscription paused until resolved"
+                            ent.isLifetime -> "Validity: Permanent Founder License (Never expires • Credit renewal pending approval)"
+                            ent.isExpired -> "Validity: Expired — Paid plan required to restore full access"
+                            ent.expiresAtMillis != null -> "Expires: ${dateFmt.format(Date(ent.expiresAtMillis))}"
+                            !ent.hasActivePaidPlan -> "Validity: Paid subscription required (No free customer plan)"
+                            else -> "Validity: Active Paid Plan"
+                        }
                         Text(
-                            text = when {
-                                ent.isOwner -> "Validity: Permanent Owner Access (No subscription required)"
-                                ent.isLifetime -> "Validity: Permanent Founder License (Never expires)"
-                                ent.isExpired -> "Validity: Expired — Renew to restore Premium themes"
-                                ent.expiresAtMillis != null -> "Expires: ${dateFmt.format(Date(ent.expiresAtMillis))}"
-                                else -> "Validity: Free Core Plan"
-                            },
+                            text = statusLabel,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (ent.isExpired) theme.errorColor else theme.textPrimary
+                            color = if (ent.isExpired || ent.isSuspendedOrPastDue || !ent.hasActivePaidPlan) theme.errorColor else theme.textPrimary
                         )
+
+                        if (ent.aiOperationsPaused) {
+                            Surface(
+                                shape = theme.tileShape,
+                                color = theme.errorContainerColor.copy(alpha = 0.90f),
+                                border = BorderStroke(1.dp, theme.errorColor),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("subscription_ai_paused_banner")
+                            ) {
+                                Text(
+                                    text = ent.aiPauseReason.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = theme.textPrimary,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -189,24 +210,34 @@ fun SubscriptionScreen(
                                     color = theme.textSecondary
                                 )
                             }
+                            val creditsText = when {
+                                ent.isOwner || ent.isUnlimitedCredits -> "Credits: Unlimited (Owner)"
+                                ent.remainingCredits != null && ent.usageLimit != null ->
+                                    "Credits: ${ent.remainingCredits} left (${ent.usageUsed}/${ent.usageLimit})"
+                                ent.isLifetime -> "Credits: Renewal policy pending"
+                                else -> "Credits: Pending approval"
+                            }
                             Text(
-                                text = "Credits: ${ent.usageUsed} / ${ent.usageLimit}",
+                                text = creditsText,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = theme.primaryAccent
+                                color = when {
+                                    ent.aiOperationsPaused -> theme.errorColor
+                                    ent.isOwner || ent.isUnlimitedCredits -> theme.secondaryAccent
+                                    else -> theme.primaryAccent
+                                }
                             )
                         }
 
-                        val progress = if (ent.usageLimit > 0) {
-                            (ent.usageUsed.toFloat() / ent.usageLimit.toFloat()).coerceIn(0f, 1f)
-                        } else {
-                            0f
+                        val creditLimit = ent.usageLimit
+                        if (!ent.isOwner && !ent.isUnlimitedCredits && creditLimit != null && creditLimit > 0) {
+                            val progress = (ent.usageUsed.toFloat() / creditLimit.toFloat()).coerceIn(0f, 1f)
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                color = if (ent.aiOperationsPaused) theme.errorColor else statusColor,
+                                trackColor = theme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
-                        LinearProgressIndicator(
-                            progress = { progress },
-                            color = statusColor,
-                            trackColor = theme.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        )
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -241,7 +272,7 @@ fun SubscriptionScreen(
                         }
 
                         Text(
-                            text = "Security Guarantee: Subscriptions sync directly from verified CheemaAiTech server webhooks to Firestore (/subscriptions & /entitlements). Plans cannot be modified locally by the client app.",
+                            text = "Security Guarantee: Owner access, subscriptions, and credit balances are verified read-only from Firestore (/config/owner, /entitlements, /subscriptions, /credit_wallets). Client code can never edit plans or credits. Payment provider selection, top-up checkout, customer credit allowances, and Lifetime renewal policy remain pending approval.",
                             style = MaterialTheme.typography.labelSmall,
                             color = theme.textMuted
                         )

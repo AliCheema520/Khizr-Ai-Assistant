@@ -12,7 +12,8 @@ object KhizrSafetyGuard {
     private val RESTRICTED_PATTERNS = listOf(
         Regex("(?iu)\\b(captcha|recaptcha|hcaptcha|turnstile|i'?m not a robot)\\b"),
         Regex("(?iu)\\b(bypass\\s+(login|auth|security|password|pin|otp|2fa)|crack\\s+password|hack\\s+account)\\b"),
-        Regex("(?iu)\\b(one[- ]time\\s+pass(word|code)|verification\\s+code|enter\\s+(pin|otp|cvv))\\b")
+        Regex("(?iu)\\b(one[- ]time\\s+pass(word|code)|verification\\s+code|enter\\s+(pin|otp|cvv)|otp\\s+code|pin\\s+code|password\\s+(daalo|likho|enter))\\b"),
+        Regex("(پاس\\s*ورڈ|پن\\s*کوڈ|تصدیقی\\s*کوڈ)")
     )
 
     private val SENSITIVE_ACTION_KEYWORDS = listOf(
@@ -96,9 +97,12 @@ object KhizrSafetyGuard {
      */
     fun shouldBlockFrameCapture(
         isProtectedScreenActive: Boolean,
-        activePackage: String
+        activePackage: String,
+        hasVisiblePasswordField: Boolean = false
     ): Boolean {
-        return isProtectedScreenActive || isProtectedSensitivePackage(activePackage)
+        return isProtectedScreenActive ||
+            hasVisiblePasswordField ||
+            isProtectedSensitivePackage(activePackage)
     }
 
     fun evaluate(

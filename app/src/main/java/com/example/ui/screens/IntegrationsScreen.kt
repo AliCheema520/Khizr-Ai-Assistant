@@ -48,6 +48,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.core.KhizrAssistantRuntime
 import com.example.core.KhizrLatencySnapshot
 import com.example.core.KhizrLatencyTracker
 import com.example.core.ensureAndReadDebugAppCheckSecret
@@ -72,6 +73,8 @@ fun IntegrationsScreen(
     val projectId = remember {
         runCatching { FirebaseApp.getInstance().options.projectId }.getOrNull().orEmpty()
     }
+    val runtime = remember(context) { KhizrAssistantRuntime.getInstance(context) }
+    val remoteConfig by runtime.remoteConfig.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         if (BuildConfig.DEBUG) {
@@ -123,14 +126,14 @@ fun IntegrationsScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "Phone Debug App Check Token",
+                                text = "One-Time Debug App Check Setup",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = theme.textPrimary
                             )
                         }
 
                         Text(
-                            text = "If you installed this Debug APK directly on your phone and see \"Firebase App Check token is invalid\", copy this device's debug token and register it once in Firebase Console -> App Check -> Apps -> ${context.packageName} -> Manage debug tokens.",
+                            text = "KHIZR does not ask for API keys. On sideloaded Debug APKs, Firebase App Check requires registering this device's debug token ONCE in Firebase Console -> App Check -> Apps -> ${context.packageName} -> Manage debug tokens. Updates keep the saved token unless app data is cleared. Moving AI behind the future backend proxy removes debug token steps for customers.",
                             style = MaterialTheme.typography.bodySmall,
                             color = theme.textSecondary
                         )
@@ -226,6 +229,46 @@ fun IntegrationsScreen(
                             }
                         }
                     }
+                }
+            }
+
+            KhizrGlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .testTag("remote_config_status_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Backend Proxy & Remote Config",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = theme.textPrimary
+                    )
+                    Text(
+                        text = "Gateway: ${remoteConfig.modeSummaryLabel}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (remoteConfig.isProxyConfigured) theme.successColor else theme.secondaryAccent
+                    )
+                    Text(
+                        text = "Config Source: ${remoteConfig.source}" + if (remoteConfig.isFromCache) " (cached)" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = theme.textSecondary
+                    )
+                    Text(
+                        text = "Models: ${remoteConfig.primaryChatModel} / ${remoteConfig.fallbackChatModel} • TTS: ${remoteConfig.primaryTtsModel}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = theme.textMuted
+                    )
+                    Text(
+                        text = "Pricing: $${remoteConfig.monthlyPriceUsdCents / 100}/mo • $${remoteConfig.yearlyPriceUsdCents / 100}/yr • $${remoteConfig.lifetimePriceUsdCents / 100} Lifetime (No free customer plan • Credits & payment provider pending approval)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = theme.textMuted
+                    )
                 }
             }
 

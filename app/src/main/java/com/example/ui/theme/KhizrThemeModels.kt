@@ -284,36 +284,82 @@ data class KhizrThemeCustomization(
 
 @Immutable
 data class KhizrEntitlementState(
-    val tier: String = "FREE",
+    val tier: String = "NONE",
     val premiumThemesUnlocked: Boolean = false,
     val unlockedThemeIds: Set<KhizrThemeId> = emptySet(),
     val isLoading: Boolean = false,
     val source: String = "server_default",
     val errorMessage: String? = null,
-    val planCode: String = "FREE",
-    val status: String = "ACTIVE",
+    val planCode: String = "NONE",
+    val status: String = "SUBSCRIPTION_REQUIRED",
     val purchasedAtMillis: Long? = null,
     val expiresAtMillis: Long? = null,
     val isLifetime: Boolean = false,
     val isOwner: Boolean = false,
     val usageUsed: Int = 0,
-    val usageLimit: Int = 100,
+    /**
+     * Null when no approved credit allowance has been configured on the server (or when
+     * [isUnlimitedCredits] is true for the Owner account). Never invent unapproved defaults.
+     */
+    val usageLimit: Int? = null,
+    val isUnlimitedCredits: Boolean = false,
+    val creditAllowancePending: Boolean = true,
+    val lifetimeCreditPolicy: String = "PENDING_APPROVAL",
+    val paymentIntegrationStatus: String = "PENDING",
     val maxDevices: Int = 1,
     val activeDeviceCount: Int = 1,
     val isOfflineFallback: Boolean = false
 ) {
+    val isOwnerVerified: Boolean
+        get() = isOwner && source == "firestore_owner"
+
+    val isSuspendedOrPastDue: Boolean
+        get() = !isOwner && status.uppercase() in setOf("SUSPENDED", "PAST_DUE", "UNPAID", "PAUSED")
+
+    val remainingCredits: Int?
+        get() {
+            if (isOwner || isUnlimitedCredits) return null
+            val limit = usageLimit ?: return null
+            return (limit - usageUsed).coerceAtLeast(0)
+        }
+
+    val hasActivePaidPlan: Boolean
+        get() = isOwner || (!isExpired && (
+            isLifetime ||
+                planCode.uppercase() in setOf("MONTHLY", "YEARLY", "LIFETIME") ||
+                tier.uppercase() in setOf("PREMIUM", "PRO", "VIP", "FOUNDER", "MONTHLY", "YEARLY", "LIFETIME")
+            ))
+
+    val isCreditsExhausted: Boolean
+        get() {
+            if (isOwner || isUnlimitedCredits) return false
+            val limit = usageLimit ?: return false
+            return limit > 0 && usageUsed >= limit
+        }
+
+    val aiOperationsPaused: Boolean
+        get() = !isOwner && isCreditsExhausted
+
+    val aiPauseReason: String?
+        get() = if (aiOperationsPaused) {
+            val limit = usageLimit ?: 0
+            "KHIZR AI operations are paused because your server credit allowance ($usageUsed / $limit) is exhausted. Sync your subscription or wait for credit renewal/top-up once payment integration is enabled."
+        } else {
+            null
+        }
+
     val isExpired: Boolean
         get() {
             if (isOwner) return false
             val upperStatus = status.uppercase()
-            if (upperStatus == "REVOKED") return true
+            if (upperStatus == "REVOKED" || upperStatus in setOf("SUSPENDED", "PAST_DUE", "UNPAID", "PAUSED")) return true
             if (isLifetime) return false
             if (upperStatus == "EXPIRED" || upperStatus == "CANCELLED" || upperStatus == "CANCELED") {
                 return true
             }
             return expiresAtMillis != null &&
                 expiresAtMillis <= System.currentTimeMillis() &&
-                planCode.uppercase() != "FREE"
+                planCode.uppercase() !in setOf("NONE", "FREE")
         }
 
     fun isThemeUnlocked(themeId: KhizrThemeId): Boolean {

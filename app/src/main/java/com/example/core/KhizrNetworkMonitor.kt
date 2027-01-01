@@ -17,8 +17,14 @@ private const val TAG = "KhizrNetworkMonitor"
 data class KhizrConnectivitySnapshot(
     val isOnline: Boolean = false,
     val networkLabel: String = "Checking…",
-    val lastChangedAtMs: Long = 0L
-)
+    val lastChangedAtMs: Long = 0L,
+    val isMetered: Boolean = false,
+    val offlineSinceMs: Long = 0L,
+    val reconnectCount: Int = 0
+) {
+    fun offlineDurationMs(nowMs: Long = System.currentTimeMillis()): Long =
+        if (!isOnline && offlineSinceMs > 0L) (nowMs - offlineSinceMs).coerceAtLeast(0L) else 0L
+}
 
 /**
  * Monitors system network availability via [ConnectivityManager.NetworkCallback]
@@ -42,6 +48,9 @@ class KhizrNetworkMonitor(context: Context) {
 
     @Volatile
     private var isRegistered = false
+    private var hasSeenInitialState = false
+    private var offlineStartMs = 0L
+    private var reconnectCounter = 0
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -134,6 +143,7 @@ class KhizrNetworkMonitor(context: Context) {
         }
         val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         val isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        val isMetered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
         val online = hasInternet && isValidated
         val label = when {
             !online -> if (hasInternet) "Connecting…" else "Offline"
@@ -145,21 +155,44 @@ class KhizrNetworkMonitor(context: Context) {
         return KhizrConnectivitySnapshot(
             isOnline = online,
             networkLabel = label,
-            lastChangedAtMs = System.currentTimeMillis()
+            lastChangedAtMs = System.currentTimeMillis(),
+            isMetered = isMetered
         )
     }
 
     @Synchronized
     private fun updateSnapshot(next: KhizrConnectivitySnapshot) {
         val wasOnline = _isOnline.value
-        val changed = _snapshot.value.isOnline != next.isOnline ||
-            _snapshot.value.networkLabel != next.networkLabel
-        if (changed) {
-            _snapshot.value = next
-            _isOnline.value = next.isOnline
+        val now = next.lastChangedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+        val isGenuineReconnect = hasSeenInitialState && !wasOnline && next.isOnline
+
+        if (!next.isOnline) {
+            if (offlineStartMs == 0L) {
+                offlineStartMs = now
+            }
+        } else {
+            offlineStartMs = 0L
+            if (isGenuineReconnect) {
+                reconnectCounter++
+            }
         }
-        if (!wasOnline && next.isOnline) {
-            _reconnectEvents.tryEmit(next.lastChangedAtMs)
+        hasSeenInitialState = true
+
+        val enriched = next.copy(
+            offlineSinceMs = offlineStartMs,
+            reconnectCount = reconnectCounter
+        )
+        val changed = _snapshot.value.isOnline != enriched.isOnline ||
+            _snapshot.value.networkLabel != enriched.networkLabel ||
+            _snapshot.value.isMetered != enriched.isMetered ||
+            _snapshot.value.reconnectCount != enriched.reconnectCount ||
+            _snapshot.value.offlineSinceMs != enriched.offlineSinceMs
+        if (changed) {
+            _snapshot.value = enriched
+            _isOnline.value = enriched.isOnline
+        }
+        if (!wasOnline && enriched.isOnline) {
+            _reconnectEvents.tryEmit(enriched.lastChangedAtMs)
         }
     }
 }

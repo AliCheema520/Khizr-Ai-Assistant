@@ -341,12 +341,15 @@ class KhizrLiveInteractionCoordinator(
             appendTimeline("Instruction", clean.take(64), "ACTIVE")
 
             val preCapturePkg = KhizrAccessibilityStore.activePackage.value
+            val preCaptureElements = KhizrAccessibilityStore.visibleElements.value
             if (KhizrSafetyGuard.shouldBlockFrameCapture(
                     isProtectedScreenActive = KhizrAccessibilityStore.isProtectedScreenActive.value,
-                    activePackage = preCapturePkg
+                    activePackage = preCapturePkg,
+                    hasVisiblePasswordField = preCaptureElements.any { it.isPasswordField }
                 )
             ) {
                 _latestFramePreview.value = null
+                KhizrFloatingOverlayController.hide()
                 _state.value = _state.value.copy(
                     phase = LiveSessionPhase.ERROR,
                     currentActionLabel = "Paused on protected screen",
@@ -376,13 +379,17 @@ class KhizrLiveInteractionCoordinator(
             }
 
             val activePkg = KhizrAccessibilityStore.activePackage.value
+            val elements = KhizrAccessibilityStore.visibleElements.value
+            val screenHasPassword = elements.any { it.isPasswordField }
             if (KhizrSafetyGuard.shouldBlockFrameCapture(
                     isProtectedScreenActive = KhizrAccessibilityStore.isProtectedScreenActive.value,
-                    activePackage = activePkg
+                    activePackage = activePkg,
+                    hasVisiblePasswordField = screenHasPassword
                 )
             ) {
                 runCatching { if (!bitmap.isRecycled) bitmap.recycle() }
                 _latestFramePreview.value = null
+                KhizrFloatingOverlayController.hide()
                 _state.value = _state.value.copy(
                     phase = LiveSessionPhase.ERROR,
                     currentActionLabel = "Paused on protected screen",
@@ -393,7 +400,6 @@ class KhizrLiveInteractionCoordinator(
             }
 
             _latestFramePreview.value = bitmap.copy(bitmap.config ?: Bitmap.Config.ARGB_8888, false)
-            val elements = KhizrAccessibilityStore.visibleElements.value
             KhizrLiveScreenStreamEngine.evaluateFrame(
                 bitmap = bitmap,
                 activePackage = activePkg,
@@ -465,13 +471,19 @@ class KhizrLiveInteractionCoordinator(
                 return@launch
             }
 
+            val labelHitsPassword = elements.any {
+                it.isPasswordField &&
+                    action.targetLabel.isNotBlank() &&
+                    it.label.equals(action.targetLabel, ignoreCase = true)
+            }
+            val coordHitsPassword = action.targetX != null && action.targetY != null &&
+                KhizrSafetyGuard.isTapInsideProtectedNode(action.targetX, action.targetY, elements)
             val safety = KhizrSafetyGuard.evaluate(
                 action = action,
                 activePackage = activePkg,
                 screenSummary = analysis.screenSummary,
-                targetIsPasswordField = elements.any {
-                    it.isPasswordField && it.label.equals(action.targetLabel, ignoreCase = true)
-                }
+                targetIsPasswordField = labelHitsPassword || coordHitsPassword,
+                screenHasPasswordField = screenHasPassword
             )
 
             when (safety.risk) {
@@ -545,7 +557,10 @@ class KhizrLiveInteractionCoordinator(
         val actMs = System.currentTimeMillis() - actStart
 
         if (result.dispatched) {
-            recentCompletedActions.add(action.stepDescription.ifBlank { action.targetLabel.ifBlank { action.type.name } })
+            appendBoundedRecentAction(
+                recentCompletedActions,
+                action.stepDescription.ifBlank { action.targetLabel.ifBlank { action.type.name } }
+            )
         }
         _state.value = _state.value.copy(
             phase = if (KhizrScreenCaptureManager.state.value.isSessionActive) LiveSessionPhase.STREAMING_ACTIVE else LiveSessionPhase.IDLE,
@@ -575,10 +590,12 @@ class KhizrLiveInteractionCoordinator(
                 }
                 val isProtectedNow = KhizrSafetyGuard.shouldBlockFrameCapture(
                     isProtectedScreenActive = KhizrAccessibilityStore.isProtectedScreenActive.value,
-                    activePackage = KhizrAccessibilityStore.activePackage.value
+                    activePackage = KhizrAccessibilityStore.activePackage.value,
+                    hasVisiblePasswordField = KhizrAccessibilityStore.visibleElements.value.any { it.isPasswordField }
                 )
                 if (isProtectedNow) {
                     _latestFramePreview.value = null
+                    KhizrFloatingOverlayController.hide()
                 } else if (!_state.value.isScreenStreamPaused &&
                     _state.value.phase == LiveSessionPhase.STREAMING_ACTIVE
                 ) {
@@ -681,7 +698,10 @@ class KhizrLiveInteractionCoordinator(
             // Questions directly about visible screen stay on the multimodal live vision pipeline
             if (lower.contains("is screen") || lower.contains("this screen") ||
                 lower.contains("screen par") || lower.contains("on screen") ||
-                lower.contains("what is written") || lower.contains("kya likha")
+                lower.contains("explain screen") || lower.contains("read screen") ||
+                lower.contains("what is written") || lower.contains("kya likha") ||
+                lower.contains("اسکرین") || lower.contains("کیا لکھا") ||
+                lower.contains("کیا دکھ رہا")
             ) {
                 return false
             }
@@ -692,6 +712,21 @@ class KhizrLiveInteractionCoordinator(
                 "and search", "call karo", "alarm", "timer"
             )
             return keywords.any { lower.contains(it) }
+        }
+
+        internal const val MAX_RECENT_COMPLETED_ACTIONS = 30
+
+        internal fun appendBoundedRecentAction(
+            target: MutableList<String>,
+            entry: String,
+            maxSize: Int = MAX_RECENT_COMPLETED_ACTIONS
+        ) {
+            val clean = entry.trim()
+            if (clean.isEmpty()) return
+            target.add(clean)
+            while (target.size > maxSize.coerceAtLeast(1)) {
+                target.removeAt(0)
+            }
         }
     }
 }

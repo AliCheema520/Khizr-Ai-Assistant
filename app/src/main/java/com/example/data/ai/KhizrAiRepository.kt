@@ -383,13 +383,15 @@ class KhizrAiRepository {
         languageMode: LanguageMode,
         responseStyle: ResponseStyle = ResponseStyle.GENERAL,
         userDisplayName: String? = null,
+        isVoiceTurn: Boolean = false,
         onPartialUpdate: (String) -> Unit
     ): String = withContext(Dispatchers.IO) {
         val formattedPrompt = buildPromptWithLanguageDirective(
             userPrompt = userPrompt,
             languageMode = languageMode,
             responseStyle = responseStyle,
-            userDisplayName = userDisplayName
+            userDisplayName = userDisplayName,
+            isVoiceTurn = isVoiceTurn
         )
         val accumulated = StringBuilder()
         var firstTokenRecorded = false
@@ -632,6 +634,61 @@ class KhizrAiRepository {
             )
         }
 
+        return@withContext streamBuilderContent(fullPrompt, onPartialUpdate)
+    }
+
+    /**
+     * Edits or debugs existing Builder Studio code using the same Gemini builder models
+     * without starting over from scratch.
+     */
+    suspend fun reviseBuilderProject(
+        targetType: BuilderTargetType,
+        currentCode: String,
+        instruction: String,
+        isDebugFix: Boolean,
+        languageMode: LanguageMode,
+        onPartialUpdate: (String) -> Unit
+    ): String = withContext(Dispatchers.IO) {
+        val cleanCode = currentCode.trim()
+        val cleanInstruction = instruction.trim()
+        require(cleanCode.isNotEmpty()) { "Generate or paste project code before editing or debugging." }
+        require(cleanInstruction.isNotEmpty()) { "Please describe what should be changed or fixed." }
+
+        val taskHeader = if (isDebugFix) {
+            "Debug and FIX all reported errors and warnings in the existing ${targetType.displayName} code."
+        } else {
+            "Apply the requested edit to the existing ${targetType.displayName} code while preserving all working functionality."
+        }
+        val outputFormat = when (targetType) {
+            BuilderTargetType.WEBSITE, BuilderTargetType.GAME ->
+                "Output ONLY the complete updated HTML starting with `<!DOCTYPE html>` and ending with `</html>`. Zero external CDN dependencies."
+            BuilderTargetType.ANDROID_APP ->
+                "Output ONLY the complete updated Kotlin Jetpack Compose (Material 3) source file starting with `package ...`. No XML layouts, no TODO() stubs, no dynamic code loading."
+        }
+
+        val fullPrompt = content {
+            text(
+                """
+                $taskHeader
+                Language preference for visible UI text: ${languageMode.displayName}.
+                $outputFormat
+
+                Change / fix request:
+                $cleanInstruction
+
+                Existing code:
+                $cleanCode
+                """.trimIndent()
+            )
+        }
+
+        return@withContext streamBuilderContent(fullPrompt, onPartialUpdate)
+    }
+
+    private suspend fun streamBuilderContent(
+        fullPrompt: Content,
+        onPartialUpdate: (String) -> Unit
+    ): String = withContext(Dispatchers.IO) {
         val accumulated = StringBuilder()
 
         suspend fun streamFrom(model: GenerativeModel, timeoutMs: Long) {
@@ -681,6 +738,27 @@ class KhizrAiRepository {
         }
 
         KhizrMediaDocumentHelper.stripMarkdownCodeFences(accumulated.toString())
+    }
+
+    /**
+     * Generates streaming Creative Studio copy or AI video production workflows using the
+     * existing primary/fallback Gemini models without polluting active chat history.
+     */
+    suspend fun generateCreativeText(
+        prompt: String,
+        onPartialUpdate: (String) -> Unit
+    ): String {
+        val clean = prompt.trim()
+        require(clean.isNotEmpty()) { "Please enter a creative brief first." }
+        val payload = content {
+            text(clean)
+        }
+        return streamMultimodalContent(
+            payload = payload,
+            primaryTimeoutMs = 35_000L,
+            fallbackTimeoutMs = 40_000L,
+            onPartialUpdate = onPartialUpdate
+        )
     }
 
     private suspend fun streamMultimodalContent(
@@ -1187,10 +1265,17 @@ class KhizrAiRepository {
         return alternating
     }
 
+    internal fun buildVoiceTurnHint(isVoiceTurn: Boolean): String = if (isVoiceTurn) {
+        "This is a live spoken voice conversation. Reply concisely and naturally as spoken audio with clear punctuation, no markdown symbols, no bullet lists, no tables, and no asterisks."
+    } else {
+        ""
+    }
+
     internal fun buildSystemInstruction(
         languageMode: LanguageMode,
         responseStyle: ResponseStyle = ResponseStyle.GENERAL,
-        userDisplayName: String? = null
+        userDisplayName: String? = null,
+        isVoiceTurn: Boolean = false
     ): String {
         val cleanName = userDisplayName?.trim().orEmpty()
         val namePart = if (cleanName.isNotEmpty() && !cleanName.equals("Friend", ignoreCase = true)) {
@@ -1209,16 +1294,18 @@ class KhizrAiRepository {
         } else {
             responseStyle.promptDirective
         }
-        return listOf(namePart, langPart, stylePart).filter { it.isNotBlank() }.joinToString(" ")
+        val voicePart = buildVoiceTurnHint(isVoiceTurn)
+        return listOf(namePart, langPart, stylePart, voicePart).filter { it.isNotBlank() }.joinToString(" ")
     }
 
     private fun buildPromptWithLanguageDirective(
         userPrompt: String,
         languageMode: LanguageMode,
         responseStyle: ResponseStyle = ResponseStyle.GENERAL,
-        userDisplayName: String? = null
+        userDisplayName: String? = null,
+        isVoiceTurn: Boolean = false
     ): String {
-        val combined = buildSystemInstruction(languageMode, responseStyle, userDisplayName)
+        val combined = buildSystemInstruction(languageMode, responseStyle, userDisplayName, isVoiceTurn)
         return if (combined.isBlank()) userPrompt else "[Assistant Directive: $combined]\n$userPrompt"
     }
 

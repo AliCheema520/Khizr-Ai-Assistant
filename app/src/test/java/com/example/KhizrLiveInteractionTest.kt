@@ -21,6 +21,7 @@ import com.example.live.PlannedScreenAction
 import com.example.live.VisualAnnotationType
 import com.example.model.LanguageMode
 import com.example.model.ResponseStyle
+import com.example.vision.KhizrScreenCaptureManager
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -325,5 +326,119 @@ class KhizrLiveInteractionTest {
         assertTrue(coordinator.state.value.annotations.isEmpty())
         assertFalse(coordinator.state.value.cursor.visible)
         coordinator.dispose()
+    }
+
+    @Test
+    fun `phase 4 safety guard blocks visible password field capture and multilingual restricted prompts`() {
+        assertFalse(
+            KhizrSafetyGuard.shouldBlockFrameCapture(
+                isProtectedScreenActive = false,
+                activePackage = "com.android.chrome",
+                hasVisiblePasswordField = false
+            )
+        )
+        assertTrue(
+            KhizrSafetyGuard.shouldBlockFrameCapture(
+                isProtectedScreenActive = false,
+                activePackage = "com.android.chrome",
+                hasVisiblePasswordField = true
+            )
+        )
+
+        val restrictedSamples = listOf(
+            "Please share otp code",
+            "Yahan password daalo",
+            "Enter pin code",
+            "پاس ورڈ درج کریں",
+            "پن کوڈ بتاؤ"
+        )
+        for (sample in restrictedSamples) {
+            val decision = KhizrSafetyGuard.evaluate(
+                action = PlannedScreenAction(LiveScreenActionType.TAP, targetLabel = "Submit"),
+                activePackage = "com.example.app",
+                screenSummary = sample
+            )
+            assertEquals("Expected block for: $sample", LiveSafetyRisk.BLOCKED_RESTRICTED, decision.risk)
+        }
+    }
+
+    @Test
+    fun `phase 4 blocks coordinate tap inside password node even with blank label`() {
+        val passwordElement = LiveUiElement(
+            id = "pwd_1",
+            role = "EditText",
+            label = "",
+            bounds = NormalizedBounds(0.1f, 0.4f, 0.9f, 0.5f),
+            isClickable = true,
+            isEditable = true,
+            isPasswordField = true
+        )
+        assertTrue(KhizrSafetyGuard.isTapInsideProtectedNode(0.5f, 0.45f, listOf(passwordElement)))
+        assertFalse(KhizrSafetyGuard.isTapInsideProtectedNode(0.5f, 0.2f, listOf(passwordElement)))
+
+        val coordHits = KhizrSafetyGuard.isTapInsideProtectedNode(0.5f, 0.45f, listOf(passwordElement))
+        val blockedTap = KhizrSafetyGuard.evaluate(
+            action = PlannedScreenAction(
+                type = LiveScreenActionType.TAP,
+                targetLabel = "",
+                targetX = 0.5f,
+                targetY = 0.45f
+            ),
+            activePackage = "com.android.chrome",
+            screenSummary = "Account form",
+            targetIsPasswordField = coordHits,
+            screenHasPasswordField = true
+        )
+        assertEquals(LiveSafetyRisk.BLOCKED_RESTRICTED, blockedTap.risk)
+    }
+
+    @Test
+    fun `phase 4 keeps screen explanations on live vision pipeline across languages`() {
+        assertFalse(KhizrLiveInteractionCoordinator.shouldDelegateToTaskEngine("Explain screen please"))
+        assertFalse(KhizrLiveInteractionCoordinator.shouldDelegateToTaskEngine("Read screen errors"))
+        assertFalse(KhizrLiveInteractionCoordinator.shouldDelegateToTaskEngine("Open YouTube and check what is on screen"))
+        assertFalse(KhizrLiveInteractionCoordinator.shouldDelegateToTaskEngine("اسکرین پر کیا لکھا ہے"))
+        assertFalse(KhizrLiveInteractionCoordinator.shouldDelegateToTaskEngine("یہاں کیا دکھ رہا ہے"))
+        assertTrue(KhizrLiveInteractionCoordinator.shouldDelegateToTaskEngine("Open WhatsApp"))
+    }
+
+    @Test
+    fun `phase 4 screen and image prompt builders use plain spoken instructions and report UI count`() {
+        val genericEn = KhizrScreenCaptureManager.buildScreenQuestionPrompt("Explain screen")
+        assertTrue(genericEn.contains("plain spoken language", ignoreCase = true))
+        assertTrue(genericEn.contains("no markdown", ignoreCase = true))
+
+        val genericRoman = KhizrScreenCaptureManager.buildScreenQuestionPrompt("Is screen par kya likha hai")
+        assertTrue(genericRoman.contains("plain spoken language", ignoreCase = true))
+
+        val genericUrdu = KhizrScreenCaptureManager.buildScreenQuestionPrompt("اسکرین سمجھاؤ")
+        assertTrue(genericUrdu.contains("plain spoken language", ignoreCase = true))
+
+        val specificScreen = KhizrScreenCaptureManager.buildScreenQuestionPrompt("Which button saves changes?")
+        assertTrue(specificScreen.contains("Which button saves changes?"))
+        assertTrue(specificScreen.contains("plain spoken language", ignoreCase = true))
+
+        val blankImg = KhizrScreenCaptureManager.buildImageQuestionPrompt("  ", sourceLabel = "camera photo")
+        assertTrue(blankImg.contains("camera photo"))
+        assertTrue(blankImg.contains("readable text", ignoreCase = true))
+
+        val specificImg = KhizrScreenCaptureManager.buildImageQuestionPrompt("Read the medicine expiry date", sourceLabel = "photo")
+        assertTrue(specificImg.contains("Read the medicine expiry date"))
+
+        val singleEl = listOf(
+            LiveUiElement("1", "Button", "Save", NormalizedBounds(0.2f, 0.7f, 0.8f, 0.8f), isClickable = true)
+        )
+        val livePrompt = KhizrLiveVisionAnalyzer.buildLivePrompt(
+            userInstruction = "Explain this screen",
+            activePackage = "com.android.settings",
+            visibleElements = singleEl,
+            previousSummary = "",
+            recentActions = emptyList(),
+            languageMode = LanguageMode.AUTO,
+            responseStyle = ResponseStyle.GENERAL,
+            userDisplayName = null
+        )
+        assertTrue(livePrompt.contains("Detected 1 UI controls"))
+        assertTrue(livePrompt.contains("no markdown", ignoreCase = true))
     }
 }

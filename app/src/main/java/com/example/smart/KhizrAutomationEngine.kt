@@ -22,7 +22,9 @@ data class AutomationRunSummary(
     val failureReason: String? = null,
     val cancelledByUser: Boolean = false,
     val pausedForDisambiguation: Boolean = false,
-    val skippedStepsCount: Int = 0
+    val skippedStepsCount: Int = 0,
+    val failedStepErrors: List<String> = emptyList(),
+    val retriedStepsCount: Int = 0
 )
 
 data class AutomationStepOutcome(
@@ -35,6 +37,8 @@ data class AutomationStepOutcome(
  * Sequential Intent-based Smart Automation, Contact/Notification/Screen/Weather & Task Manager engine.
  * Features:
  * - Step-by-step live state tracking for UI Task Manager cards & history
+ * - Pause / Resume controls between steps with deadlock-safe cancellation
+ * - Error recovery: safe retries for transient read-only failures & continue-on-error for multi-step routines
  * - Pre-confirmation contact resolution & disambiguation
  * - Explicit user confirmation suspension before dialer/messaging actions
  * - Immediate cancellation via Stop button
@@ -52,19 +56,64 @@ class KhizrAutomationEngine(
     private var confirmationDeferred: CompletableDeferred<Boolean>? = null
 
     @Volatile
+    private var resumeDeferred: CompletableDeferred<Unit>? = null
+
+    @Volatile
+    private var pauseRequested: Boolean = false
+
+    @Volatile
     private var cancelledByUser: Boolean = false
 
     fun resolveConfirmation(approved: Boolean) {
         confirmationDeferred?.complete(approved)
     }
 
+    fun isPaused(): Boolean = _state.value.isPaused
+
+    fun pause() {
+        val cur = _state.value
+        if (!cur.isRunning || cur.isPaused || cancelledByUser) return
+        pauseRequested = true
+        val stepLabel = (cur.currentStepIndex + 1).coerceAtLeast(1)
+        val total = cur.steps.size.coerceAtLeast(1)
+        _state.value = cur.copy(
+            isPaused = true,
+            statusNote = "Paused at step $stepLabel/$total — tap Resume to continue or Stop to cancel."
+        )
+    }
+
+    fun resume() {
+        pauseRequested = false
+        val cur = _state.value
+        if (!cur.isPaused) {
+            resumeDeferred?.complete(Unit)
+            return
+        }
+        val restoredSteps = cur.steps.map { step ->
+            if (step.status == AutomationStepStatus.PAUSED) {
+                step.copy(status = AutomationStepStatus.PENDING)
+            } else {
+                step
+            }
+        }
+        _state.value = cur.copy(
+            isPaused = false,
+            steps = restoredSteps,
+            statusNote = "Resuming multi-action task…"
+        )
+        resumeDeferred?.complete(Unit)
+    }
+
     fun cancelImmediately() {
         cancelledByUser = true
+        pauseRequested = false
         confirmationDeferred?.complete(false)
+        resumeDeferred?.complete(Unit)
         val cur = _state.value
-        if (cur.isRunning || cur.pendingConfirmationStep != null) {
+        if (cur.isRunning || cur.isPaused || cur.pendingConfirmationStep != null) {
             val updatedSteps = cur.steps.map { step ->
                 if (step.status == AutomationStepStatus.RUNNING ||
+                    step.status == AutomationStepStatus.PAUSED ||
                     step.status == AutomationStepStatus.WAITING_CONFIRMATION ||
                     step.status == AutomationStepStatus.PENDING
                 ) {
@@ -75,10 +124,51 @@ class KhizrAutomationEngine(
             }
             _state.value = cur.copy(
                 isRunning = false,
+                isPaused = false,
                 steps = updatedSteps,
                 pendingConfirmationStep = null,
                 statusNote = "Automation stopped immediately by user."
             )
+        }
+    }
+
+    private suspend fun awaitIfPaused(workingSteps: MutableList<AutomationStep>, nextIndex: Int) {
+        while (pauseRequested && !cancelledByUser) {
+            if (nextIndex in workingSteps.indices && workingSteps[nextIndex].status == AutomationStepStatus.PENDING) {
+                workingSteps[nextIndex] = workingSteps[nextIndex].copy(status = AutomationStepStatus.PAUSED)
+            }
+            _state.value = _state.value.copy(
+                isPaused = true,
+                steps = workingSteps.toList(),
+                currentStepIndex = nextIndex.coerceIn(0, (workingSteps.size - 1).coerceAtLeast(0)),
+                statusNote = "Paused at step ${nextIndex + 1}/${workingSteps.size} — tap Resume to continue or Stop to cancel."
+            )
+            val deferred = CompletableDeferred<Unit>()
+            resumeDeferred = deferred
+            if (!pauseRequested || cancelledByUser) {
+                resumeDeferred = null
+                break
+            }
+            deferred.await()
+            resumeDeferred = null
+        }
+        if (cancelledByUser) {
+            for (i in workingSteps.indices) {
+                if (workingSteps[i].status in setOf(
+                        AutomationStepStatus.PENDING,
+                        AutomationStepStatus.PAUSED,
+                        AutomationStepStatus.RUNNING,
+                        AutomationStepStatus.WAITING_CONFIRMATION
+                    )
+                ) {
+                    workingSteps[i] = workingSteps[i].copy(status = AutomationStepStatus.CANCELLED)
+                }
+            }
+            return
+        }
+        if (nextIndex in workingSteps.indices && workingSteps[nextIndex].status == AutomationStepStatus.PAUSED) {
+            workingSteps[nextIndex] = workingSteps[nextIndex].copy(status = AutomationStepStatus.PENDING)
+            _state.value = _state.value.copy(isPaused = false, steps = workingSteps.toList())
         }
     }
 
@@ -102,19 +192,25 @@ class KhizrAutomationEngine(
         },
         onWeatherCompare: suspend (firstCity: String, secondCity: String) -> AutomationStepOutcome = { _, _ ->
             AutomationStepOutcome(false, "Weather comparison service is not connected in this context.")
-        }
+        },
+        continueOnStepError: Boolean = true,
+        maxTransientRetries: Int = 1
     ): AutomationRunSummary {
         cancelledByUser = false
+        pauseRequested = false
         val workingSteps = initialSteps.toMutableList()
         val outputs = mutableListOf<String>()
+        val failedStepErrors = mutableListOf<String>()
         var stoppedEarly = false
         var failedStepDesc: String? = null
         var failureReason: String? = null
         var stoppedDueToCancel = false
         var pausedForDisambig = false
+        var retriedStepsCount = 0
 
         _state.value = AutomationExecutionState(
             isRunning = true,
+            isPaused = false,
             currentGoal = goal,
             steps = workingSteps.toList(),
             currentStepIndex = 0,
@@ -123,6 +219,7 @@ class KhizrAutomationEngine(
 
         try {
             for (index in workingSteps.indices) {
+                awaitIfPaused(workingSteps, index)
                 if (cancelledByUser) {
                     stoppedEarly = true
                     stoppedDueToCancel = true
@@ -157,6 +254,7 @@ class KhizrAutomationEngine(
                     if (!prep.success) {
                         workingSteps[index] = step.copy(status = AutomationStepStatus.FAILED)
                         outputs.add(prep.message)
+                        failedStepErrors.add("${step.description}: ${prep.message}")
                         stoppedEarly = true
                         failedStepDesc = step.description
                         failureReason = prep.message
@@ -209,7 +307,7 @@ class KhizrAutomationEngine(
                     statusNote = "Step ${index + 1}/${workingSteps.size}: ${step.description}"
                 )
 
-                val outcome = executeSingleStep(
+                var outcome = executeSingleStep(
                     step = step,
                     remainingSteps = workingSteps.drop(index + 1),
                     goal = goal,
@@ -223,6 +321,42 @@ class KhizrAutomationEngine(
                     onWeatherQuery = onWeatherQuery,
                     onWeatherCompare = onWeatherCompare
                 )
+
+                var attempt = 0
+                while (!outcome.success &&
+                    !outcome.pausedForDisambiguation &&
+                    !cancelledByUser &&
+                    attempt < maxTransientRetries &&
+                    isRetryableTransientFailure(step, outcome.message)
+                ) {
+                    attempt++
+                    retriedStepsCount++
+                    _state.value = _state.value.copy(
+                        statusNote = "Retrying step ${index + 1}/${workingSteps.size}: ${step.description}…"
+                    )
+                    delay(180L)
+                    if (cancelledByUser) break
+                    outcome = executeSingleStep(
+                        step = step,
+                        remainingSteps = workingSteps.drop(index + 1),
+                        goal = goal,
+                        installedApps = installedApps,
+                        onTorchStateChanged = onTorchStateChanged,
+                        onSaveNote = onSaveNote,
+                        onResolveContact = onResolveContact,
+                        onAmbiguousContact = onAmbiguousContact,
+                        onReadLatestMessage = onReadLatestMessage,
+                        onUnderstandScreen = onUnderstandScreen,
+                        onWeatherQuery = onWeatherQuery,
+                        onWeatherCompare = onWeatherCompare
+                    )
+                }
+
+                if (cancelledByUser) {
+                    stoppedEarly = true
+                    stoppedDueToCancel = true
+                    break
+                }
 
                 if (outcome.pausedForDisambiguation) {
                     workingSteps[index] = step.copy(status = AutomationStepStatus.WAITING_CONFIRMATION)
@@ -245,14 +379,27 @@ class KhizrAutomationEngine(
                 } else {
                     workingSteps[index] = step.copy(status = AutomationStepStatus.FAILED)
                     outputs.add(outcome.message)
-                    stoppedEarly = true
-                    failedStepDesc = step.description
-                    failureReason = outcome.message
+                    failedStepErrors.add("${step.description}: ${outcome.message}")
+                    if (failedStepDesc == null) {
+                        failedStepDesc = step.description
+                        failureReason = outcome.message
+                    }
+                    val canContinue = continueOnStepError &&
+                        index < workingSteps.lastIndex &&
+                        canRecoverAndContinueAfter(step)
                     _state.value = _state.value.copy(
                         steps = workingSteps.toList(),
-                        statusNote = outcome.message
+                        statusNote = if (canContinue) {
+                            "Step ${index + 1} failed (${outcome.message}) — continuing remaining steps."
+                        } else {
+                            outcome.message
+                        }
                     )
-                    break
+                    if (!canContinue) {
+                        stoppedEarly = true
+                        break
+                    }
+                    delay(200L)
                 }
             }
         } catch (e: CancellationException) {
@@ -260,19 +407,43 @@ class KhizrAutomationEngine(
             stoppedDueToCancel = true
             throw e
         } finally {
+            pauseRequested = false
+            resumeDeferred = null
+            if (stoppedDueToCancel || cancelledByUser) {
+                for (i in workingSteps.indices) {
+                    if (workingSteps[i].status in setOf(
+                            AutomationStepStatus.PENDING,
+                            AutomationStepStatus.PAUSED,
+                            AutomationStepStatus.RUNNING,
+                            AutomationStepStatus.WAITING_CONFIRMATION
+                        )
+                    ) {
+                        workingSteps[i] = workingSteps[i].copy(status = AutomationStepStatus.CANCELLED)
+                    }
+                }
+            }
             val completedCount = workingSteps.count { it.status == AutomationStepStatus.COMPLETED }
+            val failedCount = workingSteps.count { it.status == AutomationStepStatus.FAILED }
+            val skippedCount = workingSteps.count {
+                it.status == AutomationStepStatus.PENDING || it.status == AutomationStepStatus.SKIPPED
+            }
             val statusLabel = when {
                 pausedForDisambig -> "Waiting for contact selection ($completedCount/${workingSteps.size})"
                 stoppedDueToCancel -> "Cancelled ($completedCount/${workingSteps.size} completed)"
-                failedStepDesc != null -> "Failed at step"
+                failedCount > 0 && completedCount > 0 && !stoppedEarly ->
+                    "Completed with errors ($completedCount/${workingSteps.size})"
+                failedCount > 0 -> "Failed at step"
                 else -> "Completed (${workingSteps.size}/${workingSteps.size})"
             }
             _state.value = _state.value.copy(
                 isRunning = false,
+                isPaused = false,
                 pendingConfirmationStep = null,
                 statusNote = when {
                     pausedForDisambig -> outputs.lastOrNull() ?: "Select which contact to continue."
                     stoppedDueToCancel -> "Cancelled ($completedCount of ${workingSteps.size} steps completed)."
+                    failedCount > 0 && completedCount > 0 && !stoppedEarly ->
+                        "Finished $completedCount of ${workingSteps.size} steps ($failedCount failed)."
                     failedStepDesc != null -> "Failed at: $failedStepDesc ($failureReason)"
                     else -> "Completed all ${workingSteps.size} steps."
                 }
@@ -285,13 +456,17 @@ class KhizrAutomationEngine(
                 totalSteps = workingSteps.size,
                 statusLabel = statusLabel,
                 errorReason = failureReason,
-                timestampMillis = System.currentTimeMillis()
+                timestampMillis = System.currentTimeMillis(),
+                failedSteps = failedCount,
+                skippedSteps = skippedCount
             )
             _taskHistory.value = (listOf(record) + _taskHistory.value).take(15)
         }
 
         val completed = workingSteps.count { it.status == AutomationStepStatus.COMPLETED }
-        val skipped = workingSteps.count { it.status == AutomationStepStatus.PENDING }
+        val skipped = workingSteps.count {
+            it.status == AutomationStepStatus.PENDING || it.status == AutomationStepStatus.SKIPPED
+        }
         return AutomationRunSummary(
             completedSteps = completed,
             totalSteps = workingSteps.size,
@@ -301,8 +476,40 @@ class KhizrAutomationEngine(
             failureReason = failureReason,
             cancelledByUser = stoppedDueToCancel,
             pausedForDisambiguation = pausedForDisambig,
-            skippedStepsCount = skipped
+            skippedStepsCount = skipped,
+            failedStepErrors = failedStepErrors,
+            retriedStepsCount = retriedStepsCount
         )
+    }
+
+    internal companion object {
+        private val RETRYABLE_STEP_TYPES = setOf(
+            AutomationActionType.WEATHER_QUERY,
+            AutomationActionType.WEATHER_COMPARE,
+            AutomationActionType.UNDERSTAND_SCREEN,
+            AutomationActionType.READ_LATEST_MESSAGE,
+            AutomationActionType.CHECK_DEVICE_STATUS
+        )
+
+        private val NON_RETRYABLE_ERROR_MARKERS = listOf(
+            "permission", "disabled", "not active", "not found", "missing",
+            "allow ", "enable ", "offline", "not connected", "unavailable"
+        )
+
+        private val NON_RECOVERABLE_BLOCKING_TYPES = setOf(
+            AutomationActionType.CALL_CONTACT,
+            AutomationActionType.PREPARE_CONTACT_REPLY
+        )
+
+        fun isRetryableTransientFailure(step: AutomationStep, errorMessage: String): Boolean {
+            if (step.type !in RETRYABLE_STEP_TYPES || step.requiresConfirmation) return false
+            val lower = errorMessage.lowercase(Locale.ROOT)
+            return NON_RETRYABLE_ERROR_MARKERS.none { lower.contains(it) }
+        }
+
+        fun canRecoverAndContinueAfter(step: AutomationStep): Boolean {
+            return step.type !in NON_RECOVERABLE_BLOCKING_TYPES
+        }
     }
 
     private data class PreparedStepResult(

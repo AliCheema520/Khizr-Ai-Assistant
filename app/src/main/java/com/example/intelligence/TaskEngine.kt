@@ -38,7 +38,9 @@ class TaskEngine(
         onReadLatestMessage: (suspend (filter: String) -> AutomationStepOutcome)? = null,
         onUnderstandScreen: (suspend (question: String) -> AutomationStepOutcome)? = null,
         onWeatherQuery: (suspend (rawQuery: String) -> AutomationStepOutcome)? = null,
-        onWeatherCompare: (suspend (firstCity: String, secondCity: String) -> AutomationStepOutcome)? = null
+        onWeatherCompare: (suspend (firstCity: String, secondCity: String) -> AutomationStepOutcome)? = null,
+        continueOnStepError: Boolean = true,
+        maxTransientRetries: Int = 1
     ): AutomationRunSummary {
         val guardedSteps = steps.map { step ->
             if (securityEngine.requiresConfirmation(step.type)) {
@@ -70,7 +72,9 @@ class TaskEngine(
             },
             onWeatherCompare = onWeatherCompare ?: { _, _ ->
                 AutomationStepOutcome(false, "Weather comparison handler unavailable.")
-            }
+            },
+            continueOnStepError = continueOnStepError,
+            maxTransientRetries = maxTransientRetries
         )
 
         securityEngine.recordAction(
@@ -79,10 +83,12 @@ class TaskEngine(
             outcome = when {
                 summary.pausedForDisambiguation -> SecurityActionOutcome.AWAITING_CONFIRMATION
                 summary.cancelledByUser -> SecurityActionOutcome.REJECTED_BY_USER
-                summary.stoppedEarly -> SecurityActionOutcome.FAILED
+                summary.stoppedEarly || (summary.completedSteps == 0 && summary.failedStepErrors.isNotEmpty()) ->
+                    SecurityActionOutcome.FAILED
                 else -> SecurityActionOutcome.EXECUTED
             },
-            detail = "Completed ${summary.completedSteps}/${summary.totalSteps} step(s)"
+            detail = "Completed ${summary.completedSteps}/${summary.totalSteps} step(s)" +
+                if (summary.failedStepErrors.isNotEmpty()) " (${summary.failedStepErrors.size} failed)" else ""
         )
         return summary
     }
@@ -113,6 +119,26 @@ class TaskEngine(
             )
         }
         automationEngine.resolveConfirmation(approved)
+    }
+
+    fun pauseActivePlan() {
+        automationEngine.pause()
+        securityEngine.recordAction(
+            category = "TASK_PLAN",
+            actionName = "PAUSE_PLAN",
+            outcome = SecurityActionOutcome.AWAITING_CONFIRMATION,
+            detail = "User paused active multi-action plan"
+        )
+    }
+
+    fun resumeActivePlan() {
+        automationEngine.resume()
+        securityEngine.recordAction(
+            category = "TASK_PLAN",
+            actionName = "RESUME_PLAN",
+            outcome = SecurityActionOutcome.EXECUTED,
+            detail = "User resumed paused multi-action plan"
+        )
     }
 
     fun stopImmediately() {

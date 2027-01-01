@@ -76,6 +76,10 @@ class KhizrWakeWordService : Service() {
     private var configuredLocaleTag = ""
     private var localeFallbackToEnglish = false
     private var consecutiveSoftCycles = 0
+    private var consecutiveHardErrors = 0
+    private var recoveryAttempts = 0
+    private var lastRecoveryReason = ""
+    private var readyWatchdogRunnable: Runnable? = null
     private var isScreenInteractive = true
     private var unlockReceiverRegistered = false
 
@@ -155,6 +159,13 @@ class KhizrWakeWordService : Service() {
             return START_NOT_STICKY
         }
 
+        val powerManager = getSystemService(PowerManager::class.java)
+        isScreenInteractive = powerManager?.isInteractive ?: true
+        val runtime = KhizrAssistantRuntime.getInstance(applicationContext)
+        isNetworkOnline = runtime.networkMonitor.refreshNow().isOnline
+        pausedByUser = false
+        pausedForActiveCapture = false
+
         val notification = buildOngoingNotification()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -178,17 +189,13 @@ class KhizrWakeWordService : Service() {
 
         KhizrBootUnlockReceiver.dismissStandbyNotification(this)
 
-        val powerManager = getSystemService(PowerManager::class.java)
-        isScreenInteractive = powerManager?.isInteractive ?: true
-
-        val runtime = KhizrAssistantRuntime.getInstance(applicationContext)
-        isNetworkOnline = runtime.networkMonitor.refreshNow().isOnline
         keepListening = true
-        pausedByUser = false
-        pausedForActiveCapture = false
         consecutiveSoftCycles = 0
+        consecutiveHardErrors = 0
+        lastRecoveryReason = ""
         backoffController.recordSuccess()
         _isServiceRunning.value = true
+        publishHealth()
 
         val reason = intent?.getStringExtra(EXTRA_START_REASON)
             ?: if (intent?.action == ACTION_RESUME) "user_resume" else "manual"
@@ -241,6 +248,7 @@ class KhizrWakeWordService : Service() {
             destroyWakeRecognizer()
             _currentPhase.value = AlwaysActivePhase.PAUSED
             _lastStatusNote.value = "Paused by user (microphone off)"
+            publishHealth()
             updateNotification()
         }
     }
@@ -250,9 +258,11 @@ class KhizrWakeWordService : Service() {
             if (!keepListening) return@post
             pausedByUser = false
             pausedForActiveCapture = false
+            consecutiveHardErrors = 0
+            lastRecoveryReason = ""
             backoffController.recordSuccess()
             refreshStatusAndNotification()
-            if (isNetworkOnline) {
+            if (isNetworkOnline && isScreenInteractive) {
                 scheduleRestart(180L)
             }
         }
@@ -269,15 +279,26 @@ class KhizrWakeWordService : Service() {
                 if (!pausedByUser && !pausedForActiveCapture) {
                     _currentPhase.value = AlwaysActivePhase.WAITING_NETWORK
                     _lastStatusNote.value = "Offline — Microphone paused until internet returns"
+                    publishHealth()
                     updateNotification()
                 }
             } else if (!previous || recognizer == null) {
+                consecutiveHardErrors = 0
+                lastRecoveryReason = ""
                 backoffController.recordSuccess()
                 if (!pausedByUser && !pausedForActiveCapture) {
-                    _currentPhase.value = AlwaysActivePhase.STANDBY_WAKE
-                    _lastStatusNote.value = "Online • Listening for \"Hey KHIZR\"…"
-                    updateNotification()
-                    scheduleRestart(220L)
+                    if (!isScreenInteractive) {
+                        _currentPhase.value = AlwaysActivePhase.STANDBY_WAKE
+                        _lastStatusNote.value = "Screen off • Wake standby paused until unlock"
+                        publishHealth()
+                        updateNotification()
+                    } else {
+                        _currentPhase.value = AlwaysActivePhase.STANDBY_WAKE
+                        _lastStatusNote.value = "Online • Listening for \"Hey KHIZR\"…"
+                        publishHealth()
+                        updateNotification()
+                        scheduleRestart(220L)
+                    }
                 }
             }
         }
@@ -374,15 +395,20 @@ class KhizrWakeWordService : Service() {
         sr.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 if (currentToken != cycleToken) return
+                clearReadyWatchdog()
+                consecutiveHardErrors = 0
+                lastRecoveryReason = ""
                 backoffController.recordSuccess()
                 if (!pausedByUser && !pausedForActiveCapture) {
                     _currentPhase.value = AlwaysActivePhase.STANDBY_WAKE
                     _lastStatusNote.value = "Waiting for \"Hey KHIZR\" ($currentLocaleTag)…"
+                    publishHealth()
                 }
             }
 
             override fun onBeginningOfSpeech() {
                 if (currentToken != cycleToken) return
+                clearReadyWatchdog()
                 speechOnsetTimeNs = System.nanoTime()
                 speechEndObservedInCycle = false
             }
@@ -402,6 +428,7 @@ class KhizrWakeWordService : Service() {
 
             override fun onError(error: Int) {
                 if (currentToken != cycleToken || !keepListening || pausedForActiveCapture || pausedByUser) return
+                clearReadyWatchdog()
                 clearPartialDebounce()
                 if (wakeTriggeredInCycle) return
 
@@ -429,9 +456,20 @@ class KhizrWakeWordService : Service() {
                     error == SpeechRecognizer.ERROR_SERVER
                 if (hardError) {
                     consecutiveSoftCycles = 0
+                    consecutiveHardErrors++
+                    recoveryAttempts++
+                    lastRecoveryReason = "code $error"
                     needsRecreateRecognizer = true
                     destroyWakeRecognizer()
-                    _lastStatusNote.value = "Standby recognizer recovery (code $error)…"
+                    _lastStatusNote.value = if (consecutiveHardErrors >= 2) {
+                        "Recovering standby listener (code $error, attempt $consecutiveHardErrors)…"
+                    } else {
+                        "Standby recognizer recovery (code $error)…"
+                    }
+                    publishHealth()
+                    if (consecutiveHardErrors >= 2) {
+                        updateNotification()
+                    }
                 } else {
                     consecutiveSoftCycles++
                     if (consecutiveSoftCycles >= 2) {
@@ -488,8 +526,8 @@ class KhizrWakeWordService : Service() {
                 val debounceMs = when {
                     speechEndObservedInCycle -> 380L
                     completeness == TrailingCommandCompleteness.EMPTY -> 750L
-                    completeness == TrailingCommandCompleteness.INCOMPLETE_FRAGMENT -> 2_100L
-                    else -> 1_850L
+                    completeness == TrailingCommandCompleteness.INCOMPLETE_FRAGMENT -> 2_200L
+                    else -> 1_450L
                 }
                 schedulePartialSettle(currentToken, best, match.trailingCommand, debounceMs)
             }
@@ -510,14 +548,66 @@ class KhizrWakeWordService : Service() {
         }
 
         try {
+            armReadyWatchdog(currentToken)
             sr.startListening(recIntent)
         } catch (e: Exception) {
+            clearReadyWatchdog()
             Log.w(TAG, "Wake cycle startListening failed", e)
+            consecutiveHardErrors++
+            recoveryAttempts++
+            lastRecoveryReason = e::class.java.simpleName
             needsRecreateRecognizer = true
             destroyWakeRecognizer()
+            publishHealth()
             val delayMs = backoffController.nextDelayMs(isNetworkOnline, hardError = true)
             if (delayMs != null) scheduleRestart(delayMs)
         }
+    }
+
+    private fun armReadyWatchdog(targetToken: Long) {
+        clearReadyWatchdog()
+        val runnable = Runnable {
+            if (targetToken != cycleToken ||
+                !keepListening ||
+                pausedByUser ||
+                pausedForActiveCapture ||
+                !isNetworkOnline ||
+                !isScreenInteractive
+            ) {
+                return@Runnable
+            }
+            Log.w(TAG, "Wake recognizer ready watchdog fired; recreating recognizer.")
+            consecutiveHardErrors++
+            recoveryAttempts++
+            lastRecoveryReason = "watchdog"
+            needsRecreateRecognizer = true
+            destroyWakeRecognizer()
+            _lastStatusNote.value = "Recovering unresponsive wake listener…"
+            publishHealth()
+            updateNotification()
+            val delayMs = backoffController.nextDelayMs(isNetworkOnline, hardError = true)
+            if (delayMs != null) scheduleRestart(delayMs)
+        }
+        readyWatchdogRunnable = runnable
+        mainHandler.postDelayed(runnable, READY_WATCHDOG_MS)
+    }
+
+    private fun clearReadyWatchdog() {
+        readyWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        readyWatchdogRunnable = null
+    }
+
+    private fun publishHealth() {
+        _serviceHealth.value = BackgroundServiceHealth(
+            isRunning = _isServiceRunning.value,
+            isPaused = pausedByUser,
+            isOnline = isNetworkOnline,
+            isScreenInteractive = isScreenInteractive,
+            isRecovering = consecutiveHardErrors > 0 && !pausedByUser && isNetworkOnline,
+            consecutiveHardErrors = consecutiveHardErrors,
+            recoveryAttempts = recoveryAttempts,
+            lastRecoveryReason = lastRecoveryReason
+        )
     }
 
     private fun emitWakeTrigger(rawTranscript: String, trailingCommand: String) {
@@ -536,18 +626,23 @@ class KhizrWakeWordService : Service() {
         needsRecreateRecognizer = true
         destroyWakeRecognizer()
 
+        val languageMode = runCatching {
+            KhizrAssistantRuntime.getInstance(applicationContext).preferences.value.languageMode
+        }.getOrDefault(com.example.model.LanguageMode.AUTO)
+        val normalizedCommand = KhizrSpeechRecognizer.normalizeRecognizedTranscript(trailingCommand, languageMode)
+
         _lastStatusNote.value = "Wake word detected: \"$rawTranscript\""
         updateNotification()
         _wakeEvents.tryEmit(
             WakeWordTriggerEvent(
                 rawTranscript = rawTranscript,
-                commandText = trailingCommand
+                commandText = normalizedCommand
             )
         )
         runCatching {
             KhizrAssistantRuntime.getInstance(applicationContext).onWakeWordTriggered(
                 rawTranscript = rawTranscript,
-                trailingCommand = trailingCommand
+                trailingCommand = normalizedCommand
             )
         }
     }
@@ -583,6 +678,7 @@ class KhizrWakeWordService : Service() {
     }
 
     private fun clearScheduledWork() {
+        clearReadyWatchdog()
         clearPartialDebounce()
         mainHandler.removeCallbacksAndMessages(null)
         isRestartScheduled = false
@@ -612,11 +708,14 @@ class KhizrWakeWordService : Service() {
         keepListening = false
         pausedByUser = false
         pausedForActiveCapture = false
+        consecutiveHardErrors = 0
+        lastRecoveryReason = ""
         clearScheduledWork()
         destroyWakeRecognizer()
         _isServiceRunning.value = false
         _currentPhase.value = AlwaysActivePhase.STOPPED
         _lastStatusNote.value = "Hey KHIZR wake listening stopped."
+        publishHealth()
         runCatching { KhizrAssistantRuntime.getInstance(applicationContext).onWakeServiceStopped() }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -634,6 +733,7 @@ class KhizrWakeWordService : Service() {
         destroyWakeRecognizer()
         _isServiceRunning.value = false
         _currentPhase.value = AlwaysActivePhase.STOPPED
+        publishHealth()
         super.onDestroy()
     }
 
@@ -749,6 +849,19 @@ class KhizrWakeWordService : Service() {
             getString(R.string.wake_notification_pause)
         }
 
+        val talkNowIntent = PendingIntent.getActivity(
+            this,
+            104,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+                putExtra(
+                    com.example.widget.KhizrQuickWidgetProvider.EXTRA_WIDGET_ACTION,
+                    com.example.widget.KhizrQuickWidgetProvider.ACTION_VOICE
+                )
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_khizr_notification)
             .setContentTitle(title)
@@ -758,6 +871,7 @@ class KhizrWakeWordService : Service() {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setContentIntent(openAppIntent)
+            .addAction(0, getString(R.string.wake_notification_talk), talkNowIntent)
             .addAction(0, pauseOrResumeLabel, togglePauseActionIntent)
             .addAction(0, getString(R.string.wake_notification_stop), stopIntent)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -767,6 +881,7 @@ class KhizrWakeWordService : Service() {
     companion object {
         const val CHANNEL_ID = "khizr_wake_word_channel_v2"
         const val NOTIFICATION_ID = 4102
+        const val READY_WATCHDOG_MS = 12_000L
         const val ACTION_STOP = "com.example.voice.ACTION_STOP_WAKE_WORD"
         const val ACTION_PAUSE = "com.example.voice.ACTION_PAUSE_WAKE_WORD"
         const val ACTION_RESUME = "com.example.voice.ACTION_RESUME_WAKE_WORD"
@@ -787,6 +902,9 @@ class KhizrWakeWordService : Service() {
 
         private val _lastHeardSnippet = MutableStateFlow("")
         val lastHeardSnippet: StateFlow<String> = _lastHeardSnippet.asStateFlow()
+
+        private val _serviceHealth = MutableStateFlow(BackgroundServiceHealth())
+        val serviceHealth: StateFlow<BackgroundServiceHealth> = _serviceHealth.asStateFlow()
 
         private val _wakeEvents = MutableSharedFlow<WakeWordTriggerEvent>(extraBufferCapacity = 4)
         val wakeEvents: SharedFlow<WakeWordTriggerEvent> = _wakeEvents.asSharedFlow()

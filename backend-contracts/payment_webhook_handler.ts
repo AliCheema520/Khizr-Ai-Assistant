@@ -25,13 +25,18 @@ const db = getFirestore(
 
 export type PlanCode = "MONTHLY" | "YEARLY" | "LIFETIME";
 
+/**
+ * Payment provider selection & integration remain PENDING.
+ * Credit allowances remain null (PENDING_APPROVAL) — do NOT invent unapproved numbers.
+ * Lifetime credit renewal policy remains PENDING_APPROVAL.
+ */
 const PLAN_CATALOG: Record<
   PlanCode,
-  { priceUsdCents: number; durationDays: number | null; usageLimit: number; maxDevices: number }
+  { priceUsdCents: number; durationDays: number | null; usageLimit: number | null; maxDevices: number }
 > = {
-  MONTHLY: { priceUsdCents: 1000, durationDays: 30, usageLimit: 2500, maxDevices: 2 },
-  YEARLY: { priceUsdCents: 7000, durationDays: 365, usageLimit: 2500, maxDevices: 3 },
-  LIFETIME: { priceUsdCents: 35000, durationDays: null, usageLimit: 10000, maxDevices: 5 },
+  MONTHLY: { priceUsdCents: 2000, durationDays: 30, usageLimit: null, maxDevices: 2 },
+  YEARLY: { priceUsdCents: 9000, durationDays: 365, usageLimit: null, maxDevices: 3 },
+  LIFETIME: { priceUsdCents: 35000, durationDays: null, usageLimit: null, maxDevices: 5 },
 };
 
 const ALL_PREMIUM_THEMES = [
@@ -151,11 +156,11 @@ export async function applyVerifiedPaymentEvent(params: {
       tx.set(
         subRef,
         {
-          planCode: "FREE",
+          planCode: "NONE",
           status: eventType === "REFUNDED" ? "REVOKED" : "CANCELLED",
           isLifetime: false,
           expiresAtMillis: Date.now(),
-          usageLimit: 100,
+          usageLimit: null,
           maxDevices: 1,
           updatedAt: FieldValue.serverTimestamp(),
         },
@@ -164,11 +169,11 @@ export async function applyVerifiedPaymentEvent(params: {
       tx.set(
         entRef,
         {
-          tier: "FREE",
-          planCode: "FREE",
+          tier: "NONE",
+          planCode: "NONE",
           premiumThemesUnlocked: false,
           unlockedThemeIds: [],
-          usageLimit: 100,
+          usageLimit: null,
           maxDevices: 1,
           updatedAt: FieldValue.serverTimestamp(),
         },
@@ -207,9 +212,9 @@ export async function expireElapsedSubscriptions(nowMillis = Date.now()) {
     batch.set(
       doc.ref,
       {
-        planCode: "FREE",
+        planCode: "NONE",
         status: "EXPIRED",
-        usageLimit: 100,
+        usageLimit: null,
         maxDevices: 1,
         updatedAt: FieldValue.serverTimestamp(),
       },
@@ -218,11 +223,11 @@ export async function expireElapsedSubscriptions(nowMillis = Date.now()) {
     batch.set(
       db.collection("entitlements").doc(uid),
       {
-        tier: "FREE",
-        planCode: "FREE",
+        tier: "NONE",
+        planCode: "NONE",
         premiumThemesUnlocked: false,
         unlockedThemeIds: [],
-        usageLimit: 100,
+        usageLimit: null,
         maxDevices: 1,
         updatedAt: FieldValue.serverTimestamp(),
       },

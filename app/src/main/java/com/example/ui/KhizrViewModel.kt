@@ -12,8 +12,17 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.auth.KhizrAuthManager
+import com.example.builder.BuilderProjectFile
+import com.example.builder.KhizrBuilderValidator
+import com.example.builder.KhizrWebsiteProjectManager
 import com.example.core.KhizrAssistantRuntime
 import com.example.core.KhizrConnectivitySnapshot
+import com.example.creative.CreativeAspectPreset
+import com.example.creative.CreativePipelineStageStatus
+import com.example.creative.CreativeStudioState
+import com.example.creative.CreativeStylePreset
+import com.example.creative.CreativeTextFormat
+import com.example.creative.KhizrCreativeStudioEngine
 import com.example.data.ai.AttachmentLoadResult
 import com.example.data.ai.KhizrImageState
 import com.example.data.ai.KhizrMediaDocumentHelper
@@ -111,6 +120,7 @@ class KhizrViewModel(
     private val selectedSourceBitmap = runtime.selectedSourceBitmap
     private val pendingAttachment = runtime.pendingAttachment
     private val builderState = runtime.builderState
+    private val creativeState = runtime.creativeState
     private val sharedIncomingText = runtime.sharedIncomingText
     private val installedApps = runtime.installedApps
     private val deviceTelemetry = runtime.deviceTelemetry
@@ -267,6 +277,7 @@ class KhizrViewModel(
         val sharedText: String?,
         val pendingAttachment: KhizrPendingAttachment?,
         val builder: BuilderStudioState,
+        val creative: CreativeStudioState,
         val profile: ProfileSlice
     )
 
@@ -445,14 +456,24 @@ class KhizrViewModel(
         )
     }
 
+    private val studioSlice = combine(builderState, creativeState, ::Pair)
+
     private val workspaceSlice = combine(
         allNotes,
         sharedIncomingText,
         pendingAttachment,
-        builderState,
-        profileSlice,
-        ::WorkspaceSlice
-    )
+        studioSlice,
+        profileSlice
+    ) { notes, shared, attachment, studios, profile ->
+        WorkspaceSlice(
+            notes = notes,
+            sharedText = shared,
+            pendingAttachment = attachment,
+            builder = studios.first,
+            creative = studios.second,
+            profile = profile
+        )
+    }
 
     private val inferenceSlice = combine(
         generationSlice,
@@ -572,6 +593,7 @@ class KhizrViewModel(
             selectedSourceBitmap = inf.wakeAndMedia.sourceBitmap,
             pendingAttachment = inf.workspace.pendingAttachment,
             builderState = inf.workspace.builder,
+            creativeState = inf.workspace.creative,
             installedApps = inf.device.apps,
             deviceTelemetry = inf.device.telemetry,
             activeControlTask = inf.device.activeControlTask,
@@ -759,6 +781,18 @@ class KhizrViewModel(
         )
     }
 
+    fun interruptAndStartVoiceListening() {
+        if (!hasMicPermission.value) {
+            errorMessage.value = "Microphone permission is required for voice commands."
+            return
+        }
+        errorMessage.value = null
+        runtime.interruptAndListen(
+            fromHandsFreeWake = false,
+            onBeforeErrorOrFinish = { restoreFromListeningIfNeeded() }
+        )
+    }
+
     private fun restoreFromListeningIfNeeded() {
         if (currentDestination.value == KhizrDestination.LISTENING) {
             val target = returnDestinationAfterListening.value ?: KhizrDestination.VOICE_ASSISTANT
@@ -892,6 +926,355 @@ class KhizrViewModel(
 
     fun clearImageState() {
         imageState.value = KhizrImageState.Idle
+    }
+
+    fun selectCreativeStyle(style: CreativeStylePreset) {
+        creativeState.value = creativeState.value.copy(selectedStyle = style)
+    }
+
+    fun selectCreativeAspect(aspect: CreativeAspectPreset) {
+        creativeState.value = creativeState.value.copy(selectedAspect = aspect)
+    }
+
+    fun selectCreativeDuration(durationSec: Int) {
+        creativeState.value = creativeState.value.copy(selectedDurationSec = durationSec.coerceIn(10, 120))
+    }
+
+    fun selectCreativeTextFormat(format: CreativeTextFormat) {
+        creativeState.value = creativeState.value.copy(activeTextFormat = format, textError = null)
+    }
+
+    fun generateStyledAiImage(
+        rawPrompt: String,
+        style: CreativeStylePreset = creativeState.value.selectedStyle,
+        aspect: CreativeAspectPreset = creativeState.value.selectedAspect,
+        saveToChat: Boolean = false
+    ) {
+        val enriched = KhizrCreativeStudioEngine.buildStyledImagePrompt(rawPrompt, style, aspect)
+        if (enriched.isEmpty()) {
+            imageState.value = KhizrImageState.Error("Please enter an image prompt first.")
+            return
+        }
+        creativeState.value = creativeState.value.copy(
+            selectedStyle = style,
+            selectedAspect = aspect,
+            lastImagePrompt = enriched
+        )
+        generateAiImage(enriched, saveToChat)
+    }
+
+    fun generateCreativeText(
+        topic: String,
+        format: CreativeTextFormat = creativeState.value.activeTextFormat
+    ) {
+        val clean = topic.trim()
+        if (clean.isEmpty()) {
+            creativeState.value = creativeState.value.copy(textError = "Please enter a brief or topic first.")
+            return
+        }
+        val langLabel = activeLanguageLabel()
+        val prompt = KhizrCreativeStudioEngine.buildTextGenerationPrompt(clean, format, langLabel)
+        runtime.activeCreativeJob?.cancel()
+        runtime.activeCreativeJob = viewModelScope.launch {
+            creativeState.value = creativeState.value.copy(
+                isGeneratingText = true,
+                activeTextFormat = format,
+                generatedText = "",
+                textError = null
+            )
+            try {
+                val result = aiRepo.generateCreativeText(prompt) { partial ->
+                    creativeState.value = creativeState.value.copy(generatedText = partial)
+                }
+                if (result.isBlank()) {
+                    creativeState.value = creativeState.value.copy(
+                        isGeneratingText = false,
+                        textError = "Gemini returned empty copy. Try a clearer brief."
+                    )
+                } else {
+                    creativeState.value = creativeState.value.copy(
+                        isGeneratingText = false,
+                        generatedText = result,
+                        textError = null
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                creativeState.value = creativeState.value.copy(
+                    isGeneratingText = false,
+                    textError = "Copy generation timed out. Check connection and try again."
+                )
+            } catch (e: CancellationException) {
+                creativeState.value = creativeState.value.copy(isGeneratingText = false)
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Creative text generation failed", e)
+                creativeState.value = creativeState.value.copy(
+                    isGeneratingText = false,
+                    textError = e.localizedMessage ?: "Failed to generate creative copy."
+                )
+            }
+        }
+    }
+
+    fun generateVideoWorkflow(
+        concept: String,
+        durationSeconds: Int = creativeState.value.selectedDurationSec,
+        aspect: CreativeAspectPreset = creativeState.value.selectedAspect
+    ) {
+        val clean = concept.trim()
+        if (clean.isEmpty()) {
+            creativeState.value = creativeState.value.copy(videoWorkflowError = "Describe your video concept first.")
+            return
+        }
+        val langLabel = activeLanguageLabel()
+        val prompt = KhizrCreativeStudioEngine.buildVideoWorkflowPrompt(clean, durationSeconds, aspect, langLabel)
+        runtime.activeCreativeJob?.cancel()
+        runtime.activeCreativeJob = viewModelScope.launch {
+            creativeState.value = creativeState.value.copy(
+                isGeneratingVideoWorkflow = true,
+                selectedDurationSec = durationSeconds.coerceIn(10, 120),
+                selectedAspect = aspect,
+                videoWorkflowPlan = "",
+                extractedScenePrompts = emptyList(),
+                videoWorkflowError = null
+            )
+            try {
+                val result = aiRepo.generateCreativeText(prompt) { partial ->
+                    creativeState.value = creativeState.value.copy(videoWorkflowPlan = partial)
+                }
+                val parsedScenes = KhizrCreativeStudioEngine.parseScenePromptsFromStoryboard(result)
+                creativeState.value = creativeState.value.copy(
+                    isGeneratingVideoWorkflow = false,
+                    videoWorkflowPlan = result,
+                    extractedScenePrompts = parsedScenes,
+                    videoWorkflowError = if (result.isBlank()) "No storyboard returned. Try again." else null
+                )
+            } catch (e: TimeoutCancellationException) {
+                creativeState.value = creativeState.value.copy(
+                    isGeneratingVideoWorkflow = false,
+                    videoWorkflowError = "Video workflow timed out. Check connection and try again."
+                )
+            } catch (e: CancellationException) {
+                creativeState.value = creativeState.value.copy(isGeneratingVideoWorkflow = false)
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI video workflow failed", e)
+                creativeState.value = creativeState.value.copy(
+                    isGeneratingVideoWorkflow = false,
+                    videoWorkflowError = e.localizedMessage ?: "Video workflow generation failed."
+                )
+            }
+        }
+    }
+
+    fun speakCreativeContent(rawText: String) {
+        val readout = KhizrCreativeStudioEngine.buildVoiceoverReadout(rawText)
+        if (readout.isNotEmpty()) {
+            speakMessage(readout)
+        }
+    }
+
+    fun runCreativePipeline(
+        concept: String,
+        includeText: Boolean,
+        includeVideoPlan: Boolean,
+        includeImage: Boolean,
+        includeVoiceover: Boolean
+    ) {
+        val clean = concept.trim()
+        if (clean.isEmpty()) {
+            creativeState.value = creativeState.value.copy(pipelineError = "Enter a creative concept before running the workflow.")
+            return
+        }
+        val stages = KhizrCreativeStudioEngine.buildAutomatedPipelineStages(
+            includeText = includeText,
+            includeVideoPlan = includeVideoPlan,
+            includeImage = includeImage,
+            includeVoiceover = includeVoiceover
+        )
+        if (stages.isEmpty()) {
+            creativeState.value = creativeState.value.copy(pipelineError = "Enable at least one workflow step.")
+            return
+        }
+
+        val snapshot = creativeState.value
+        val langLabel = activeLanguageLabel()
+        runtime.activeCreativeJob?.cancel()
+        runtime.activeCreativeJob = viewModelScope.launch {
+            var working = stages
+            var completedCount = 0
+            var failedCount = 0
+            var narrationSource = ""
+            var firstScenePrompt = ""
+
+            fun updateStage(id: String, status: CreativePipelineStageStatus, detail: String? = null) {
+                working = working.map { stage ->
+                    if (stage.id == id) stage.copy(status = status, detail = detail ?: stage.detail) else stage
+                }
+                creativeState.value = creativeState.value.copy(pipelineStages = working)
+            }
+
+            creativeState.value = snapshot.copy(
+                pipelineStages = working,
+                isRunningPipeline = true,
+                pipelineSummary = null,
+                pipelineError = null
+            )
+
+            try {
+                if (includeText) {
+                    updateStage("copy", CreativePipelineStageStatus.RUNNING)
+                    try {
+                        val copyPrompt = KhizrCreativeStudioEngine.buildTextGenerationPrompt(
+                            topic = clean,
+                            format = snapshot.activeTextFormat,
+                            languageLabel = langLabel
+                        )
+                        val copy = aiRepo.generateCreativeText(copyPrompt) { partial ->
+                            creativeState.value = creativeState.value.copy(generatedText = partial)
+                        }
+                        if (copy.isNotBlank()) {
+                            narrationSource = copy
+                            completedCount++
+                            updateStage("copy", CreativePipelineStageStatus.DONE, "Copy ready (${copy.length} chars)")
+                        } else {
+                            failedCount++
+                            updateStage("copy", CreativePipelineStageStatus.ERROR, "Empty response")
+                        }
+                    } catch (e: TimeoutCancellationException) {
+                        failedCount++
+                        updateStage("copy", CreativePipelineStageStatus.ERROR, "Timed out — continuing")
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failedCount++
+                        updateStage("copy", CreativePipelineStageStatus.ERROR, e.localizedMessage ?: "Copy step failed")
+                    }
+                }
+
+                if (includeVideoPlan) {
+                    updateStage("video_plan", CreativePipelineStageStatus.RUNNING)
+                    try {
+                        val videoPrompt = KhizrCreativeStudioEngine.buildVideoWorkflowPrompt(
+                            concept = clean,
+                            durationSeconds = snapshot.selectedDurationSec,
+                            aspect = snapshot.selectedAspect,
+                            languageLabel = langLabel
+                        )
+                        val plan = aiRepo.generateCreativeText(videoPrompt) { partial ->
+                            creativeState.value = creativeState.value.copy(videoWorkflowPlan = partial)
+                        }
+                        val scenes = KhizrCreativeStudioEngine.parseScenePromptsFromStoryboard(plan)
+                        firstScenePrompt = scenes.firstOrNull().orEmpty()
+                        creativeState.value = creativeState.value.copy(
+                            videoWorkflowPlan = plan,
+                            extractedScenePrompts = scenes
+                        )
+                        if (plan.isNotBlank()) {
+                            if (narrationSource.isBlank()) narrationSource = plan
+                            completedCount++
+                            updateStage("video_plan", CreativePipelineStageStatus.DONE, "${scenes.size} shot prompt(s) extracted")
+                        } else {
+                            failedCount++
+                            updateStage("video_plan", CreativePipelineStageStatus.ERROR, "Empty storyboard")
+                        }
+                    } catch (e: TimeoutCancellationException) {
+                        failedCount++
+                        updateStage("video_plan", CreativePipelineStageStatus.ERROR, "Timed out — continuing")
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failedCount++
+                        updateStage("video_plan", CreativePipelineStageStatus.ERROR, e.localizedMessage ?: "Storyboard failed")
+                    }
+                }
+
+                if (includeImage) {
+                    updateStage("keyframe", CreativePipelineStageStatus.RUNNING)
+                    try {
+                        val basePrompt = firstScenePrompt.ifBlank { clean }
+                        val styledPrompt = KhizrCreativeStudioEngine.buildStyledImagePrompt(
+                            rawPrompt = basePrompt,
+                            style = snapshot.selectedStyle,
+                            aspect = snapshot.selectedAspect
+                        )
+                        creativeState.value = creativeState.value.copy(lastImagePrompt = styledPrompt)
+                        imageState.value = KhizrImageState.Loading
+                        val bitmap = imageRepo.generateImage(styledPrompt)
+                        val path = imageRepo.saveBitmapToInternalStorage(getApplication(), bitmap)
+                        imageState.value = KhizrImageState.Success(bitmap, path, styledPrompt)
+                        completedCount++
+                        updateStage("keyframe", CreativePipelineStageStatus.DONE, "Keyframe saved locally")
+                    } catch (e: TimeoutCancellationException) {
+                        failedCount++
+                        val err = "Image generation timed out (60s)"
+                        imageState.value = KhizrImageState.Error(err)
+                        updateStage("keyframe", CreativePipelineStageStatus.ERROR, err)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failedCount++
+                        val err = e.localizedMessage ?: "Image generation failed"
+                        imageState.value = KhizrImageState.Error(err)
+                        updateStage("keyframe", CreativePipelineStageStatus.ERROR, err)
+                    }
+                }
+
+                if (includeVoiceover) {
+                    val readout = KhizrCreativeStudioEngine.buildVoiceoverReadout(
+                        narrationSource.ifBlank { clean }
+                    )
+                    if (readout.isNotBlank()) {
+                        updateStage("voiceover", CreativePipelineStageStatus.RUNNING)
+                        speakMessage(readout)
+                        completedCount++
+                        updateStage("voiceover", CreativePipelineStageStatus.DONE, "Playing via active KHIZR voice")
+                    } else {
+                        updateStage("voiceover", CreativePipelineStageStatus.SKIPPED, "No text to read aloud")
+                    }
+                }
+
+                creativeState.value = creativeState.value.copy(
+                    isRunningPipeline = false,
+                    pipelineSummary = "$completedCount done • $failedCount issue(s)"
+                )
+            } catch (e: CancellationException) {
+                creativeState.value = creativeState.value.copy(
+                    isRunningPipeline = false,
+                    pipelineStages = working.map { stage ->
+                        if (stage.status == CreativePipelineStageStatus.RUNNING || stage.status == CreativePipelineStageStatus.PENDING) {
+                            stage.copy(status = CreativePipelineStageStatus.SKIPPED, detail = "Cancelled")
+                        } else stage
+                    },
+                    pipelineSummary = "Workflow cancelled"
+                )
+                throw e
+            }
+        }
+    }
+
+    fun cancelCreativePipeline() {
+        runtime.activeCreativeJob?.cancel()
+        runtime.activeCreativeJob = null
+        creativeState.value = creativeState.value.copy(
+            isRunningPipeline = false,
+            isGeneratingText = false,
+            isGeneratingVideoWorkflow = false
+        )
+    }
+
+    fun clearCreativeStudio() {
+        cancelCreativePipeline()
+        creativeState.value = CreativeStudioState()
+    }
+
+    private fun activeLanguageLabel(): String {
+        return when (uiState.value.preferences.languageMode) {
+            LanguageMode.ENGLISH -> "English"
+            LanguageMode.ROMAN_URDU -> "Roman Urdu (Latin script)"
+            LanguageMode.URDU -> "Urdu script (اردو)"
+            LanguageMode.AUTO -> "Match the brief's language (English, Roman Urdu, or Urdu)"
+        }
     }
 
     fun attachVisionPhoto(uri: Uri) {
@@ -1178,10 +1561,17 @@ class KhizrViewModel(
             targetType = targetType,
             prompt = cleanPrompt,
             isGenerating = true,
+            isEditingCode = false,
             generatedTitle = cleanTitle,
             generatedCode = "",
+            runtimeConsoleErrors = emptyList(),
+            validationErrors = emptyList(),
+            validationWarnings = emptyList(),
+            validationStatusLabel = "Generating…",
+            editModeLabel = "Generated",
             error = null
         )
+        val startedMs = System.currentTimeMillis()
         val currentLang = preferences.value.languageMode
         runtime.activeBuilderJob = viewModelScope.launch {
             try {
@@ -1193,15 +1583,48 @@ class KhizrViewModel(
                         builderState.value = builderState.value.copy(generatedCode = partial)
                     }
                 )
+                val durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(0L)
                 if (finalCode.isBlank()) {
                     builderState.value = builderState.value.copy(
                         isGenerating = false,
+                        lastBuildDurationMs = durationMs,
+                        validationStatusLabel = "Empty output",
                         error = "Builder returned empty output. Please refine your prompt and try again."
                     )
                 } else {
+                    val existingExtras = if (targetType == BuilderTargetType.WEBSITE) {
+                        builderState.value.projectFiles.filter { it.role == "BACKEND" || it.role == "DOCS" }
+                    } else {
+                        emptyList()
+                    }
+                    val siteFiles = if (targetType == BuilderTargetType.WEBSITE) {
+                        val base = KhizrWebsiteProjectManager.splitSingleHtmlToProjectFiles(finalCode, existingExtras)
+                        if (builderState.value.includeBackendScaffold && base.none { it.role == "BACKEND" }) {
+                            base + KhizrWebsiteProjectManager.buildBackendScaffold(cleanTitle)
+                        } else {
+                            base
+                        }
+                    } else {
+                        emptyList()
+                    }
+                    val assembledPreview = if (siteFiles.isNotEmpty()) {
+                        KhizrWebsiteProjectManager.assemblePreviewHtml(siteFiles)
+                    } else {
+                        ""
+                    }
+                    val report = KhizrBuilderValidator.validate(targetType, assembledPreview.ifBlank { finalCode })
                     builderState.value = builderState.value.copy(
                         isGenerating = false,
-                        generatedCode = finalCode,
+                        generatedCode = siteFiles.firstOrNull()?.content ?: finalCode,
+                        projectFiles = siteFiles,
+                        selectedFilePath = siteFiles.firstOrNull()?.path ?: "index.html",
+                        previewHtmlOverride = assembledPreview,
+                        lastBuildDurationMs = durationMs,
+                        validationErrors = report.errors.map { it.formatLine() },
+                        validationWarnings = report.warnings.map { it.formatLine() },
+                        validationStatusLabel = report.summaryLabel,
+                        runtimeConsoleErrors = emptyList(),
+                        editModeLabel = "Generated",
                         error = null
                     )
                 }
@@ -1221,6 +1644,316 @@ class KhizrViewModel(
                 )
             }
         }
+    }
+
+    fun toggleBuilderCodeEditMode(editing: Boolean) {
+        builderState.value = builderState.value.copy(isEditingCode = editing)
+    }
+
+    fun updateBuilderCodeManually(newCode: String) {
+        val current = builderState.value
+        val updatedFiles = if (current.targetType == BuilderTargetType.WEBSITE && current.projectFiles.isNotEmpty()) {
+            current.projectFiles.map { file ->
+                if (file.path == current.selectedFilePath) file.copy(content = newCode) else file
+            }
+        } else {
+            current.projectFiles
+        }
+        val assembledPreview = if (current.targetType == BuilderTargetType.WEBSITE && updatedFiles.isNotEmpty()) {
+            KhizrWebsiteProjectManager.assemblePreviewHtml(updatedFiles)
+        } else {
+            current.previewHtmlOverride
+        }
+        val codeToValidate = assembledPreview.ifBlank { newCode }
+        val report = KhizrBuilderValidator.validate(current.targetType, codeToValidate)
+        builderState.value = current.copy(
+            generatedCode = newCode,
+            projectFiles = updatedFiles,
+            previewHtmlOverride = assembledPreview,
+            validationErrors = report.errors.map { it.formatLine() },
+            validationWarnings = report.warnings.map { it.formatLine() },
+            validationStatusLabel = report.summaryLabel,
+            editModeLabel = "Edited manually",
+            error = null
+        )
+    }
+
+    fun selectBuilderProjectFile(path: String) {
+        val current = builderState.value
+        val target = current.projectFiles.firstOrNull { it.path == path } ?: return
+        builderState.value = current.copy(
+            selectedFilePath = target.path,
+            generatedCode = target.content,
+            error = null
+        )
+    }
+
+    fun addBuilderProjectFile(rawPath: String) {
+        val current = builderState.value
+        if (current.targetType != BuilderTargetType.WEBSITE) return
+        val safePath = KhizrWebsiteProjectManager.sanitizeFilePath(rawPath)
+        if (safePath.isEmpty()) {
+            builderState.value = current.copy(error = "Enter a valid file name (e.g., about.html, extra.css, utils.js).")
+            return
+        }
+        if (current.projectFiles.any { it.path.equals(safePath, ignoreCase = true) }) {
+            builderState.value = current.copy(error = "File \"$safePath\" already exists in this project.")
+            return
+        }
+        val role = KhizrWebsiteProjectManager.inferRole(safePath)
+        val starter = when (role) {
+            "STYLE" -> "/* Additional styles for $safePath */\n"
+            "SCRIPT" -> "// JavaScript module: $safePath\n"
+            "BACKEND" -> "// Backend route scaffold: $safePath\n"
+            "DOCS" -> "# $safePath\n"
+            else -> "<!DOCTYPE html>\n<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"></head><body><h1>$safePath</h1></body></html>"
+        }
+        val baseFiles = current.projectFiles.ifEmpty {
+            if (current.generatedCode.isNotBlank()) {
+                KhizrWebsiteProjectManager.splitSingleHtmlToProjectFiles(current.generatedCode)
+            } else {
+                emptyList()
+            }
+        }
+        val updatedFiles = baseFiles + BuilderProjectFile(safePath, starter, role)
+        val assembled = KhizrWebsiteProjectManager.assemblePreviewHtml(updatedFiles)
+        builderState.value = current.copy(
+            projectFiles = updatedFiles,
+            selectedFilePath = safePath,
+            generatedCode = starter,
+            previewHtmlOverride = assembled,
+            isEditingCode = true,
+            error = null
+        )
+    }
+
+    fun deleteBuilderProjectFile(path: String) {
+        val current = builderState.value
+        if (path.equals("index.html", ignoreCase = true) || current.projectFiles.size <= 1) {
+            builderState.value = current.copy(error = "Cannot delete the main entry file (index.html).")
+            return
+        }
+        val updatedFiles = current.projectFiles.filterNot { it.path == path }
+        val nextSelected = updatedFiles.firstOrNull { it.path.equals("index.html", ignoreCase = true) }
+            ?: updatedFiles.firstOrNull()
+            ?: return
+        val assembled = KhizrWebsiteProjectManager.assemblePreviewHtml(updatedFiles)
+        val report = KhizrBuilderValidator.validate(current.targetType, assembled.ifBlank { nextSelected.content })
+        builderState.value = current.copy(
+            projectFiles = updatedFiles,
+            selectedFilePath = nextSelected.path,
+            generatedCode = nextSelected.content,
+            previewHtmlOverride = assembled,
+            includeBackendScaffold = updatedFiles.any { it.role == "BACKEND" },
+            validationErrors = report.errors.map { it.formatLine() },
+            validationWarnings = report.warnings.map { it.formatLine() },
+            validationStatusLabel = report.summaryLabel,
+            error = null
+        )
+    }
+
+    fun addWebsiteBackendScaffold() {
+        val current = builderState.value
+        if (current.targetType != BuilderTargetType.WEBSITE) return
+        val baseFiles = current.projectFiles.ifEmpty {
+            if (current.generatedCode.isNotBlank()) {
+                KhizrWebsiteProjectManager.splitSingleHtmlToProjectFiles(current.generatedCode)
+            } else {
+                emptyList()
+            }
+        }
+        val scaffold = KhizrWebsiteProjectManager.buildBackendScaffold(current.generatedTitle)
+        val merged = baseFiles.toMutableList()
+        scaffold.forEach { file ->
+            if (merged.none { it.path.equals(file.path, ignoreCase = true) }) {
+                merged.add(file)
+            }
+        }
+        val serverFile = merged.firstOrNull { it.path == "server.js" } ?: merged.last()
+        builderState.value = current.copy(
+            projectFiles = merged,
+            includeBackendScaffold = true,
+            selectedFilePath = serverFile.path,
+            generatedCode = serverFile.content,
+            error = null
+        )
+    }
+
+    fun updateBuilderRevisionInstruction(instruction: String) {
+        builderState.value = builderState.value.copy(revisionInstruction = instruction, error = null)
+    }
+
+    fun revalidateBuilderProject() {
+        val current = builderState.value
+        val codeToCheck = current.previewHtmlOverride.ifBlank { current.generatedCode }
+        if (codeToCheck.isBlank()) return
+        val report = KhizrBuilderValidator.validate(current.targetType, codeToCheck)
+        builderState.value = current.copy(
+            validationErrors = report.errors.map { it.formatLine() },
+            validationWarnings = report.warnings.map { it.formatLine() },
+            validationStatusLabel = report.summaryLabel
+        )
+    }
+
+    fun recordBuilderRuntimeError(message: String) {
+        val clean = message.trim()
+        if (clean.isEmpty()) return
+        val existing = builderState.value.runtimeConsoleErrors
+        if (existing.contains(clean)) return
+        builderState.value = builderState.value.copy(
+            runtimeConsoleErrors = (existing + clean).takeLast(8)
+        )
+    }
+
+    fun applyBuilderRevision(instruction: String = builderState.value.revisionInstruction) {
+        runBuilderRevisionInternal(instruction = instruction, isDebugFix = false)
+    }
+
+    fun debugAndFixBuilderProject() {
+        val current = builderState.value
+        val codeToCheck = current.previewHtmlOverride.ifBlank { current.generatedCode }
+        if (codeToCheck.isBlank()) return
+        val report = KhizrBuilderValidator.validate(current.targetType, codeToCheck)
+        val diagnosticsPrompt = KhizrBuilderValidator.formatDiagnosticsForFixPrompt(
+            report = report,
+            runtimeConsoleErrors = current.runtimeConsoleErrors
+        )
+        runBuilderRevisionInternal(instruction = diagnosticsPrompt, isDebugFix = true)
+    }
+
+    private fun runBuilderRevisionInternal(instruction: String, isDebugFix: Boolean) {
+        val current = builderState.value
+        val previousCode = if (current.targetType == BuilderTargetType.WEBSITE && current.previewHtmlOverride.isNotBlank()) {
+            current.previewHtmlOverride
+        } else {
+            current.generatedCode
+        }
+        val cleanInstruction = instruction.trim()
+        if (previousCode.isBlank()) {
+            builderState.value = current.copy(error = "Generate project code first before editing or debugging.")
+            return
+        }
+        if (cleanInstruction.isEmpty()) {
+            builderState.value = current.copy(error = "Describe the change you want to apply to the code.")
+            return
+        }
+        runtime.activeBuilderJob?.cancel()
+        val updatedHistory = (current.revisionHistory + previousCode).takeLast(6)
+        builderState.value = current.copy(
+            isGenerating = true,
+            isEditingCode = false,
+            revisionHistory = updatedHistory,
+            validationStatusLabel = if (isDebugFix) "Debugging…" else "Applying edit…",
+            error = null
+        )
+        val startedMs = System.currentTimeMillis()
+        val targetType = current.targetType
+        val currentLang = preferences.value.languageMode
+        runtime.activeBuilderJob = viewModelScope.launch {
+            try {
+                val revisedCode = aiRepo.reviseBuilderProject(
+                    targetType = targetType,
+                    currentCode = previousCode,
+                    instruction = cleanInstruction,
+                    isDebugFix = isDebugFix,
+                    languageMode = currentLang,
+                    onPartialUpdate = { partial ->
+                        builderState.value = builderState.value.copy(generatedCode = partial)
+                    }
+                )
+                val durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(0L)
+                if (revisedCode.isBlank()) {
+                    builderState.value = builderState.value.copy(
+                        isGenerating = false,
+                        generatedCode = previousCode,
+                        lastBuildDurationMs = durationMs,
+                        error = "AI returned empty code. Previous version was kept."
+                    )
+                } else {
+                    val existingExtras = if (targetType == BuilderTargetType.WEBSITE) {
+                        builderState.value.projectFiles.filter { it.role == "BACKEND" || it.role == "DOCS" }
+                    } else {
+                        emptyList()
+                    }
+                    val updatedSiteFiles = if (targetType == BuilderTargetType.WEBSITE) {
+                        KhizrWebsiteProjectManager.splitSingleHtmlToProjectFiles(revisedCode, existingExtras)
+                    } else {
+                        emptyList()
+                    }
+                    val assembledPreview = if (updatedSiteFiles.isNotEmpty()) {
+                        KhizrWebsiteProjectManager.assemblePreviewHtml(updatedSiteFiles)
+                    } else {
+                        ""
+                    }
+                    val report = KhizrBuilderValidator.validate(targetType, assembledPreview.ifBlank { revisedCode })
+                    builderState.value = builderState.value.copy(
+                        isGenerating = false,
+                        generatedCode = updatedSiteFiles.firstOrNull()?.content ?: revisedCode,
+                        projectFiles = updatedSiteFiles,
+                        selectedFilePath = updatedSiteFiles.firstOrNull()?.path ?: "index.html",
+                        previewHtmlOverride = assembledPreview,
+                        revisionInstruction = if (isDebugFix) current.revisionInstruction else "",
+                        lastBuildDurationMs = durationMs,
+                        validationErrors = report.errors.map { it.formatLine() },
+                        validationWarnings = report.warnings.map { it.formatLine() },
+                        runtimeConsoleErrors = emptyList(),
+                        validationStatusLabel = report.summaryLabel,
+                        editModeLabel = if (isDebugFix) "Debugged" else "Edited",
+                        error = null
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                builderState.value = builderState.value.copy(
+                    isGenerating = false,
+                    generatedCode = previousCode,
+                    error = "Edit timed out. Previous version was restored."
+                )
+            } catch (e: CancellationException) {
+                builderState.value = builderState.value.copy(isGenerating = false)
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Builder project revision failed", e)
+                builderState.value = builderState.value.copy(
+                    isGenerating = false,
+                    generatedCode = previousCode,
+                    error = e.localizedMessage ?: "Failed to update project code. Previous version restored."
+                )
+            }
+        }
+    }
+
+    fun undoBuilderRevision() {
+        val current = builderState.value
+        val prev = current.revisionHistory.lastOrNull() ?: return
+        val existingExtras = if (current.targetType == BuilderTargetType.WEBSITE) {
+            current.projectFiles.filter { it.role == "BACKEND" || it.role == "DOCS" }
+        } else {
+            emptyList()
+        }
+        val restoredFiles = if (current.targetType == BuilderTargetType.WEBSITE) {
+            KhizrWebsiteProjectManager.splitSingleHtmlToProjectFiles(prev, existingExtras)
+        } else {
+            emptyList()
+        }
+        val assembled = if (restoredFiles.isNotEmpty()) {
+            KhizrWebsiteProjectManager.assemblePreviewHtml(restoredFiles)
+        } else {
+            ""
+        }
+        val report = KhizrBuilderValidator.validate(current.targetType, assembled.ifBlank { prev })
+        builderState.value = current.copy(
+            generatedCode = restoredFiles.firstOrNull()?.content ?: prev,
+            projectFiles = restoredFiles,
+            selectedFilePath = restoredFiles.firstOrNull()?.path ?: "index.html",
+            previewHtmlOverride = assembled,
+            revisionHistory = current.revisionHistory.dropLast(1),
+            validationErrors = report.errors.map { it.formatLine() },
+            validationWarnings = report.warnings.map { it.formatLine() },
+            runtimeConsoleErrors = emptyList(),
+            validationStatusLabel = report.summaryLabel,
+            editModeLabel = "Restored previous",
+            error = null
+        )
     }
 
     fun stopBuilderGeneration() {
@@ -1757,6 +2490,53 @@ class KhizrViewModel(
         runtime.setQuietHoursWindow(prefs.quietHoursStartHour, nextEnd)
     }
 
+    fun setContinuousVoiceMode(enabled: Boolean) {
+        runtime.continuousVoiceMode.value = enabled
+    }
+
+    fun setOptInRemindersEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setOptInRemindersEnabled(enabled)
+        }
+    }
+
+    fun adjustReminderHour(deltaHours: Int) {
+        val prefs = preferences.value
+        val nextHour = ((prefs.reminderHour + deltaHours) % 24 + 24) % 24
+        viewModelScope.launch {
+            prefsRepo.setReminderTime(nextHour, prefs.reminderMinute)
+        }
+    }
+
+    fun adjustReminderMinute(deltaMinutes: Int) {
+        val prefs = preferences.value
+        val nextMinute = ((prefs.reminderMinute + deltaMinutes) % 60 + 60) % 60
+        viewModelScope.launch {
+            prefsRepo.setReminderTime(prefs.reminderHour, nextMinute)
+        }
+    }
+
+    fun setReminderLabel(label: String) {
+        val clean = com.example.personalization.KhizrPersonalizationHelper.normalizeReminderLabel(label)
+        viewModelScope.launch {
+            prefsRepo.setReminderLabel(clean)
+        }
+    }
+
+    fun dismissTodayReminder() {
+        val cal = java.util.Calendar.getInstance()
+        val todayKey = String.format(
+            Locale.US,
+            "%04d-%02d-%02d",
+            cal.get(java.util.Calendar.YEAR),
+            cal.get(java.util.Calendar.MONTH) + 1,
+            cal.get(java.util.Calendar.DAY_OF_MONTH)
+        )
+        viewModelScope.launch {
+            prefsRepo.markReminderShownToday(todayKey)
+        }
+    }
+
     fun openBatteryOptimizationSettings(context: Context) {
         KhizrBatteryOemHelper.openBatteryOptimizationSettings(context)
     }
@@ -1816,6 +2596,14 @@ class KhizrViewModel(
 
     fun resolveAutomationConfirmation(approved: Boolean) {
         automationEngine.resolveConfirmation(approved)
+    }
+
+    fun pauseAutomation() {
+        automationEngine.pause()
+    }
+
+    fun resumeAutomation() {
+        automationEngine.resume()
     }
 
     fun stopAutomationImmediately() {

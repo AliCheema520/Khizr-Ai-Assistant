@@ -73,13 +73,27 @@ class MainActivity : ComponentActivity() {
         }
 
         if (incoming.action == Intent.ACTION_SEND && incoming.type == "text/plain") {
-            val shared = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim()
-            if (!shared.isNullOrEmpty()) {
+            val shared = sanitizeSharedIntentText(incoming.getStringExtra(Intent.EXTRA_TEXT))
+            if (shared != null) {
                 incoming.removeExtra(Intent.EXTRA_TEXT)
                 pendingLaunchPayload.value = KhizrLaunchPayload.SharedText(
                     id = System.nanoTime(),
                     text = shared
                 )
+            }
+        }
+    }
+
+    companion object {
+        internal const val MAX_SHARED_TEXT_CHARS = 12_000
+
+        internal fun sanitizeSharedIntentText(raw: String?): String? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            return if (trimmed.length > MAX_SHARED_TEXT_CHARS) {
+                trimmed.take(MAX_SHARED_TEXT_CHARS)
+            } else {
+                trimmed
             }
         }
     }

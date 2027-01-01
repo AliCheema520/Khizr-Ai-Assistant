@@ -284,17 +284,22 @@ class KhizrPostUpgradeFeatureTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `entitlement parser enforces free default, active monthly, expired monthly downgrade, and lifetime immunity`() {
+    fun `entitlement parser enforces no free plan default, active monthly, expired monthly downgrade, owner unlimited, and lifetime immunity`() {
         val now = System.currentTimeMillis()
 
-        val freeState = KhizrEntitlementRepository.parseSubscriptionAndEntitlementMaps(
+        val unpaidState = KhizrEntitlementRepository.parseSubscriptionAndEntitlementMaps(
             entitlementData = null,
             subscriptionData = null,
             nowMillis = now
         )
-        assertEquals("FREE", freeState.planCode)
-        assertFalse(freeState.premiumThemesUnlocked)
-        assertEquals(1, freeState.maxDevices)
+        assertEquals("NONE", unpaidState.planCode)
+        assertEquals("SUBSCRIPTION_REQUIRED", unpaidState.status)
+        assertFalse(unpaidState.hasActivePaidPlan)
+        assertFalse(unpaidState.premiumThemesUnlocked)
+        assertNull(unpaidState.usageLimit)
+        assertTrue(unpaidState.creditAllowancePending)
+        assertFalse(unpaidState.isUnlimitedCredits)
+        assertEquals(1, unpaidState.maxDevices)
 
         val activeMonthly = KhizrEntitlementRepository.parseSubscriptionAndEntitlementMaps(
             entitlementData = mapOf(
@@ -312,8 +317,11 @@ class KhizrPostUpgradeFeatureTest {
             nowMillis = now
         )
         assertEquals("MONTHLY", activeMonthly.planCode)
+        assertTrue(activeMonthly.hasActivePaidPlan)
         assertTrue(activeMonthly.premiumThemesUnlocked)
         assertFalse(activeMonthly.isExpired)
+        assertNull(activeMonthly.usageLimit)
+        assertTrue(activeMonthly.creditAllowancePending)
         assertTrue(KhizrThemeId.ROYAL_GOLD in activeMonthly.unlockedThemeIds)
 
         val expiredMonthly = KhizrEntitlementRepository.parseSubscriptionAndEntitlementMaps(
@@ -331,8 +339,9 @@ class KhizrPostUpgradeFeatureTest {
             ),
             nowMillis = now
         )
-        assertEquals("FREE", expiredMonthly.planCode)
+        assertEquals("NONE", expiredMonthly.planCode)
         assertEquals("EXPIRED", expiredMonthly.status)
+        assertFalse(expiredMonthly.hasActivePaidPlan)
         assertFalse(expiredMonthly.premiumThemesUnlocked)
         assertTrue(expiredMonthly.unlockedThemeIds.isEmpty())
 
@@ -353,14 +362,17 @@ class KhizrPostUpgradeFeatureTest {
         )
         assertEquals("LIFETIME", lifetime.planCode)
         assertEquals("LIFETIME_ACTIVE", lifetime.status)
+        assertTrue(lifetime.hasActivePaidPlan)
         assertTrue(lifetime.isLifetime)
         assertTrue(lifetime.premiumThemesUnlocked)
         assertNull(lifetime.expiresAtMillis)
+        assertNull(lifetime.usageLimit)
+        assertEquals("PENDING_APPROVAL", lifetime.lifetimeCreditPolicy)
         assertEquals(5, lifetime.maxDevices)
         assertEquals(9, KhizrThemeId.entries.count { lifetime.isThemeUnlocked(it) })
 
-        // Free user: strictly 3 themes unlocked
-        assertEquals(3, KhizrThemeId.entries.count { freeState.isThemeUnlocked(it) })
+        // Unpaid user keeps 3 core visual themes for UI viewing, but has no active paid plan
+        assertEquals(3, KhizrThemeId.entries.count { unpaidState.isThemeUnlocked(it) })
 
         // Active Yearly renewed plan: all 9 themes unlocked
         val activeYearly = KhizrEntitlementRepository.parseSubscriptionAndEntitlementMaps(
@@ -379,6 +391,7 @@ class KhizrPostUpgradeFeatureTest {
         )
         assertEquals("YEARLY", activeYearly.planCode)
         assertEquals("RENEWED", activeYearly.status)
+        assertTrue(activeYearly.hasActivePaidPlan)
         assertFalse(activeYearly.isExpired)
         assertTrue(activeYearly.premiumThemesUnlocked)
         assertEquals(9, KhizrThemeId.entries.count { activeYearly.isThemeUnlocked(it) })
@@ -395,6 +408,7 @@ class KhizrPostUpgradeFeatureTest {
             nowMillis = now
         )
         assertTrue(expiredEntitlementOnly.isExpired)
+        assertFalse(expiredEntitlementOnly.hasActivePaidPlan)
         assertFalse(expiredEntitlementOnly.premiumThemesUnlocked)
         assertEquals(3, KhizrThemeId.entries.count { expiredEntitlementOnly.isThemeUnlocked(it) })
 
@@ -413,10 +427,11 @@ class KhizrPostUpgradeFeatureTest {
             nowMillis = now
         )
         assertTrue(cancelledYearly.isExpired)
+        assertFalse(cancelledYearly.hasActivePaidPlan)
         assertFalse(cancelledYearly.premiumThemesUnlocked)
         assertEquals(3, KhizrThemeId.entries.count { cancelledYearly.isThemeUnlocked(it) })
 
-        // Owner account: all 9 themes unlocked permanently without subscription or expiry
+        // Owner account: all 9 themes unlocked permanently, explicit unlimited internal credits
         val ownerState = KhizrEntitlementRepository.parseSubscriptionAndEntitlementMaps(
             entitlementData = mapOf(
                 "tier" to "OWNER",
@@ -428,7 +443,12 @@ class KhizrPostUpgradeFeatureTest {
             nowMillis = now
         )
         assertTrue(ownerState.isOwner)
+        assertTrue(ownerState.hasActivePaidPlan)
         assertTrue(ownerState.isLifetime)
+        assertTrue(ownerState.isUnlimitedCredits)
+        assertFalse(ownerState.creditAllowancePending)
+        assertFalse(ownerState.isCreditsExhausted)
+        assertNull(ownerState.usageLimit)
         assertFalse(ownerState.isExpired)
         assertEquals("OWNER", ownerState.tier)
         assertEquals("OWNER_ACTIVE", ownerState.status)
@@ -451,6 +471,7 @@ class KhizrPostUpgradeFeatureTest {
             nowMillis = now
         )
         assertTrue(ownerWithStaleSub.isOwner)
+        assertTrue(ownerWithStaleSub.isUnlimitedCredits)
         assertFalse(ownerWithStaleSub.isExpired)
         assertEquals(9, KhizrThemeId.entries.count { ownerWithStaleSub.isThemeUnlocked(it) })
     }

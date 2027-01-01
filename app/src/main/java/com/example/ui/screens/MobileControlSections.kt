@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,6 +44,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -76,7 +78,9 @@ fun AutomationLiveBannerCard(
     uiState: KhizrUiState,
     onStopAutomation: () -> Unit,
     onConfirmStep: (Boolean) -> Unit,
-    onDismissClarification: () -> Unit = {}
+    onDismissClarification: () -> Unit = {},
+    onPauseAutomation: () -> Unit = {},
+    onResumeAutomation: () -> Unit = {}
 ) {
     val theme = LocalKhizrTheme.current
     val auto = uiState.automationState
@@ -130,17 +134,46 @@ fun AutomationLiveBannerCard(
                 }
 
                 if (auto.isRunning || auto.pendingConfirmationStep != null) {
-                    Button(
-                        onClick = onStopAutomation,
-                        shape = theme.buttonShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = theme.errorColor, contentColor = theme.textPrimary),
-                        modifier = Modifier.testTag("automation_stop_button")
-                    ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = "Stop Automation", modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Stop")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (auto.isRunning && auto.pendingConfirmationStep == null) {
+                            OutlinedButton(
+                                onClick = if (auto.isPaused) onResumeAutomation else onPauseAutomation,
+                                shape = theme.buttonShape,
+                                border = BorderStroke(1.dp, if (auto.isPaused) theme.successColor else theme.secondaryAccent),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(if (auto.isPaused) "automation_resume_button" else "automation_pause_button")
+                            ) {
+                                Text(
+                                    text = if (auto.isPaused) "Resume" else "Pause",
+                                    color = if (auto.isPaused) theme.successColor else theme.secondaryAccent
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onStopAutomation,
+                            shape = theme.buttonShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = theme.errorColor, contentColor = theme.textPrimary),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("automation_stop_button")
+                        ) {
+                            Icon(Icons.Rounded.Stop, contentDescription = "Stop Automation", modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Stop")
+                        }
                     }
                 }
+            }
+
+            if (auto.steps.isNotEmpty()) {
+                val doneCount = auto.steps.count { it.status == AutomationStepStatus.COMPLETED }
+                LinearProgressIndicator(
+                    progress = { (doneCount.toFloat() / auto.steps.size.toFloat()).coerceIn(0f, 1f) },
+                    color = if (auto.isPaused) theme.warningColor else theme.primaryAccent,
+                    trackColor = theme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             if (auto.currentGoal.isNotBlank()) {
@@ -157,9 +190,10 @@ fun AutomationLiveBannerCard(
                 val stepColor = when (step.status) {
                     AutomationStepStatus.COMPLETED -> theme.successColor
                     AutomationStepStatus.RUNNING -> theme.primaryAccent
+                    AutomationStepStatus.PAUSED -> theme.warningColor
                     AutomationStepStatus.WAITING_CONFIRMATION -> theme.secondaryAccent
                     AutomationStepStatus.FAILED, AutomationStepStatus.CANCELLED -> theme.errorColor
-                    AutomationStepStatus.PENDING -> theme.textMuted
+                    AutomationStepStatus.SKIPPED, AutomationStepStatus.PENDING -> theme.textMuted
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),

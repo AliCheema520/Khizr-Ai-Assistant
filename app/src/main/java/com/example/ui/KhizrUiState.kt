@@ -79,6 +79,7 @@ data class KhizrUiState(
     val selectedSourceBitmap: Bitmap? = null,
     val pendingAttachment: KhizrPendingAttachment? = null,
     val builderState: BuilderStudioState = BuilderStudioState(),
+    val creativeState: com.example.creative.CreativeStudioState = com.example.creative.CreativeStudioState(),
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val deviceTelemetry: DeviceTelemetryState = DeviceTelemetryState(),
     val activeControlTask: String? = null,

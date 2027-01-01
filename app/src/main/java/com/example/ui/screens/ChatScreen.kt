@@ -139,6 +139,8 @@ fun ChatScreen(
     onOpenVoiceAssistant: () -> Unit,
     onSelectDisambiguationApp: (com.example.smart.InstalledAppInfo) -> Unit = {},
     onStopAutomation: () -> Unit = {},
+    onPauseAutomation: () -> Unit = {},
+    onResumeAutomation: () -> Unit = {},
     onConfirmAutomationStep: (Boolean) -> Unit = {},
     onDismissActionClarification: () -> Unit = {},
     onBack: () -> Unit,
@@ -733,7 +735,9 @@ fun ChatScreen(
                         uiState = uiState,
                         onStopAutomation = onStopAutomation,
                         onConfirmStep = onConfirmAutomationStep,
-                        onDismissClarification = onDismissActionClarification
+                        onDismissClarification = onDismissActionClarification,
+                        onPauseAutomation = onPauseAutomation,
+                        onResumeAutomation = onResumeAutomation
                     )
                 }
             }

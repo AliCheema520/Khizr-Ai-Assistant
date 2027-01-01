@@ -392,4 +392,71 @@ class KhizrFloatingPresenceTest {
         assertFalse(coordinator.state.value.isVoiceSessionActive)
         coordinator.dispose()
     }
+
+    @Test
+    fun `phase 2 edge snapping clamps cleanly to left or right screen edge`() {
+        assertEquals(12, KhizrFloatingPositionStore.snapToEdge(x = 120, screenWidthPx = 1080, viewWidthPx = 180, edgeMarginPx = 12))
+        assertEquals(888, KhizrFloatingPositionStore.snapToEdge(x = 700, screenWidthPx = 1080, viewWidthPx = 180, edgeMarginPx = 12))
+        assertEquals(12, KhizrFloatingPositionStore.snapToEdge(x = -80, screenWidthPx = 1080, viewWidthPx = 180, edgeMarginPx = 12))
+        assertEquals(888, KhizrFloatingPositionStore.snapToEdge(x = 1400, screenWidthPx = 1080, viewWidthPx = 180, edgeMarginPx = 12))
+    }
+
+    @Test
+    fun `phase 2 independent panel position persists separately from floating icon`() {
+        assertNull(KhizrFloatingPositionStore.loadPanel(context, 1080, 2400, 800, 900))
+        KhizrFloatingPositionStore.save(context, 90, 500)
+        KhizrFloatingPositionStore.savePanel(context, 140, 720)
+
+        assertEquals(90 to 500, KhizrFloatingPositionStore.load(context, 1080, 2400, 180, 180))
+        assertEquals(140 to 720, KhizrFloatingPositionStore.loadPanel(context, 1080, 2400, 800, 900))
+
+        KhizrFloatingPositionStore.clearPanel(context)
+        assertNull(KhizrFloatingPositionStore.loadPanel(context, 1080, 2400, 800, 900))
+        assertEquals(90 to 500, KhizrFloatingPositionStore.load(context, 1080, 2400, 180, 180))
+    }
+
+    @Test
+    fun `phase 2 expand size, minimize, previews, step label, and voice callbacks work end to end`() {
+        val voiceEvents = mutableListOf<String>()
+        KhizrPresenceStateManager.bindActions(
+            KhizrPresenceActions(
+                onVoiceTalk = { voiceEvents.add("talk") },
+                onInterruptVoice = { voiceEvents.add("interrupt") }
+            )
+        )
+
+        KhizrPresenceStateManager.togglePanelExpandedSize()
+        assertTrue(KhizrPresenceStateManager.snapshot.value.isPanelExpanded)
+        assertTrue(KhizrPresenceStateManager.snapshot.value.isPanelExpandedLarge)
+
+        KhizrPresenceStateManager.publish(
+            liveState = LiveInteractionUiState(phase = LiveSessionPhase.STREAMING_ACTIVE, isVoiceSessionActive = true),
+            isMicListening = false, rmsLevel = 0f, isTranscribing = false, isGenerating = false,
+            isSpeaking = true, isPreparingSpeech = false, isScreenCaptureActive = false,
+            isCapturingFrame = false, isAutomationRunning = true,
+            automationGoal = "Open YouTube and search",
+            automationStatusNote = "Opening YouTube",
+            automationCompletedSteps = 2,
+            automationTotalSteps = 4,
+            activeControlTask = null, hasMicPermission = true, assistantError = null,
+            palette = KhizrPresencePalette(),
+            lastUtterancePreview = "YouTube kholo",
+            replyPreview = "Opening YouTube now."
+        )
+
+        val snap = KhizrPresenceStateManager.snapshot.value
+        assertTrue(snap.isPanelExpanded)
+        assertTrue(snap.isPanelExpandedLarge)
+        assertEquals("YouTube kholo", snap.lastUtterancePreview)
+        assertEquals("Opening YouTube now.", snap.replyPreview)
+        assertEquals("Step 2/4 • 50%", snap.stepProgressLabel)
+
+        KhizrPresenceStateManager.dispatchVoiceTalk()
+        KhizrPresenceStateManager.dispatchInterruptVoice()
+        assertEquals(listOf("talk", "interrupt"), voiceEvents)
+
+        KhizrPresenceStateManager.minimizeToOrb()
+        assertFalse(KhizrPresenceStateManager.snapshot.value.isPanelExpanded)
+        assertFalse(KhizrPresenceStateManager.snapshot.value.isPanelExpandedLarge)
+    }
 }

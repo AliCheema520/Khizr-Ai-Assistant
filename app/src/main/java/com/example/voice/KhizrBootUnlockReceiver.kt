@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "KhizrBootUnlockReceiver"
 
@@ -45,29 +46,35 @@ class KhizrBootUnlockReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val hasMic = ContextCompat.checkSelfPermission(
-                    appContext,
-                    Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED
-                val prefs = KhizrPreferencesRepository(appContext).preferencesFlow.first()
-                val optedIn = prefs.alwaysActiveEnabled || prefs.wakeWordEnabled
+                val completed = withTimeoutOrNull(8_000L) {
+                    val hasMic = ContextCompat.checkSelfPermission(
+                        appContext,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    val prefs = KhizrPreferencesRepository(appContext).preferencesFlow.first()
+                    val optedIn = prefs.alwaysActiveEnabled || prefs.wakeWordEnabled
 
-                when (action) {
-                    Intent.ACTION_BOOT_COMPLETED,
-                    Intent.ACTION_MY_PACKAGE_REPLACED -> {
-                        when (KhizrAlwaysActivePolicy.decideBootAction(Build.VERSION.SDK_INT, optedIn, hasMic)) {
-                            BootAction.DO_NOTHING -> Unit
-                            BootAction.START_MICROPHONE_FGS -> {
-                                val started = KhizrWakeWordService.startSafely(appContext, reason = "boot")
-                                if (!started) {
+                    when (action) {
+                        Intent.ACTION_BOOT_COMPLETED,
+                        Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                            when (KhizrAlwaysActivePolicy.decideBootAction(Build.VERSION.SDK_INT, optedIn, hasMic)) {
+                                BootAction.DO_NOTHING -> Unit
+                                BootAction.START_MICROPHONE_FGS -> {
+                                    val started = KhizrWakeWordService.startSafely(appContext, reason = "boot")
+                                    if (!started) {
+                                        postStandbyResumeNotification(appContext)
+                                    }
+                                }
+                                BootAction.POST_STANDBY_NOTIFICATION -> {
                                     postStandbyResumeNotification(appContext)
                                 }
                             }
-                            BootAction.POST_STANDBY_NOTIFICATION -> {
-                                postStandbyResumeNotification(appContext)
-                            }
                         }
                     }
+                    true
+                }
+                if (completed == null) {
+                    Log.w(TAG, "Boot receiver timed out reading preferences ($action).")
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Error handling boot/package broadcast ($action, ${e::class.java.simpleName})")

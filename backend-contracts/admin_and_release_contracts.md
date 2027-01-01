@@ -17,7 +17,7 @@ Never protect Admin actions by hiding UI pages alone. Every Admin API route must
 |---|---|---|
 | `GET /api/admin/users?q=&cursor=` | `SUPER_ADMIN`, `SUPPORT` | List users (Firebase UID, account status, current tier). |
 | `POST /api/admin/subscriptions/:uid/grant` | `SUPER_ADMIN` | Grant/revoke Monthly, Yearly, or Lifetime with mandatory reason & audit log. |
-| `PUT /api/admin/config/pricing` | `SUPER_ADMIN`, `BILLING_ADMIN` | Update `/config/pricing` (`monthlyUsd: 10`, `yearlyUsd: 70`, `lifetimeUsd: 350`, device/usage limits). |
+| `PUT /api/admin/config/pricing` | `SUPER_ADMIN`, `BILLING_ADMIN` | Update `/config/app_config` / `/config/pricing` (`monthlyUsd: 20`, `yearlyUsd: 90`, `lifetimeUsd: 350`, no free customer plan; credit allowances & Lifetime renewal policy pending approval). |
 | `GET /api/admin/payments?status=` | `SUPER_ADMIN`, `BILLING_ADMIN` | View verified transactions, failed charges, refunds, and webhook event IDs. |
 | `POST /api/admin/releases/android` | `SUPER_ADMIN` | Publish verified signed Release APK metadata (`versionName`, `versionCode`, `downloadUrl`, `sha256`, `notes`). |
 | `GET /api/admin/audit-logs` | `SUPER_ADMIN` | Read immutable administrator action history. |

@@ -51,6 +51,11 @@ class KhizrPreferencesRepository(private val context: Context) {
         val QUIET_HOURS_ENABLED = booleanPreferencesKey("quiet_hours_enabled")
         val QUIET_HOURS_START_HOUR = intPreferencesKey("quiet_hours_start_hour")
         val QUIET_HOURS_END_HOUR = intPreferencesKey("quiet_hours_end_hour")
+        val OPT_IN_REMINDERS_ENABLED = booleanPreferencesKey("opt_in_reminders_enabled")
+        val REMINDER_HOUR = intPreferencesKey("reminder_hour")
+        val REMINDER_MINUTE = intPreferencesKey("reminder_minute")
+        val REMINDER_LABEL = stringPreferencesKey("reminder_label")
+        val LAST_REMINDER_DATE = stringPreferencesKey("last_reminder_date")
         val ALLOWED_NOTIFICATION_PACKAGES = stringSetPreferencesKey("allowed_notification_packages")
 
         // Theme & UI customization keys (per authenticated user session)
@@ -112,6 +117,11 @@ class KhizrPreferencesRepository(private val context: Context) {
             quietHoursEnabled = prefs[Keys.QUIET_HOURS_ENABLED] ?: false,
             quietHoursStartHour = (prefs[Keys.QUIET_HOURS_START_HOUR] ?: 22).coerceIn(0, 23),
             quietHoursEndHour = (prefs[Keys.QUIET_HOURS_END_HOUR] ?: 7).coerceIn(0, 23),
+            optInRemindersEnabled = prefs[Keys.OPT_IN_REMINDERS_ENABLED] ?: false,
+            reminderHour = (prefs[Keys.REMINDER_HOUR] ?: 9).coerceIn(0, 23),
+            reminderMinute = (prefs[Keys.REMINDER_MINUTE] ?: 0).coerceIn(0, 59),
+            reminderLabel = prefs[Keys.REMINDER_LABEL]?.takeIf { it.isNotBlank() } ?: "Daily KHIZR check-in",
+            lastReminderDate = prefs[Keys.LAST_REMINDER_DATE].orEmpty(),
             allowedNotificationPackages = prefs[Keys.ALLOWED_NOTIFICATION_PACKAGES] ?: emptySet(),
             themeCustomization = themeCustomization
         )
@@ -139,6 +149,11 @@ class KhizrPreferencesRepository(private val context: Context) {
                 prefs.remove(Keys.VOICE_RATE)
                 prefs[Keys.WAKE_WORD_ENABLED] = false
                 prefs[Keys.ALWAYS_ACTIVE_ENABLED] = false
+                prefs[Keys.OPT_IN_REMINDERS_ENABLED] = false
+                prefs.remove(Keys.REMINDER_HOUR)
+                prefs.remove(Keys.REMINDER_MINUTE)
+                prefs.remove(Keys.REMINDER_LABEL)
+                prefs.remove(Keys.LAST_REMINDER_DATE)
                 clearThemeKeys(prefs)
             }
             prefs[Keys.ACTIVE_USER_ID] = uid
@@ -203,6 +218,11 @@ class KhizrPreferencesRepository(private val context: Context) {
             prefs.remove(Keys.RESPONSE_STYLE)
             prefs[Keys.WAKE_WORD_ENABLED] = false
             prefs[Keys.ALWAYS_ACTIVE_ENABLED] = false
+            prefs[Keys.OPT_IN_REMINDERS_ENABLED] = false
+            prefs.remove(Keys.REMINDER_HOUR)
+            prefs.remove(Keys.REMINDER_MINUTE)
+            prefs.remove(Keys.REMINDER_LABEL)
+            prefs.remove(Keys.LAST_REMINDER_DATE)
             clearThemeKeys(prefs)
         }
     }
@@ -311,6 +331,26 @@ class KhizrPreferencesRepository(private val context: Context) {
             it[Keys.QUIET_HOURS_START_HOUR] = startHour.coerceIn(0, 23)
             it[Keys.QUIET_HOURS_END_HOUR] = endHour.coerceIn(0, 23)
         }
+    }
+
+    suspend fun setOptInRemindersEnabled(enabled: Boolean) {
+        context.khizrDataStore.edit { it[Keys.OPT_IN_REMINDERS_ENABLED] = enabled }
+    }
+
+    suspend fun setReminderTime(hour: Int, minute: Int) {
+        context.khizrDataStore.edit {
+            it[Keys.REMINDER_HOUR] = hour.coerceIn(0, 23)
+            it[Keys.REMINDER_MINUTE] = minute.coerceIn(0, 59)
+        }
+    }
+
+    suspend fun setReminderLabel(label: String) {
+        val clean = label.trim().take(60).ifBlank { "Daily KHIZR check-in" }
+        context.khizrDataStore.edit { it[Keys.REMINDER_LABEL] = clean }
+    }
+
+    suspend fun markReminderShownToday(dateKey: String) {
+        context.khizrDataStore.edit { it[Keys.LAST_REMINDER_DATE] = dateKey.trim() }
     }
 
     suspend fun toggleAllowedNotificationPackage(packageName: String, allowed: Boolean) {
