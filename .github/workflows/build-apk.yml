@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -25,41 +28,59 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Ensure debug keystore
+      - name: Prepare required debug keystore from GitHub Secret
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            base64 --decode debug.keystore.base64 > debug.keystore
-          elif [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          if [ -z "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "::error::Missing required GitHub Repository Secret DEBUG_KEYSTORE_BASE64. No fallback keystore or random key generation is permitted. Add your persistent debug keystore (base64) in Settings -> Secrets and variables -> Actions."
+            exit 1
           fi
+          rm -f debug.keystore
+          printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > debug.keystore
+          chmod 600 debug.keystore
+          if [ ! -s debug.keystore ]; then
+            echo "::error::Decoded debug.keystore is empty. Verify DEBUG_KEYSTORE_BASE64."
+            exit 1
+          fi
+          if ! keytool -list -keystore debug.keystore -alias androiddebugkey -storepass android > /dev/null 2>&1; then
+            echo "::error::Unable to open decoded debug.keystore with alias 'androiddebugkey' and standard debug storepass. Verify DEBUG_KEYSTORE_BASE64."
+            exit 1
+          fi
+          CERT_DETAILS=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android)
+          EXPECTED_DEBUG_SHA1=$(echo "$CERT_DETAILS" | awk -F'SHA1: ' '/SHA1:/{gsub(/[:[:space:]]/,"",$2); print tolower($2); exit}')
+          if [ -z "$EXPECTED_DEBUG_SHA1" ]; then
+            echo "::error::Failed to extract SHA-1 fingerprint from decoded debug.keystore."
+            exit 1
+          fi
+          echo "EXPECTED_DEBUG_SHA1=$EXPECTED_DEBUG_SHA1" >> "$GITHUB_ENV"
+          echo "### Debug Keystore Fingerprint (from DEBUG_KEYSTORE_BASE64)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          echo "$CERT_DETAILS" | grep -E '^\s*(Owner:|Valid from:|SHA1:|SHA256:)' | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Configure Google Services
+      - name: Configure and validate Google Services
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
+          GS_FROM_SECRET=0
           SOURCE_LABEL="app/google-services.json"
-          if [ ! -f app/google-services.json ]; then
-            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-              SOURCE_LABEL="GOOGLE_SERVICES_JSON secret"
-            else
-              echo "::error::Missing app/google-services.json. Copy app/google-services.json into GitHub Repository Secret GOOGLE_SERVICES_JSON (Settings -> Secrets and variables -> Actions)."
-              exit 1
-            fi
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            GS_FROM_SECRET=1
+            SOURCE_LABEL="GOOGLE_SERVICES_JSON secret"
+          elif [ ! -f app/google-services.json ]; then
+            echo "::error::Missing app/google-services.json and GOOGLE_SERVICES_JSON GitHub secret."
+            exit 1
           fi
-          SOURCE_LABEL="$SOURCE_LABEL" python3 - <<'PY'
+          echo "GS_FROM_SECRET=$GS_FROM_SECRET" >> "$GITHUB_ENV"
+          SOURCE_LABEL="$SOURCE_LABEL" EXPECTED_DEBUG_SHA1="$EXPECTED_DEBUG_SHA1" python3 - <<'PY'
           import base64, json, os, re, sys
 
           EXPECTED_PKG = "com.aistudio.khizr.kzrmqx"
+          EXPECTED_PROJECT = "gen-lang-client-0423185316"
           SOURCE_LABEL = os.environ.get("SOURCE_LABEL", "app/google-services.json")
+          expected_debug_sha1 = os.environ.get("EXPECTED_DEBUG_SHA1", "").replace(":", "").strip().lower()
           raw = open("app/google-services.json", "r", encoding="utf-8-sig").read().strip()
 
           def strip_line_nums(s):
@@ -122,6 +143,11 @@ jobs:
               )
               sys.exit(1)
 
+          project_id = data.get("project_info", {}).get("project_id", "")
+          if project_id != EXPECTED_PROJECT:
+              print(f"::error::Unexpected Firebase project_id '{project_id}'. Expected '{EXPECTED_PROJECT}'.")
+              sys.exit(1)
+
           clients = data.get("client") or []
           matching = [
               c for c in clients
@@ -148,9 +174,46 @@ jobs:
               )
               sys.exit(1)
 
+          registered_sha1s = sorted({
+              str((e.get("android_info") or {}).get("certificate_hash", "")).replace(":", "").strip().lower()
+              for e in (matching[0].get("oauth_client") or [])
+              if e.get("client_type") == 1 and str((e.get("android_info") or {}).get("certificate_hash", "")).strip()
+          })
+          if not registered_sha1s:
+              print(
+                  f"::error::{SOURCE_LABEL} for '{EXPECTED_PKG}' contains zero registered Android OAuth SHA-1 fingerprints (client_type=1). "
+                  "Add your debug keystore SHA-1/SHA-256 in Firebase Console, re-download google-services.json, and update app/google-services.json or GOOGLE_SERVICES_JSON."
+              )
+              sys.exit(1)
+
+          debug_ok = bool(expected_debug_sha1) and expected_debug_sha1 in registered_sha1s
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_f:
+              env_f.write(f"REGISTERED_FIREBASE_SHA1S={','.join(registered_sha1s)}\n")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as s:
+                  s.write("### Firebase Google Sign-In Configuration Check\n")
+                  s.write(f"- Source: `{SOURCE_LABEL}`\n")
+                  s.write(f"- Project ID: `{project_id}`\n")
+                  s.write(f"- Android Package: `{EXPECTED_PKG}`\n")
+                  s.write(f"- Registered SHA-1 count: `{len(registered_sha1s)}`\n")
+                  s.write(f"- DEBUG_KEYSTORE_BASE64 SHA-1 registered: `{'YES' if debug_ok else 'NO (FAILED)'}`\n\n")
+
+          if not debug_ok:
+              print(
+                  f"::error::DEBUG_KEYSTORE_BASE64 SHA-1 ({expected_debug_sha1}) is NOT registered in {SOURCE_LABEL} for '{EXPECTED_PKG}'. "
+                  f"Registered SHA-1s: {registered_sha1s}. "
+                  "Use the persistent debug keystore matching Firebase (or register its SHA-1/SHA-256 in Firebase Console and refresh google-services.json / GOOGLE_SERVICES_JSON)."
+              )
+              sys.exit(1)
+
           with open("app/google-services.json", "w", encoding="utf-8") as f:
               json.dump(data, f, indent=2)
-          print(f"Validated {SOURCE_LABEL}: package '{EXPECTED_PKG}' and OAuth Web Client (client_type=3) are present.")
+          print(
+              f"Validated {SOURCE_LABEL}: project='{project_id}', package='{EXPECTED_PKG}', "
+              f"webClient=True, registeredSha1Count={len(registered_sha1s)}, debugSha1Registered=True."
+          )
           PY
 
       - name: Set up Gradle
@@ -199,6 +262,55 @@ jobs:
             ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
           else
             gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+          fi
+
+      - name: Verify actual Debug APK SHA-1 against Firebase
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK" ]; then
+            echo "::error::Debug APK not found at $APK"
+            exit 1
+          fi
+          BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+          CERT_OUTPUT=$("$APKSIGNER" verify --print-certs --verbose "$APK")
+          echo "### Debug APK Signature Verification" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          echo "$CERT_OUTPUT" | grep -E 'Verifies|Verified using v[0-9]|Signer.*certificate (DN|SHA-1|SHA-256)' | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          ACTUAL_SHA1=$(echo "$CERT_OUTPUT" | awk -F'SHA-1 digest: ' '/SHA-1 digest:/{gsub(/[:[:space:]]/,"",$2); print tolower($2); exit}')
+          if [ -z "$ACTUAL_SHA1" ]; then
+            echo "::error::Unable to extract actual SHA-1 digest from $APK."
+            exit 1
+          fi
+          ACTUAL_SHA1="$ACTUAL_SHA1" python3 - <<'PY'
+          import os, sys
+
+          actual = os.environ.get("ACTUAL_SHA1", "").replace(":", "").strip().lower()
+          expected = os.environ.get("EXPECTED_DEBUG_SHA1", "").replace(":", "").strip().lower()
+          registered = {
+              h.replace(":", "").strip().lower()
+              for h in os.environ.get("REGISTERED_FIREBASE_SHA1S", "").split(",")
+              if h.strip()
+          }
+          if actual != expected:
+              print(f"::error::Actual Debug APK SHA-1 ({actual}) does NOT match DEBUG_KEYSTORE_BASE64 SHA-1 ({expected}).")
+              sys.exit(1)
+          if actual not in registered:
+              print(
+                  f"::error::Actual Debug APK SHA-1 ({actual}) is NOT registered in Firebase google-services.json. "
+                  f"Registered SHA-1s: {sorted(registered)}"
+              )
+              sys.exit(1)
+          print(f"Verified: actual Debug APK SHA-1 ({actual}) matches DEBUG_KEYSTORE_BASE64 and is registered in Firebase.")
+          PY
+
+      - name: Clean up temporary signing credentials
+        if: always()
+        run: |
+          rm -f debug.keystore
+          if [ "${GS_FROM_SECRET:-0}" = "1" ]; then
+            rm -f app/google-services.json
           fi
 
       - name: Summarize Failed Tests (on failure)

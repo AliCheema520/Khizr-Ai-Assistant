@@ -41,6 +41,7 @@ jobs:
 
       - name: Validate required release GitHub Secrets
         env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
@@ -48,6 +49,7 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           MISSING=()
+          [ -z "$DEBUG_KEYSTORE_BASE64" ] && MISSING+=("DEBUG_KEYSTORE_BASE64")
           [ -z "$RELEASE_KEYSTORE_BASE64" ] && MISSING+=("RELEASE_KEYSTORE_BASE64")
           [ -z "$RELEASE_STORE_PASSWORD" ] && MISSING+=("RELEASE_STORE_PASSWORD")
           [ -z "$RELEASE_KEY_ALIAS" ] && MISSING+=("RELEASE_KEY_ALIAS")
@@ -63,7 +65,7 @@ jobs:
             echo "::error::RELEASE_KEY_ALIAS must match app/build.gradle.kts signingConfigs.release.keyAlias ('upload'). Create your upload key with -alias upload and store RELEASE_KEY_ALIAS=upload."
             exit 1
           fi
-          echo "All required release GitHub Secrets are configured."
+          echo "All required release and debug GitHub Secrets are configured."
 
       - name: Prepare upload keystore from GitHub Secrets
         env:
@@ -91,14 +93,31 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           echo "KEYSTORE_PATH=$KEYSTORE_TMP" >> "$GITHUB_ENV"
 
-      - name: Ensure debug keystore for unit tests
+      - name: Prepare required debug keystore from GitHub Secret (for unit tests)
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            base64 --decode debug.keystore.base64 > debug.keystore
-          elif [ ! -f debug.keystore ]; then
-            echo "::error::Missing debug.keystore.base64 needed for unit test resource compilation."
+          if [ -z "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "::error::Missing required GitHub Repository Secret DEBUG_KEYSTORE_BASE64. No fallback keystore or random key generation is permitted."
             exit 1
           fi
+          rm -f debug.keystore
+          printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > debug.keystore
+          chmod 600 debug.keystore
+          if [ ! -s debug.keystore ]; then
+            echo "::error::Decoded debug.keystore is empty. Verify DEBUG_KEYSTORE_BASE64."
+            exit 1
+          fi
+          if ! keytool -list -keystore debug.keystore -alias androiddebugkey -storepass android > /dev/null 2>&1; then
+            echo "::error::Unable to open decoded debug.keystore with alias 'androiddebugkey' and standard debug storepass. Verify DEBUG_KEYSTORE_BASE64."
+            exit 1
+          fi
+          DEBUG_CERT_SHA1=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android | awk -F'SHA1: ' '/SHA1:/{gsub(/[:[:space:]]/,"",$2); print tolower($2); exit}')
+          if [ -z "$DEBUG_CERT_SHA1" ]; then
+            echo "::error::Failed to extract SHA-1 fingerprint from decoded debug.keystore."
+            exit 1
+          fi
+          echo "DEBUG_CERT_SHA1=$DEBUG_CERT_SHA1" >> "$GITHUB_ENV"
 
       - name: Configure and validate Google Services (same app ID & Firebase project)
         env:
@@ -117,7 +136,6 @@ jobs:
 
           EXPECTED_PKG = "com.aistudio.khizr.kzrmqx"
           EXPECTED_PROJECT = "gen-lang-client-0423185316"
-          DEBUG_SHA1 = "6327247c5c6250187553615583d81fdb70384593"
           source_label = os.environ.get("SOURCE_LABEL", "app/google-services.json")
           upload_sha1 = os.environ.get("UPLOAD_CERT_SHA1", "").strip().lower()
           raw = open("app/google-services.json", "r", encoding="utf-8-sig").read().strip()
@@ -181,13 +199,15 @@ jobs:
               for e in (c.get("oauth_client") or [])
               if e.get("client_type") == 1 and str((e.get("android_info") or {}).get("certificate_hash", "")).strip()
           })
-          debug_ok = DEBUG_SHA1 in registered_sha1s
+          DEBUG_SHA1 = os.environ.get("DEBUG_CERT_SHA1", "").replace(":", "").strip().lower()
+          debug_ok = bool(DEBUG_SHA1) and DEBUG_SHA1 in registered_sha1s
           upload_ok = bool(upload_sha1) and upload_sha1 in registered_sha1s
 
           with open("app/google-services.json", "w", encoding="utf-8") as f:
               json.dump(data, f, indent=2)
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_f:
               env_f.write(f"EXPECTED_WEB_CLIENT_ID={web_client_ids[0]}\n")
+              env_f.write(f"REGISTERED_FIREBASE_SHA1S={','.join(registered_sha1s)}\n")
 
           summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
           if summary_path:
@@ -198,19 +218,20 @@ jobs:
                   s.write(f"- Android Package: `{EXPECTED_PKG}`\n")
                   s.write(f"- OAuth Web Client (`client_type=3`): Present\n")
                   s.write(f"- Registered Android OAuth SHA-1 count: `{len(registered_sha1s)}`\n")
-                  s.write(f"- Debug SHA-1 registered: `{'YES' if debug_ok else 'NO'}`\n")
-                  s.write(f"- Release Upload SHA-1 registered: `{'YES' if upload_ok else 'NO (ACTION REQUIRED)'}`\n\n")
+                  s.write(f"- Debug SHA-1 registered: `{'YES' if debug_ok else 'NO (CHECK)'}`\n")
+                  s.write(f"- Release Upload SHA-1 registered: `{'YES' if upload_ok else 'NO (FAILED)'}`\n\n")
 
           if not upload_ok:
               print(
-                  "::warning::Release upload keystore SHA-1 is NOT yet registered in google-services.json. "
-                  "Google Sign-In will fail on release-signed builds until you add the release SHA-1 and SHA-256 in "
-                  f"Firebase Console -> Project '{EXPECTED_PROJECT}' -> Android app '{EXPECTED_PKG}', "
+                  f"::error::Release upload keystore SHA-1 ({upload_sha1}) is NOT registered in {source_label} for '{EXPECTED_PKG}'. "
+                  f"Registered SHA-1s: {registered_sha1s}. "
+                  f"Add the release SHA-1 and SHA-256 in Firebase Console -> Project '{EXPECTED_PROJECT}' -> Android app '{EXPECTED_PKG}', "
                   "re-download google-services.json, and update GOOGLE_SERVICES_JSON secret (or app/google-services.json)."
               )
+              sys.exit(1)
           print(
               f"Validated {source_label}: project='{project_id}', package='{EXPECTED_PKG}', "
-              f"webClient=True, debugSha1Registered={debug_ok}, uploadSha1Registered={upload_ok}."
+              f"webClient=True, debugSha1Registered={debug_ok}, uploadSha1Registered=True."
           )
           PY
 
@@ -291,11 +312,38 @@ jobs:
           APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
           AAPT2="$BUILD_TOOLS_DIR/aapt2"
 
+          CERT_OUTPUT=$("$APKSIGNER" verify --print-certs --verbose "$APK")
           echo "### Release APK Verification" >> "$GITHUB_STEP_SUMMARY"
           echo '```text' >> "$GITHUB_STEP_SUMMARY"
-          "$APKSIGNER" verify --print-certs --verbose "$APK" \
-            | grep -E 'Verifies|Verified using v[0-9]|Signer: certificate (DN|SHA-1|SHA-256)' \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "$CERT_OUTPUT" | grep -E 'Verifies|Verified using v[0-9]|Signer.*certificate (DN|SHA-1|SHA-256)' | tee -a "$GITHUB_STEP_SUMMARY"
+
+          ACTUAL_RELEASE_SHA1=$(echo "$CERT_OUTPUT" | awk -F'SHA-1 digest: ' '/SHA-1 digest:/{gsub(/[:[:space:]]/,"",$2); print tolower($2); exit}')
+          if [ -z "$ACTUAL_RELEASE_SHA1" ]; then
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Unable to extract actual SHA-1 digest from release APK!"
+            exit 1
+          fi
+          ACTUAL_RELEASE_SHA1="$ACTUAL_RELEASE_SHA1" python3 - <<'PY'
+          import os, sys
+
+          actual = os.environ.get("ACTUAL_RELEASE_SHA1", "").replace(":", "").strip().lower()
+          expected = os.environ.get("UPLOAD_CERT_SHA1", "").replace(":", "").strip().lower()
+          registered = {
+              h.replace(":", "").strip().lower()
+              for h in os.environ.get("REGISTERED_FIREBASE_SHA1S", "").split(",")
+              if h.strip()
+          }
+          if actual != expected:
+              print(f"::error::Actual Release APK SHA-1 ({actual}) does NOT match RELEASE_KEYSTORE_BASE64 SHA-1 ({expected}).")
+              sys.exit(1)
+          if actual not in registered:
+              print(
+                  f"::error::Actual Release APK SHA-1 ({actual}) is NOT registered in Firebase google-services.json. "
+                  f"Registered SHA-1s: {sorted(registered)}"
+              )
+              sys.exit(1)
+          print(f"Verified: actual Release APK SHA-1 ({actual}) matches RELEASE_KEYSTORE_BASE64 and is registered in Firebase.")
+          PY
 
           BADGING=$("$AAPT2" dump badging "$APK")
           echo "$BADGING" | grep -E '^(package:|sdkVersion:|targetSdkVersion:|application-label:)' | tee -a "$GITHUB_STEP_SUMMARY"
@@ -315,7 +363,7 @@ jobs:
           echo "debuggable=false (verified)" | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
-          echo "Release APK verified: signed, non-debuggable, package com.aistudio.khizr.kzrmqx."
+          echo "Release APK verified: signed, SHA-1 matches Firebase, non-debuggable, package com.aistudio.khizr.kzrmqx."
 
       - name: Verify signed release AAB (JAR signature)
         if: ${{ (inputs.build_target || 'both') == 'aab' || (inputs.build_target || 'both') == 'both' }}
@@ -332,7 +380,7 @@ jobs:
       - name: Clean up temporary release credentials
         if: always()
         run: |
-          rm -f "$RUNNER_TEMP/khizr-upload-key.jks"
+          rm -f "$RUNNER_TEMP/khizr-upload-key.jks" debug.keystore
           if [ "${GS_FROM_SECRET:-0}" = "1" ]; then
             rm -f app/google-services.json
           fi
